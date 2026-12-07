@@ -197,7 +197,7 @@ const {
 } = window.TotoCore;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v44";
+const APP_VERSION = "v45";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1566,7 +1566,8 @@ const StatsModal = ({
    매일 여는 화면이 필요도 없는 조회 6개가 끝나길 기다렸다.
    이제 시기만 고르고, 각 화면이 제 것만 구독한다. */
 const Dashboard = ({
-  go
+  go,
+  onCapture
 }) => {
   const ageInfo = useBabyAge();
   const ready = useBabyReady();
@@ -1575,13 +1576,16 @@ const Dashboard = ({
     label: "\uBD88\uB7EC\uC624\uB294 \uC911..."
   });
   return ageInfo.mode === "born" ? /*#__PURE__*/React.createElement(BornHome, {
-    go: go
+    go: go,
+    onCapture: onCapture
   }) : /*#__PURE__*/React.createElement(PregnantHome, {
-    go: go
+    go: go,
+    onCapture: onCapture
   });
 };
 const PregnantHome = ({
-  go
+  go,
+  onCapture
 }) => {
   const ageInfo = useBabyAge();
   const baby = useBaby();
@@ -1593,7 +1597,7 @@ const PregnantHome = ({
      볼 게 D-day 와 초음파뿐인 시기다. 그 둘을 크게 앞에 둔다.
      수유·수면·기저귀 화면은 사라진 게 아니라 '기록' 탭에 그대로 있다. */
   return /*#__PURE__*/React.createElement("div", {
-    className: "p-4 space-y-4 pb-safe"
+    className: "tablet-home p-4 space-y-4 pb-safe"
   }, /*#__PURE__*/React.createElement("h1", {
     className: "sr-only"
   }, "\uD648"), /*#__PURE__*/React.createElement(Card, {
@@ -1628,10 +1632,15 @@ const PregnantHome = ({
   }, fmtDate(lastUs.at))) : /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-400 mt-2"
   }, "\uC544\uC9C1 \uC5C6\uC5B4\uC694. \uAC80\uC9C4 \uB2E4\uB140\uC624\uBA74 \uC801\uC5B4\uB450\uBA74 \uC88B\uC544\uC694."))), /*#__PURE__*/React.createElement(Card, {
-    className: "p-3"
+    className: "quick-panel p-3"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "quick-heading mb-2"
   }, /*#__PURE__*/React.createElement("p", {
-    className: "text-xs font-semibold text-slate-400 mb-2 px-1"
-  }, "\u26A1 \uBE60\uB978 \uC785\uB825"), /*#__PURE__*/React.createElement("div", {
+    className: "text-sm font-semibold"
+  }, "\uBE60\uB978 \uC785\uB825"), /*#__PURE__*/React.createElement("button", {
+    className: "quick-camera",
+    onClick: onCapture
+  }, "\uD83D\uDCF7 \uC0AC\uC9C4 \uCC0D\uAE30")), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-3 gap-2"
   }, /*#__PURE__*/React.createElement("button", {
     onClick: () => go("records", "prenatal"),
@@ -1673,7 +1682,8 @@ const PregnantHome = ({
   }, "\uC218\uC720\xB7\uC218\uBA74\xB7\uAE30\uC800\uADC0 \uAE30\uB85D\uC740 \uD0DC\uC5B4\uB09C \uB4A4 \uD648\uC5D0 \uB098\uD0C0\uB098\uC694.", /*#__PURE__*/React.createElement("br", null), "\uC9C0\uAE08\uB3C4 '\uAE30\uB85D' \uD0ED\uC5D0\uC11C \uBBF8\uB9AC \uC368\uBCFC \uC218 \uC788\uC5B4\uC694."));
 };
 const BornHome = ({
-  go
+  go,
+  onCapture
 }) => {
   const {
     user,
@@ -1810,7 +1820,7 @@ const BornHome = ({
 
   /* ── 출산 후 홈 ───────────────────────────────────────────────── */
   return /*#__PURE__*/React.createElement("div", {
-    className: "p-4 space-y-4 pb-safe"
+    className: "tablet-home p-4 space-y-4 pb-safe"
   }, /*#__PURE__*/React.createElement("h1", {
     className: "sr-only"
   }, "\uD648"), /*#__PURE__*/React.createElement(Card, {
@@ -1855,10 +1865,15 @@ const BornHome = ({
   }, nextFeed ? fmtTime(nextFeed) : "-"))), overdue && /*#__PURE__*/React.createElement("p", {
     className: "text-xs text-amber-600 dark:text-amber-400 mt-2 bg-amber-50 dark:bg-amber-900/30 rounded-lg px-3 py-2"
   }, "\uB9C8\uC9C0\uB9C9 \uC218\uC720\uC5D0\uC11C 3\uC2DC\uAC04\uC774 \uC9C0\uB0AC\uC5B4\uC694. \uC2E0\uC0DD\uC544\uB294 \uBCF4\uD1B5 2~3\uC2DC\uAC04 \uAC04\uACA9\uC73C\uB85C \uBA39\uB294\uB2E4\uACE0 \uD574\uC694. \uC798 \uC790\uACE0 \uC788\uB2E4\uBA74 \uAE68\uC6B0\uC9C0 \uC54A\uC544\uB3C4 \uAD1C\uCC2E\uC2B5\uB2C8\uB2E4.")), /*#__PURE__*/React.createElement(Card, {
-    className: "p-3"
+    className: "quick-panel p-3"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "quick-heading mb-2"
   }, /*#__PURE__*/React.createElement("p", {
-    className: "text-xs font-semibold text-slate-400 mb-2 px-1"
-  }, "\u26A1 \uBE60\uB978 \uC785\uB825"), (() => {
+    className: "text-sm font-semibold"
+  }, "\uBE60\uB978 \uC785\uB825"), /*#__PURE__*/React.createElement("button", {
+    className: "quick-camera",
+    onClick: onCapture
+  }, "\uD83D\uDCF7 \uC0AC\uC9C4 \uCC0D\uAE30")), (() => {
     const qcls = bg => `flex flex-col items-center gap-1 py-2.5 rounded-xl ${bg} active:scale-95 transition disabled:opacity-50`;
     const lbl = "text-[12px] text-slate-600 dark:text-slate-300";
     const sleepStart = ongoingSleep && toDate(ongoingSleep.start);
@@ -4726,6 +4741,7 @@ const ALL_CATS = [{
 const UploadModal = ({
   open,
   onClose,
+  captured = null,
   defaultCategory = "baby"
 }) => {
   const [albumId, setAlbumId] = useState(null);
@@ -4744,7 +4760,10 @@ const UploadModal = ({
   const [personInput, setPersonInput] = useState("");
   const [place, setPlace] = useState(""); // 장소/지역 (검색용)
   const [takenAt, setTakenAt] = useState(""); // 촬영 시각 (EXIF 우선)
-  const [gps, setGps] = useState(null); // {lat,lng}
+  const [shareOriginal, setShareOriginal] = useState(false);
+  const [retry, setRetry] = useState(false);
+  const locked = useRef(false);
+  const selection = useRef(0);
   const [vis, setVis] = useState("public"); // public(전체공개) | private(나만보기)
   const [familyNames, setFamilyNames] = useState([]);
   const [progress, setProgress] = useState(null); // {done,total,pct}
@@ -4752,7 +4771,10 @@ const UploadModal = ({
   const camRef = useRef();
   useEffect(() => {
     if (!open) return;
-    setFiles([]);
+    setFiles(captured ? [captured] : []);
+    setShareOriginal(false);
+    setRetry(false);
+    setAlbumId(null);
     setCaption("");
     setCategory(defaultCategory);
     setProgress(null);
@@ -4760,8 +4782,11 @@ const UploadModal = ({
     setPersonInput("");
     setPlace("");
     setTakenAt(toLocalInput(new Date()));
-    setGps(null);
     setVis("public");
+    const token = ++selection.current;
+    if (captured) readPhotoMeta(captured).then(m => {
+      if (selection.current === token && m.takenAt) setTakenAt(toLocalInput(m.takenAt));
+    });
     // 가족 이름 후보 불러오기 (인물 태그용)
     COL.users().get().then(s => setFamilyNames(s.docs.map(d => d.data().name).filter(Boolean))).catch(() => setFamilyNames([]));
   }, [open]);
@@ -4779,12 +4804,15 @@ const UploadModal = ({
   }, [files]);
   const pick = async e => {
     const list = Array.from(e.target.files || []).slice(0, 5); // 최대 5장
+    if (!list.length) return;
+    const token = ++selection.current;
     setFiles(list);
+    setRetry(false);
+    setTakenAt(toLocalInput(new Date()));
     if (list[0]) {
       // 첫 사진 EXIF에서 촬영일·GPS 자동 채우기
       const m = await readPhotoMeta(list[0]);
-      if (m.takenAt) setTakenAt(toLocalInput(m.takenAt));
-      if (m.gps) setGps(m.gps);
+      if (selection.current === token && m.takenAt) setTakenAt(toLocalInput(m.takenAt));
     }
   };
   const togglePerson = name => setPeople(p => p.includes(name) ? p.filter(x => x !== name) : [...p, name]);
@@ -4798,6 +4826,9 @@ const UploadModal = ({
       toast("사진을 선택하세요.", "error");
       return;
     }
+    if (locked.current) return;
+    locked.current = true;
+    let completed = 0;
     setProgress({
       done: 0,
       total: files.length,
@@ -4807,16 +4838,16 @@ const UploadModal = ({
     try {
       for (let i = 0; i < files.length; i++) {
         // 원본은 Storage 에 그대로, 화면용 축소본은 따로 생성
-        let perMeta = {
-          takenAt: takenDate,
-          gps
-        };
-        if (files.length > 1) {
-          const m = await readPhotoMeta(files[i]);
-          if (m.takenAt) perMeta.takenAt = m.takenAt;
-          if (m.gps) perMeta.gps = m.gps;
+        const file = files[i];
+        const meta = await readPhotoMeta(file);
+        let payload = file;
+        if (!shareOriginal) {
+          const clean = await makeVariant(file, 4096, 0.94);
+          payload = new File([clean.blob], "family-photo.jpg", {
+            type: "image/jpeg"
+          });
         }
-        const up = await uploadPhotoFile(files[i], pct => setProgress({
+        const up = await uploadPhotoFile(payload, pct => setProgress({
           done: i,
           total: files.length,
           pct
@@ -4829,12 +4860,13 @@ const UploadModal = ({
           albumId,
           people,
           place: place || "",
-          gps: perMeta.gps || null,
-          takenAt: perMeta.takenAt || takenDate,
+          gps: shareOriginal ? meta.gps || null : null,
+          takenAt: files.length === 1 && !retry ? takenDate : meta.takenAt || (file.lastModified ? new Date(file.lastModified) : takenDate),
           vis,
           createdAt: TS(),
           ...up
         });
+        completed++;
         setProgress({
           done: i,
           total: files.length,
@@ -4844,16 +4876,23 @@ const UploadModal = ({
       toast(`${files.length}장 업로드 완료!`, "success");
       onClose();
     } catch (e) {
-      toast(errMsg(e), "error");
+      setFiles(files.slice(completed));
+      setRetry(true);
+      toast(completed + "장 저장됨 · " + errMsg(e), "error");
+    } finally {
+      locked.current = false;
       setProgress(null);
     }
   };
   return /*#__PURE__*/React.createElement(Modal, {
     open: open,
-    onClose: onClose,
+    onClose: () => {
+      if (!locked.current) onClose();
+    },
     title: "\uD83D\uDCF7 \uC0AC\uC9C4 \uC5C5\uB85C\uB4DC"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "space-y-4"
+  }, /*#__PURE__*/React.createElement("fieldset", {
+    disabled: !!progress,
+    className: "photo-upload-fields space-y-4"
   }, /*#__PURE__*/React.createElement("input", {
     ref: inputRef,
     type: "file",
@@ -4964,9 +5003,15 @@ const UploadModal = ({
     value: place,
     onChange: e => setPlace(e.target.value),
     placeholder: "\uC608: \uC11C\uC6B8 \uD560\uBA38\uB2C8\uB301, \uC81C\uC8FC \uC5EC\uD589"
-  })), gps && /*#__PURE__*/React.createElement("p", {
-    className: "text-[12px] text-teal-500"
-  }, "\uD83D\uDCCD \uC0AC\uC9C4\uC5D0\uC11C \uC704\uCE58 \uC88C\uD45C\uB97C \uCC3E\uC558\uC5B4\uC694 (", gps.lat, ", ", gps.lng, ") \u2014 \uC9C0\uB3C4 \uAC80\uC0C9\uC5D0 \uD65C\uC6A9\uB429\uB2C8\uB2E4"), /*#__PURE__*/React.createElement(DateTimeField, {
+  })), /*#__PURE__*/React.createElement("label", {
+    className: "flex items-center gap-2 text-sm"
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "checkbox",
+    checked: shareOriginal,
+    onChange: e => setShareOriginal(e.target.checked)
+  }), "\uC704\uCE58 \uC815\uBCF4 \uD3EC\uD568 \uC6D0\uBCF8 \uC800\uC7A5"), /*#__PURE__*/React.createElement("p", {
+    className: "text-xs text-slate-500"
+  }, "\uAE30\uBCF8\uAC12\uC740 \uC704\uCE58 \uC815\uBCF4\uB97C \uC81C\uAC70\uD55C JPG\uC608\uC694. \uC6D0\uBCF8\uC744 \uC120\uD0DD\uD558\uBA74 \uC0AC\uC9C4\uC5D0 \uB4E4\uC5B4 \uC788\uB294 \uC704\uCE58\uB3C4 \uD568\uAED8 \uC800\uC7A5\uB3FC\uC694."), /*#__PURE__*/React.createElement(DateTimeField, {
     value: takenAt,
     onChange: setTakenAt,
     label: "\uCD2C\uC601 \uC2DC\uAC01"
@@ -4989,7 +5034,7 @@ const UploadModal = ({
     onClick: upload,
     disabled: !!progress,
     className: "w-full"
-  }, progress ? "업로드 중..." : "업로드")));
+  }, progress ? "업로드 중..." : retry ? "남은 사진 다시 올리기 (" + files.length + "장)" : "업로드")));
 };
 
 /* ========================================================================
@@ -5398,7 +5443,7 @@ const Gallery = ({
     setGrouped(false);
   };
   return /*#__PURE__*/React.createElement("div", {
-    className: "p-4 space-y-3 pb-safe"
+    className: "tablet-gallery p-4 space-y-3 pb-safe"
   }, /*#__PURE__*/React.createElement("h1", {
     className: "sr-only"
   }, "\uC0AC\uC9C4"), albumView && /*#__PURE__*/React.createElement(AlbumGrid, {
@@ -5499,7 +5544,7 @@ const Gallery = ({
     className: "w-full py-2.5 rounded-xl text-sm text-slate-500 dark:text-slate-300"
   }, "\uC870\uAC74 \uBAA8\uB450 \uC9C0\uC6B0\uAE30")), !photos ? /*#__PURE__*/React.createElement(Spinner, null) : list.length === 0 ? /*#__PURE__*/React.createElement(Card, {
     className: "p-8 text-center text-sm text-slate-400"
-  }, q || from || to ? "검색 결과가 없어요." : /*#__PURE__*/React.createElement(React.Fragment, null, "\uC544\uC9C1 \uC0AC\uC9C4\uC774 \uC5C6\uC5B4\uC694.", /*#__PURE__*/React.createElement("br", null), "\uC544\uB798 + \uBC84\uD2BC\uC73C\uB85C \uCD94\uAC00\uD574\uBCF4\uC138\uC694.")) : /*#__PURE__*/React.createElement(React.Fragment, null, grouped ? (() => {
+  }, q || from || to ? "검색 결과가 없어요." : /*#__PURE__*/React.createElement(React.Fragment, null, "\uC544\uC9C1 \uC0AC\uC9C4\uC774 \uC5C6\uC5B4\uC694.", /*#__PURE__*/React.createElement("br", null), canUpload ? "아래 + 버튼으로 추가해보세요." : "가족이 올린 사진이 여기에 보여요.")) : /*#__PURE__*/React.createElement(React.Fragment, null, grouped ? (() => {
     const g = [];
     let cur = null;
     list.forEach((p, i) => {
@@ -5525,7 +5570,7 @@ const Gallery = ({
     }, grp.key, " ", /*#__PURE__*/React.createElement("span", {
       className: "text-xs font-normal text-slate-400"
     }, "(", grp.items.length, ")")), /*#__PURE__*/React.createElement("div", {
-      className: "grid grid-cols-3 gap-2"
+      className: "photo-grid grid grid-cols-3 gap-2"
     }, grp.items.map(({
       p,
       i
@@ -5537,7 +5582,7 @@ const Gallery = ({
       onOpen: () => setDetail(i)
     })))));
   })() : /*#__PURE__*/React.createElement("div", {
-    className: "grid grid-cols-3 gap-2"
+    className: "photo-grid grid grid-cols-3 gap-2"
   }, list.map((p, i) => /*#__PURE__*/React.createElement(PhotoCard, {
     key: p.id,
     photo: p,
@@ -5552,7 +5597,7 @@ const Gallery = ({
   }, "\uB354 \uBD88\uB7EC\uC624\uB294 \uC911\u2026")))), canUpload && /*#__PURE__*/React.createElement("button", {
     onClick: openUpload,
     "aria-label": "\uC0AC\uC9C4 \uC5C5\uB85C\uB4DC",
-    className: "fixed bottom-24 right-1/2 translate-x-[195px] sm:right-[calc(50%-215px)] w-14 h-14 rounded-full bg-teal-500 text-white text-3xl shadow-lg flex items-center justify-center active:scale-95 z-20"
+    className: "gallery-add fixed bottom-24 right-1/2 translate-x-[195px] sm:right-[calc(50%-215px)] w-14 h-14 rounded-full bg-teal-500 text-white text-3xl shadow-lg flex items-center justify-center active:scale-95 z-20"
   }, "+"), detail != null && /*#__PURE__*/React.createElement(PhotoDetail, {
     list: list,
     index: detail,
@@ -8080,7 +8125,7 @@ const ViewerApp = ({
     label: "메달"
   }];
   return /*#__PURE__*/React.createElement("div", {
-    className: "app-shell bg-warm"
+    className: "app-shell tablet-shell bg-warm"
   }, /*#__PURE__*/React.createElement(Header, {
     dark: dark,
     setDark: setDark
@@ -8799,6 +8844,8 @@ const MainApp = () => {
     sub
   } = useHashRoute("/dashboard");
   const [uploadOpen, setUploadOpen] = useState(false);
+  const homeCamera = useRef(null);
+  const [captured, setCaptured] = useState(null);
   const [uploadCat, setUploadCat] = useState("baby");
 
   // 기본 하위탭은 Records 가 시기(출산 전/후)에 맞게 고른다
@@ -8854,14 +8901,15 @@ const MainApp = () => {
     setDark: setDark
   });
   return /*#__PURE__*/React.createElement("div", {
-    className: "app-shell bg-warm"
+    className: "app-shell tablet-shell bg-warm"
   }, /*#__PURE__*/React.createElement(Header, {
     dark: dark,
     setDark: setDark
   }), /*#__PURE__*/React.createElement(MedalWatcher, null), /*#__PURE__*/React.createElement(InstallBanner, null), /*#__PURE__*/React.createElement(DbHealthBanner, null), /*#__PURE__*/React.createElement("main", {
     className: "app-main"
   }, tab === "dashboard" && /*#__PURE__*/React.createElement(Dashboard, {
-    go: go
+    go: go,
+    onCapture: () => homeCamera.current?.click()
   }), tab === "records" && /*#__PURE__*/React.createElement(Records, {
     sub: recSub,
     setSub: setRecSub,
@@ -8878,9 +8926,27 @@ const MainApp = () => {
   }), tab === "saved" && /*#__PURE__*/React.createElement(Saved, null), tab === "settings" && /*#__PURE__*/React.createElement(Settings, null)), /*#__PURE__*/React.createElement(BottomNav, {
     tab: tab,
     setTab: setTab
+  }), /*#__PURE__*/React.createElement("input", {
+    ref: homeCamera,
+    className: "hidden",
+    type: "file",
+    accept: "image/*",
+    capture: "environment",
+    onChange: e => {
+      const f = e.target.files?.[0];
+      e.target.value = "";
+      if (f) {
+        setCaptured(f);
+        openUpload("baby");
+      }
+    }
   }), /*#__PURE__*/React.createElement(UploadModal, {
     open: uploadOpen,
-    onClose: () => setUploadOpen(false),
+    captured: captured,
+    onClose: () => {
+      setUploadOpen(false);
+      setCaptured(null);
+    },
     defaultCategory: uploadCat
   }));
 };

@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=44"></script>
+  <script src="vendor/toto-core.js?v=45"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=44"></script>
+  <script src="vendor/toto-sql.js?v=45"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=44" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=45" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -160,6 +160,23 @@
     /* 모바일 퍼스트: 앱 최대 폭 430px */
     /* 앱 셸: 화면 높이에 맞춰 세로 플렉스 → 본문(.app-main)만 내부 스크롤, 하단 메뉴바는 항상 고정 */
     .app-shell { max-width: 430px; margin: 0 auto; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+    .quick-heading {display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .quick-camera {min-height:44px;padding:0 14px;border-radius:14px;background:#0f766e;color:white;font-weight:650;font-size:14px}
+    .tablet-shell .gallery-add {right:max(16px,calc((100% - 430px)/2 + 16px));transform:none}
+    @media (min-width: 768px) and (orientation: landscape) {
+      .app-shell.tablet-shell {max-width:1180px;padding-inline:env(safe-area-inset-left) env(safe-area-inset-right)}
+      .tablet-home {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+      .tablet-home > :not([hidden]) {margin-top:0!important;min-width:0}
+      .tablet-home .quick-panel {grid-column:1/-1}
+      .tablet-shell .photo-grid {grid-template-columns:repeat(auto-fill,minmax(162px,1fr))}
+      .tablet-shell nav > div {max-width:760px}
+      .tablet-shell .gallery-add {right:max(24px,calc((100% - 1180px)/2 + 24px))}
+      .tablet-shell .app-main {scrollbar-gutter:stable}
+      .tablet-shell .app-main > div:not(.tablet-home):not(.tablet-gallery) {max-width:880px;margin-inline:auto}
+      .photo-upload-fields {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+      .photo-upload-fields > * {margin-top:0!important}
+      [role=dialog]:has(.photo-upload-fields) {max-width:760px}
+    }
     .app-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
     /* 스크롤바 숨김 (가로 필터 등) */
     .no-scrollbar::-webkit-scrollbar { display: none; }
@@ -486,7 +503,7 @@
   } = window.TotoCore;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v44";
+  const APP_VERSION = "v45";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1422,15 +1439,15 @@
      쓰는 7개 기록 구독을 전부 연 뒤 출산 전 화면을 그렸다 — 지금 또또네가
      매일 여는 화면이 필요도 없는 조회 6개가 끝나길 기다렸다.
      이제 시기만 고르고, 각 화면이 제 것만 구독한다. */
-  const Dashboard = ({ go }) => {
+  const Dashboard = ({ go, onCapture }) => {
     const ageInfo = useBabyAge();
     const ready = useBabyReady();
     // 아기 정보가 오기 전에 고르면 태어난 아기네도 출산 전 홈이 잠깐 떴다
     if (!ready) return <Spinner label="불러오는 중..." />;
-    return ageInfo.mode === "born" ? <BornHome go={go} /> : <PregnantHome go={go} />;
+    return ageInfo.mode === "born" ? <BornHome go={go} onCapture={onCapture} /> : <PregnantHome go={go} onCapture={onCapture} />;
   };
 
-  const PregnantHome = ({ go }) => {
+  const PregnantHome = ({ go, onCapture }) => {
     const ageInfo = useBabyAge();
     const baby = useBaby();
     const prenatals = useRecords("prenatal", 20);   // 출산 전 홈에 보여줄 초음파 기록
@@ -1441,7 +1458,7 @@
        볼 게 D-day 와 초음파뿐인 시기다. 그 둘을 크게 앞에 둔다.
        수유·수면·기저귀 화면은 사라진 게 아니라 '기록' 탭에 그대로 있다. */
     return (
-      <div className="p-4 space-y-4 pb-safe">
+      <div className="tablet-home p-4 space-y-4 pb-safe">
       {/* 스크린리더가 제목으로 화면을 훑는다. 화면에는 자리를 차지하지 않지만
           어떤 화면인지 읽히도록 둔다 (예전에는 H3 부터 시작해 건너뛰며 읽혔다) */}
         <h1 className="sr-only">홈</h1>
@@ -1482,8 +1499,8 @@
         </button>
 
         {/* 빠른 입력 — 이 시기에 실제로 쓰는 것만 */}
-        <Card className="p-3">
-          <p className="text-xs font-semibold text-slate-400 mb-2 px-1">⚡ 빠른 입력</p>
+        <Card className="quick-panel p-3">
+          <div className="quick-heading mb-2"><p className="text-sm font-semibold">빠른 입력</p><button className="quick-camera" onClick={onCapture}>📷 사진 찍기</button></div>
           <div className="grid grid-cols-3 gap-2">
             <button onClick={() => go("records", "prenatal")} className="flex flex-col items-center gap-1 py-3 rounded-xl bg-teal-50 dark:bg-teal-900/30 active:scale-95 transition">
               <span className="text-xl" aria-hidden="true">🔬</span><span className="text-[12px] text-slate-600 dark:text-slate-300">초음파</span>
@@ -1513,7 +1530,7 @@
 
   };
 
-  const BornHome = ({ go }) => {
+  const BornHome = ({ go, onCapture }) => {
     const { user, profile } = useAuth();
     const toast = useToast();
     const units = useUnits();
@@ -1604,7 +1621,7 @@
 
     /* ── 출산 후 홈 ───────────────────────────────────────────────── */
     return (
-      <div className="p-4 space-y-4 pb-safe">
+      <div className="tablet-home p-4 space-y-4 pb-safe">
         <h1 className="sr-only">홈</h1>
         {/* 아기 나이 + D-day */}
         <Card className="p-5 bg-gradient-to-br from-teal-50 to-violet-50 dark:from-slate-800 dark:to-slate-800">
@@ -1635,8 +1652,8 @@
 
         {/* 빠른 입력 (홈에서 1탭).
             읽을 것보다 적을 것을 위에 둔다 — 한 손으로 아기 안고 누르는 화면이다. */}
-        <Card className="p-3">
-          <p className="text-xs font-semibold text-slate-400 mb-2 px-1">⚡ 빠른 입력</p>
+        <Card className="quick-panel p-3">
+          <div className="quick-heading mb-2"><p className="text-sm font-semibold">빠른 입력</p><button className="quick-camera" onClick={onCapture}>📷 사진 찍기</button></div>
           {(() => {
             const qcls = (bg) => `flex flex-col items-center gap-1 py-2.5 rounded-xl ${bg} active:scale-95 transition disabled:opacity-50`;
             const lbl = "text-[12px] text-slate-600 dark:text-slate-300";
@@ -3182,7 +3199,7 @@
      18. 사진 업로드 모달
      ======================================================================== */
   const ALL_CATS = [{ value: "ultrasound", label: "초음파" }, { value: "baby", label: "아기사진" }, { value: "milestone", label: "성장기록" }];
-  const UploadModal = ({ open, onClose, defaultCategory = "baby" }) => {
+  const UploadModal = ({ open, onClose, captured = null, defaultCategory = "baby" }) => {
     const [albumId, setAlbumId] = useState(null);
     const [previews, setPreviews] = useState([]);   // 선택한 파일 미리보기 URL
     // 초음파 업로드는 임신 페이지에서만 → 갤러리 업로드는 아기사진/성장기록만
@@ -3196,7 +3213,10 @@
     const [personInput, setPersonInput] = useState("");
     const [place, setPlace] = useState("");       // 장소/지역 (검색용)
     const [takenAt, setTakenAt] = useState("");   // 촬영 시각 (EXIF 우선)
-    const [gps, setGps] = useState(null);         // {lat,lng}
+    const [shareOriginal, setShareOriginal] = useState(false);
+    const [retry, setRetry] = useState(false);
+    const locked = useRef(false);
+    const selection = useRef(0);
     const [vis, setVis] = useState("public");     // public(전체공개) | private(나만보기)
     const [familyNames, setFamilyNames] = useState([]);
     const [progress, setProgress] = useState(null); // {done,total,pct}
@@ -3205,8 +3225,10 @@
 
     useEffect(() => {
       if (!open) return;
-      setFiles([]); setCaption(""); setCategory(defaultCategory); setProgress(null);
-      setPeople([]); setPersonInput(""); setPlace(""); setTakenAt(toLocalInput(new Date())); setGps(null); setVis("public");
+      setFiles(captured ? [captured] : []); setShareOriginal(false); setRetry(false); setAlbumId(null); setCaption(""); setCategory(defaultCategory); setProgress(null);
+      setPeople([]); setPersonInput(""); setPlace(""); setTakenAt(toLocalInput(new Date())); setVis("public");
+      const token = ++selection.current;
+      if (captured) readPhotoMeta(captured).then(m => { if (selection.current === token && m.takenAt) setTakenAt(toLocalInput(m.takenAt)); });
       // 가족 이름 후보 불러오기 (인물 태그용)
       COL.users().get().then((s) => setFamilyNames(s.docs.map((d) => d.data().name).filter(Boolean)))
         .catch(() => setFamilyNames([]));
@@ -3222,12 +3244,13 @@
 
     const pick = async (e) => {
       const list = Array.from(e.target.files || []).slice(0, 5); // 최대 5장
-      setFiles(list);
+      if (!list.length) return;
+      const token = ++selection.current;
+      setFiles(list); setRetry(false); setTakenAt(toLocalInput(new Date()));
       if (list[0]) {
         // 첫 사진 EXIF에서 촬영일·GPS 자동 채우기
         const m = await readPhotoMeta(list[0]);
-        if (m.takenAt) setTakenAt(toLocalInput(m.takenAt));
-        if (m.gps) setGps(m.gps);
+        if (selection.current === token && m.takenAt) setTakenAt(toLocalInput(m.takenAt));
       }
     };
 
@@ -3240,38 +3263,46 @@
 
     const upload = async () => {
       if (files.length === 0) { toast("사진을 선택하세요.", "error"); return; }
+      if (locked.current) return;
+      locked.current = true;
+      let completed = 0;
       setProgress({ done: 0, total: files.length, pct: 0 });
       const takenDate = fromLocalInput(takenAt);
       try {
         for (let i = 0; i < files.length; i++) {
           // 원본은 Storage 에 그대로, 화면용 축소본은 따로 생성
-          let perMeta = { takenAt: takenDate, gps };
-          if (files.length > 1) {
-            const m = await readPhotoMeta(files[i]);
-            if (m.takenAt) perMeta.takenAt = m.takenAt;
-            if (m.gps) perMeta.gps = m.gps;
+          const file = files[i];
+          const meta = await readPhotoMeta(file);
+          let payload = file;
+          if (!shareOriginal) {
+            const clean = await makeVariant(file, 4096, 0.94);
+            payload = new File([clean.blob], "family-photo.jpg", { type: "image/jpeg" });
           }
-          const up = await uploadPhotoFile(files[i], (pct) => setProgress({ done: i, total: files.length, pct }));
+          const up = await uploadPhotoFile(payload, (pct) => setProgress({ done: i, total: files.length, pct }));
           await COL.photos().add({
             uploadedBy: user.uid,
             uploaderName: (profile && profile.name) || (user.email || "").split("@")[0],
             caption: caption || "", category, albumId,
             people, place: place || "",
-            gps: perMeta.gps || null,
-            takenAt: perMeta.takenAt || takenDate,
+            gps: shareOriginal ? meta.gps || null : null,
+            takenAt: files.length === 1 && !retry ? takenDate : meta.takenAt || (file.lastModified ? new Date(file.lastModified) : takenDate),
             vis, createdAt: TS(),
             ...up,
           });
+          completed++;
           setProgress({ done: i, total: files.length, pct: 100 });
         }
         toast(`${files.length}장 업로드 완료!`, "success");
         onClose();
-      } catch (e) { toast(errMsg(e), "error"); setProgress(null); }
+      } catch (e) {
+        setFiles(files.slice(completed)); setRetry(true);
+        toast(completed + "장 저장됨 · " + errMsg(e), "error");
+      } finally { locked.current = false; setProgress(null); }
     };
 
     return (
-      <Modal open={open} onClose={onClose} title="📷 사진 업로드">
-        <div className="space-y-4">
+      <Modal open={open} onClose={() => { if (!locked.current) onClose(); }} title="📷 사진 업로드">
+        <fieldset disabled={!!progress} className="photo-upload-fields space-y-4">
           {/* 앨범: capture 없음 → iOS에서 사진 보관함/파일 선택 가능 */}
           <input ref={inputRef} type="file" accept="image/*" multiple onChange={pick} className="hidden" />
           {/* 촬영: capture 지정 → 카메라 바로 열기 */}
@@ -3343,7 +3374,8 @@
           <Field label="장소 / 지역">
             <input className={inputCls} value={place} onChange={(e) => setPlace(e.target.value)} placeholder="예: 서울 할머니댁, 제주 여행" />
           </Field>
-          {gps && <p className="text-[12px] text-teal-500">📍 사진에서 위치 좌표를 찾았어요 ({gps.lat}, {gps.lng}) — 지도 검색에 활용됩니다</p>}
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={shareOriginal} onChange={e => setShareOriginal(e.target.checked)} />위치 정보 포함 원본 저장</label>
+          <p className="text-xs text-slate-500">기본값은 위치 정보를 제거한 JPG예요. 원본을 선택하면 사진에 들어 있는 위치도 함께 저장돼요.</p>
 
           {/* 촬영 시각 (EXIF 우선, 수정 가능) */}
           <DateTimeField value={takenAt} onChange={setTakenAt} label="촬영 시각" />
@@ -3359,8 +3391,8 @@
               </div>
             </div>
           )}
-          <Btn onClick={upload} disabled={!!progress} className="w-full">{progress ? "업로드 중..." : "업로드"}</Btn>
-        </div>
+          <Btn onClick={upload} disabled={!!progress} className="w-full">{progress ? "업로드 중..." : retry ? "남은 사진 다시 올리기 (" + files.length + "장)" : "업로드"}</Btn>
+        </fieldset>
       </Modal>
     );
   };
@@ -3666,7 +3698,7 @@
     };
 
     return (
-      <div className="p-4 space-y-3 pb-safe">
+      <div className="tablet-gallery p-4 space-y-3 pb-safe">
       {/* 스크린리더가 제목으로 화면을 훑는다. 화면에는 자리를 차지하지 않지만
           어떤 화면인지 읽히도록 둔다 (예전에는 H3 부터 시작해 건너뛰며 읽혔다) */}
         <h1 className="sr-only">사진</h1>
@@ -3753,7 +3785,7 @@
         )}
 
         {!photos ? <Spinner /> : list.length === 0 ? (
-          <Card className="p-8 text-center text-sm text-slate-400">{q || from || to ? "검색 결과가 없어요." : <>아직 사진이 없어요.<br />아래 + 버튼으로 추가해보세요.</>}</Card>
+          <Card className="p-8 text-center text-sm text-slate-400">{q || from || to ? "검색 결과가 없어요." : <>아직 사진이 없어요.<br />{canUpload ? "아래 + 버튼으로 추가해보세요." : "가족이 올린 사진이 여기에 보여요."}</>}</Card>
         ) : (
           <>
             {grouped ? (
@@ -3763,14 +3795,14 @@
                 return g.map((grp) => (
                   <div key={grp.key} className="mb-3">
                     <p className="text-sm font-bold text-slate-600 dark:text-slate-300 mb-1.5 px-1">{grp.key} <span className="text-xs font-normal text-slate-400">({grp.items.length})</span></p>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="photo-grid grid grid-cols-3 gap-2">
                       {grp.items.map(({ p, i }) => <PhotoCard key={p.id} photo={p} uid={user.uid} saved={saved.has(p.id)} onOpen={() => setDetail(i)} />)}
                     </div>
                   </div>
                 ));
               })()
             ) : (
-              <div className="grid grid-cols-3 gap-2">
+              <div className="photo-grid grid grid-cols-3 gap-2">
                 {list.map((p, i) => (
                   <PhotoCard key={p.id} photo={p} uid={user.uid} saved={saved.has(p.id)} onOpen={() => setDetail(i)} />
                 ))}
@@ -3786,7 +3818,7 @@
         {/* 업로드 FAB */}
         {canUpload && (
           <button onClick={openUpload} aria-label="사진 업로드"
-            className="fixed bottom-24 right-1/2 translate-x-[195px] sm:right-[calc(50%-215px)] w-14 h-14 rounded-full bg-teal-500 text-white text-3xl shadow-lg flex items-center justify-center active:scale-95 z-20">+</button>
+            className="gallery-add fixed bottom-24 right-1/2 translate-x-[195px] sm:right-[calc(50%-215px)] w-14 h-14 rounded-full bg-teal-500 text-white text-3xl shadow-lg flex items-center justify-center active:scale-95 z-20">+</button>
         )}
 
         {detail != null && (
@@ -5500,7 +5532,7 @@
       { id: "medals", icon: "🏅", label: "메달" },
     ];
     return (
-      <div className="app-shell bg-warm">
+      <div className="app-shell tablet-shell bg-warm">
         <Header dark={dark} setDark={setDark} />
         <MedalWatcher />
         <DbHealthBanner />
@@ -6155,6 +6187,8 @@ Script.complete();
     const [dark, setDark] = useDarkMode();
     const { nav, tab, sub } = useHashRoute("/dashboard");
     const [uploadOpen, setUploadOpen] = useState(false);
+    const homeCamera = useRef(null);
+    const [captured, setCaptured] = useState(null);
     const [uploadCat, setUploadCat] = useState("baby");
 
     // 기본 하위탭은 Records 가 시기(출산 전/후)에 맞게 고른다
@@ -6194,13 +6228,13 @@ Script.complete();
     if (isViewer) return <ViewerApp dark={dark} setDark={setDark} />;
 
     return (
-      <div className="app-shell bg-warm">
+      <div className="app-shell tablet-shell bg-warm">
         <Header dark={dark} setDark={setDark} />
         <MedalWatcher />
         <InstallBanner />
         <DbHealthBanner />
         <main className="app-main">
-          {tab === "dashboard" && <Dashboard go={go} />}
+          {tab === "dashboard" && <Dashboard go={go} onCapture={() => homeCamera.current?.click()} />}
           {tab === "records" && <Records sub={recSub} setSub={setRecSub} openUpload={() => openUpload("ultrasound")} />}
           {tab === "gallery" && <Gallery openUpload={() => openUpload("baby")} />}
           {tab === "letters" && <Letters />}
@@ -6212,7 +6246,9 @@ Script.complete();
           {tab === "settings" && <Settings />}
         </main>
         <BottomNav tab={tab} setTab={setTab} />
-        <UploadModal open={uploadOpen} onClose={() => setUploadOpen(false)} defaultCategory={uploadCat} />
+        <input ref={homeCamera} className="hidden" type="file" accept="image/*" capture="environment"
+          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) { setCaptured(f); openUpload("baby"); } }} />
+        <UploadModal open={uploadOpen} captured={captured} onClose={() => {setUploadOpen(false); setCaptured(null);}} defaultCategory={uploadCat} />
       </div>
     );
   };
@@ -6318,7 +6354,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=44"></script>
+  <script src="vendor/app-compiled.js?v=45"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
