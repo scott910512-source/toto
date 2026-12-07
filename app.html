@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=43"></script>
+  <script src="vendor/toto-core.js?v=44"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=43"></script>
+  <script src="vendor/toto-sql.js?v=44"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=43" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=44" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -486,7 +486,7 @@
   } = window.TotoCore;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v43";
+  const APP_VERSION = "v44";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1281,6 +1281,77 @@
     );
   };
 
+  /* 홈에서 수유·유축을 한 번에 적는 창.
+     아기를 안고 한 손으로 누르는 상황이라 종류·쪽·양만 큰 버튼으로 고르고
+     시각은 '지금' 으로 둔다. 시각을 고치거나 자세히 적으려면 기록 탭으로.
+     기본값은 직전 기록(종류·양)과, 모유면 지난번 반대쪽을 미리 골라 둔다. */
+  const QUICK_ML = ["30", "60", "90", "120", "150", "180"];
+  const QUICK_OZ = ["1", "2", "3", "4", "5", "6"];
+  const QUICK_MIN = ["5", "10", "15", "20", "30"];
+  const QuickFeedModal = ({ open, onClose, mode = "feeding", recent }) => {
+    const { user, profile } = useAuth();
+    const toast = useToast();
+    const units = useUnits();
+    const isPump = mode === "pump";
+    const last = recent && recent[0];
+    const lastBreast = recent && recent.find((r) => r.kind === "breast" && r.side);
+    const suggestSide = lastBreast ? (lastBreast.side === "left" ? "right" : "left") : "left";
+    const [kind, setKind] = useState("breast");
+    const [side, setSide] = useState("left");
+    const [amount, setAmount] = useState("");
+    const [dur, setDur] = useState("");
+    const [busy, setBusy] = useState(false);
+    useEffect(() => {
+      if (!open) return;
+      setKind(last && last.kind ? last.kind : "breast");
+      setSide(isPump ? (last && last.side) || "both" : suggestSide);
+      setAmount(last && last.amount ? String(units.mlToVol(last.amount)) : "");
+      setDur("");
+      setBusy(false);
+    }, [open]);
+
+    const presets = (units.vol === "oz" ? QUICK_OZ : QUICK_ML).map((v) => ({ value: v, label: v + units.volLabel }));
+    const needAmount = isPump || kind !== "breast";
+    const save = async () => {
+      setBusy(true);
+      try {
+        const amt = amount ? units.volToMl(amount) : null;
+        const d = dur ? Number(dur) : null;
+        if (isPump) {
+          await addRecordUndoable("pump", { side, amount: amt, durationMin: d, at: TS() }, user, profile, toast, `유축 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
+        } else {
+          const label = { breast: "모유", formula: "분유", mixed: "혼합" }[kind] || "수유";
+          await addRecordUndoable("feeding", { kind, side: kind === "breast" ? side : null, amount: amt, durationMin: d, at: TS() }, user, profile, toast, `${label} 수유 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
+        }
+        onClose();
+      } catch (e) { toast(errMsg(e), "error"); } finally { setBusy(false); }
+    };
+    return (
+      <Modal open={open} onClose={onClose} title={isPump ? "🤱 유축 (지금)" : "🍼 수유 (지금)"}>
+        <div className="space-y-4">
+          {!isPump && (
+            <ChipGroup label="수유 종류" value={kind} onChange={setKind}
+              options={[{ value: "breast", label: "🤱 모유" }, { value: "formula", label: "🍼 분유" }, { value: "mixed", label: "🥛 혼합" }]} />
+          )}
+          {(isPump || kind === "breast") && (
+            <ChipGroup label={isPump ? "유축 위치" : "수유 위치"} value={side} onChange={setSide}
+              options={[{ value: "left", label: "왼쪽" }, { value: "right", label: "오른쪽" }, { value: "both", label: "양쪽" }]} />
+          )}
+          {needAmount && (
+            <div>
+              <ChipGroup label={`${isPump ? "유축량" : "수유량"} (${units.volLabel})`} value={amount} onChange={setAmount} options={presets} />
+              <input className={inputCls + " mt-2"} type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)}
+                placeholder="직접 입력" aria-label={`${isPump ? "유축량" : "수유량"} 직접 입력`} />
+            </div>
+          )}
+          <ChipGroup label="걸린 시간 (분, 선택)" value={dur} onChange={(v) => setDur(v === dur ? "" : v)} options={QUICK_MIN.map((v) => ({ value: v, label: v + "분" }))} />
+          <p className="text-[12px] text-slate-400">시각은 지금으로 저장돼요. 시간을 바꾸려면 기록 탭에서 적어주세요.</p>
+          <Btn onClick={save} disabled={busy} className="w-full">{busy ? "저장 중..." : (isPump ? "유축 기록 저장" : "수유 기록 저장")}</Btn>
+        </div>
+      </Modal>
+    );
+  };
+
   // 상세 통계 (수면 패턴 · 시간대별 수유 · 주간/월간 리포트)
   const StatsModal = ({ open, onClose }) => {
     const feedings = useRecords("feeding", 400);
@@ -1457,9 +1528,31 @@
     const baby = useBaby();
     const now = useNow(30000);
     const [memoOpen, setMemoOpen] = useState(false);
+    const [feedOpen, setFeedOpen] = useState(false);
+    const [pumpOpen, setPumpOpen] = useState(false);
     const [qbusy, setQbusy] = useState(false);
 
     // 홈 빠른 입력
+    /* 수면은 한 버튼이 시작·기상을 겸한다. 자는 중이면 '기상', 아니면 '수면
+       시작'. 낮/밤은 시각으로 고른다(저녁 7시~아침 7시는 밤잠) — 밤에 아기
+       재우며 종류를 고르게 하지 않는다. 기록 탭의 수면 타이머와 같은 기록이다. */
+    const ongoingSleep = sleeps && sleeps.find((r) => !r.end);
+    const quickSleep = async () => {
+      setQbusy(true);
+      try {
+        if (ongoingSleep) {
+          const startD = toDate(ongoingSleep.start);
+          if (!startD) { toast("시작 시각 기록 중이에요. 잠시 후 다시 눌러주세요.", "error"); return; }
+          const min = Math.min(24 * 60, Math.max(1, Math.round((Date.now() - startD) / 60000)));
+          await COL.records().doc(ongoingSleep.id).update({ end: TS(), durationMin: min });
+          toast(`일어났어요 😊 · ${hm(min)} 잤어요`, "success");
+        } else {
+          const h = new Date().getHours();
+          const naptype = (h >= 19 || h < 7) ? "night" : "nap";
+          await addRecordUndoable("sleep", { naptype, start: TS(), end: null, at: TS() }, user, profile, toast, `수면 시작 😴 (${napKindLabel(naptype)})`);
+        }
+      } catch (e) { toast(errMsg(e), "error"); } finally { setQbusy(false); }
+    };
     const quickDiaper = async (t) => {
       setQbusy(true);
       try { await addRecordUndoable("diaper", { diaperType: t, color: null, at: TS() }, user, profile, toast, "기저귀 기록 추가"); }
@@ -1544,20 +1637,45 @@
             읽을 것보다 적을 것을 위에 둔다 — 한 손으로 아기 안고 누르는 화면이다. */}
         <Card className="p-3">
           <p className="text-xs font-semibold text-slate-400 mb-2 px-1">⚡ 빠른 입력</p>
-          <div className="grid grid-cols-4 gap-2">
-            <button disabled={qbusy} onClick={() => quickDiaper("pee")} className="flex flex-col items-center gap-1 py-2.5 rounded-xl bg-sky-50 dark:bg-sky-900/30 active:scale-95 transition disabled:opacity-50">
-              <span className="text-xl">💧</span><span className="text-[12px] text-slate-600 dark:text-slate-300">소변</span>
-            </button>
-            <button disabled={qbusy} onClick={() => quickDiaper("poo")} className="flex flex-col items-center gap-1 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-900/30 active:scale-95 transition disabled:opacity-50">
-              <span className="text-xl">💩</span><span className="text-[12px] text-slate-600 dark:text-slate-300">대변</span>
-            </button>
-            <button disabled={qbusy} onClick={quickRepeatFeed} className="flex flex-col items-center gap-1 py-2.5 rounded-xl bg-teal-50 dark:bg-teal-900/30 active:scale-95 transition disabled:opacity-50">
-              <span className="text-xl">🔁</span><span className="text-[12px] text-slate-600 dark:text-slate-300">수유반복</span>
-            </button>
-            <button onClick={() => setMemoOpen(true)} className="flex flex-col items-center gap-1 py-2.5 rounded-xl bg-violet-50 dark:bg-violet-900/30 active:scale-95 transition">
-              <span className="text-xl">📝</span><span className="text-[12px] text-slate-600 dark:text-slate-300">메모</span>
-            </button>
-          </div>
+          {(() => {
+            const qcls = (bg) => `flex flex-col items-center gap-1 py-2.5 rounded-xl ${bg} active:scale-95 transition disabled:opacity-50`;
+            const lbl = "text-[12px] text-slate-600 dark:text-slate-300";
+            const sleepStart = ongoingSleep && toDate(ongoingSleep.start);
+            const sleepMin = sleepStart ? Math.max(0, Math.floor((now - sleepStart) / 60000)) : null;
+            return (
+              <div className="grid grid-cols-4 gap-2">
+                {/* 1줄: 지금 당장 적는 것 */}
+                <button disabled={qbusy} onClick={quickSleep} aria-label={ongoingSleep ? "기상 (수면 종료)" : "수면 시작"}
+                  className={qcls(ongoingSleep ? "bg-violet-100 dark:bg-violet-900/50 ring-2 ring-violet-300 dark:ring-violet-600" : "bg-violet-50 dark:bg-violet-900/30")}>
+                  <span className="text-xl" aria-hidden="true">{ongoingSleep ? "😊" : "😴"}</span>
+                  <span className={lbl}>{ongoingSleep ? "기상" : "수면시작"}</span>
+                  {sleepMin != null && <span className="text-[12px] text-violet-500 -mt-1 tabular-nums">{sleepMin < 60 ? `${sleepMin}분` : hm(sleepMin)}</span>}
+                </button>
+                <button disabled={qbusy} onClick={() => setFeedOpen(true)} className={qcls("bg-teal-50 dark:bg-teal-900/30")}>
+                  <span className="text-xl" aria-hidden="true">🍼</span><span className={lbl}>수유</span>
+                </button>
+                <button disabled={qbusy} onClick={() => quickDiaper("pee")} className={qcls("bg-sky-50 dark:bg-sky-900/30")}>
+                  <span className="text-xl" aria-hidden="true">💧</span><span className={lbl}>소변</span>
+                </button>
+                <button disabled={qbusy} onClick={() => quickDiaper("poo")} className={qcls("bg-amber-50 dark:bg-amber-900/30")}>
+                  <span className="text-xl" aria-hidden="true">💩</span><span className={lbl}>대변</span>
+                </button>
+                {/* 2줄: 그 다음으로 자주 */}
+                <button disabled={qbusy} onClick={quickRepeatFeed} className={qcls("bg-teal-50 dark:bg-teal-900/30")}>
+                  <span className="text-xl" aria-hidden="true">🔁</span><span className={lbl}>수유반복</span>
+                </button>
+                <button disabled={qbusy} onClick={() => setPumpOpen(true)} className={qcls("bg-rose-50 dark:bg-rose-900/30")}>
+                  <span className="text-xl" aria-hidden="true">🤱</span><span className={lbl}>유축</span>
+                </button>
+                <button onClick={() => setMemoOpen(true)} className={qcls("bg-violet-50 dark:bg-violet-900/30")}>
+                  <span className="text-xl" aria-hidden="true">📝</span><span className={lbl}>메모</span>
+                </button>
+                <button onClick={() => go("records")} className={qcls("bg-slate-100 dark:bg-slate-700")}>
+                  <span className="text-xl" aria-hidden="true">📋</span><span className={lbl}>전체기록</span>
+                </button>
+              </div>
+            );
+          })()}
         </Card>
         {/* 오늘 요약 — 눌러서 해당 기록으로 */}
         <div className="grid grid-cols-3 gap-3">
@@ -1608,6 +1726,8 @@
         })()}
 
         <QuickMemoModal open={memoOpen} onClose={() => setMemoOpen(false)} />
+        <QuickFeedModal open={feedOpen} onClose={() => setFeedOpen(false)} mode="feeding" recent={feedings} />
+        <QuickFeedModal open={pumpOpen} onClose={() => setPumpOpen(false)} mode="pump" recent={pumps} />
         <StatsModal open={statsOpen} onClose={() => setStatsOpen(false)} />
 
         {/* 주간 통계 */}
@@ -6198,7 +6318,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=43"></script>
+  <script src="vendor/app-compiled.js?v=44"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

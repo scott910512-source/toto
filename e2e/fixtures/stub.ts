@@ -23,6 +23,8 @@ export type Seed = {
   /** 기록·사진·가족 조회가 이 오류로 실패한다 (빈 문자열이면 정상).
       테스트 중 window.__E2E.dbError 를 바꾸면 그 뒤 조회부터 반영된다. */
   dbError?: string;
+  /** 30분 전에 시작해 아직 안 끝난 수면 한 건을 넣는다 (홈 '기상' 버튼용) */
+  ongoingSleep?: boolean;
 };
 
 export function stubScript(seed: Seed = {}): string {
@@ -31,6 +33,7 @@ export function stubScript(seed: Seed = {}): string {
     dueDate: "2026-12-14", birthDate: "", records: 2, photos: 3,
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
+    ongoingSleep: false,
     ...seed,
   };
 
@@ -86,7 +89,17 @@ export function stubScript(seed: Seed = {}): string {
       created_by: UID, creator_name: "아부지요",
       data: r === 0
         ? { title: "사랑하는 또또에게", body: "건강하게 나와줘", vis: "public" }
-        : { naptype: "night", durationMin: 480 }
+        : { naptype: "night", durationMin: 480,
+            start: new Date(now - r * 3600000 - 480 * 60000).toISOString(),
+            end: new Date(now - r * 3600000).toISOString() }
+    });
+  }
+  if (SEED.ongoingSleep) {
+    var st = new Date(now - 30 * 60000).toISOString();
+    RECORDS.push({
+      id: "sleeping", family_id: "fam-1", type: "sleep", at: st, created_at: st,
+      created_by: UID, creator_name: "아부지요",
+      data: { naptype: "nap", start: st, end: null }
     });
   }
 

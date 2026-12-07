@@ -197,7 +197,7 @@ const {
 } = window.TotoCore;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v43";
+const APP_VERSION = "v44";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1308,6 +1308,144 @@ const QuickMemoModal = ({
   }, busy ? "저장 중..." : "메모 저장")));
 };
 
+/* 홈에서 수유·유축을 한 번에 적는 창.
+   아기를 안고 한 손으로 누르는 상황이라 종류·쪽·양만 큰 버튼으로 고르고
+   시각은 '지금' 으로 둔다. 시각을 고치거나 자세히 적으려면 기록 탭으로.
+   기본값은 직전 기록(종류·양)과, 모유면 지난번 반대쪽을 미리 골라 둔다. */
+const QUICK_ML = ["30", "60", "90", "120", "150", "180"];
+const QUICK_OZ = ["1", "2", "3", "4", "5", "6"];
+const QUICK_MIN = ["5", "10", "15", "20", "30"];
+const QuickFeedModal = ({
+  open,
+  onClose,
+  mode = "feeding",
+  recent
+}) => {
+  const {
+    user,
+    profile
+  } = useAuth();
+  const toast = useToast();
+  const units = useUnits();
+  const isPump = mode === "pump";
+  const last = recent && recent[0];
+  const lastBreast = recent && recent.find(r => r.kind === "breast" && r.side);
+  const suggestSide = lastBreast ? lastBreast.side === "left" ? "right" : "left" : "left";
+  const [kind, setKind] = useState("breast");
+  const [side, setSide] = useState("left");
+  const [amount, setAmount] = useState("");
+  const [dur, setDur] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setKind(last && last.kind ? last.kind : "breast");
+    setSide(isPump ? last && last.side || "both" : suggestSide);
+    setAmount(last && last.amount ? String(units.mlToVol(last.amount)) : "");
+    setDur("");
+    setBusy(false);
+  }, [open]);
+  const presets = (units.vol === "oz" ? QUICK_OZ : QUICK_ML).map(v => ({
+    value: v,
+    label: v + units.volLabel
+  }));
+  const needAmount = isPump || kind !== "breast";
+  const save = async () => {
+    setBusy(true);
+    try {
+      const amt = amount ? units.volToMl(amount) : null;
+      const d = dur ? Number(dur) : null;
+      if (isPump) {
+        await addRecordUndoable("pump", {
+          side,
+          amount: amt,
+          durationMin: d,
+          at: TS()
+        }, user, profile, toast, `유축 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
+      } else {
+        const label = {
+          breast: "모유",
+          formula: "분유",
+          mixed: "혼합"
+        }[kind] || "수유";
+        await addRecordUndoable("feeding", {
+          kind,
+          side: kind === "breast" ? side : null,
+          amount: amt,
+          durationMin: d,
+          at: TS()
+        }, user, profile, toast, `${label} 수유 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
+      }
+      onClose();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return /*#__PURE__*/React.createElement(Modal, {
+    open: open,
+    onClose: onClose,
+    title: isPump ? "🤱 유축 (지금)" : "🍼 수유 (지금)"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "space-y-4"
+  }, !isPump && /*#__PURE__*/React.createElement(ChipGroup, {
+    label: "\uC218\uC720 \uC885\uB958",
+    value: kind,
+    onChange: setKind,
+    options: [{
+      value: "breast",
+      label: "🤱 모유"
+    }, {
+      value: "formula",
+      label: "🍼 분유"
+    }, {
+      value: "mixed",
+      label: "🥛 혼합"
+    }]
+  }), (isPump || kind === "breast") && /*#__PURE__*/React.createElement(ChipGroup, {
+    label: isPump ? "유축 위치" : "수유 위치",
+    value: side,
+    onChange: setSide,
+    options: [{
+      value: "left",
+      label: "왼쪽"
+    }, {
+      value: "right",
+      label: "오른쪽"
+    }, {
+      value: "both",
+      label: "양쪽"
+    }]
+  }), needAmount && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement(ChipGroup, {
+    label: `${isPump ? "유축량" : "수유량"} (${units.volLabel})`,
+    value: amount,
+    onChange: setAmount,
+    options: presets
+  }), /*#__PURE__*/React.createElement("input", {
+    className: inputCls + " mt-2",
+    type: "number",
+    inputMode: "decimal",
+    value: amount,
+    onChange: e => setAmount(e.target.value),
+    placeholder: "\uC9C1\uC811 \uC785\uB825",
+    "aria-label": `${isPump ? "유축량" : "수유량"} 직접 입력`
+  })), /*#__PURE__*/React.createElement(ChipGroup, {
+    label: "\uAC78\uB9B0 \uC2DC\uAC04 (\uBD84, \uC120\uD0DD)",
+    value: dur,
+    onChange: v => setDur(v === dur ? "" : v),
+    options: QUICK_MIN.map(v => ({
+      value: v,
+      label: v + "분"
+    }))
+  }), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uC2DC\uAC01\uC740 \uC9C0\uAE08\uC73C\uB85C \uC800\uC7A5\uB3FC\uC694. \uC2DC\uAC04\uC744 \uBC14\uAFB8\uB824\uBA74 \uAE30\uB85D \uD0ED\uC5D0\uC11C \uC801\uC5B4\uC8FC\uC138\uC694."), /*#__PURE__*/React.createElement(Btn, {
+    onClick: save,
+    disabled: busy,
+    className: "w-full"
+  }, busy ? "저장 중..." : isPump ? "유축 기록 저장" : "수유 기록 저장")));
+};
+
 // 상세 통계 (수면 패턴 · 시간대별 수유 · 주간/월간 리포트)
 const StatsModal = ({
   open,
@@ -1554,9 +1692,46 @@ const BornHome = ({
   const baby = useBaby();
   const now = useNow(30000);
   const [memoOpen, setMemoOpen] = useState(false);
+  const [feedOpen, setFeedOpen] = useState(false);
+  const [pumpOpen, setPumpOpen] = useState(false);
   const [qbusy, setQbusy] = useState(false);
 
   // 홈 빠른 입력
+  /* 수면은 한 버튼이 시작·기상을 겸한다. 자는 중이면 '기상', 아니면 '수면
+     시작'. 낮/밤은 시각으로 고른다(저녁 7시~아침 7시는 밤잠) — 밤에 아기
+     재우며 종류를 고르게 하지 않는다. 기록 탭의 수면 타이머와 같은 기록이다. */
+  const ongoingSleep = sleeps && sleeps.find(r => !r.end);
+  const quickSleep = async () => {
+    setQbusy(true);
+    try {
+      if (ongoingSleep) {
+        const startD = toDate(ongoingSleep.start);
+        if (!startD) {
+          toast("시작 시각 기록 중이에요. 잠시 후 다시 눌러주세요.", "error");
+          return;
+        }
+        const min = Math.min(24 * 60, Math.max(1, Math.round((Date.now() - startD) / 60000)));
+        await COL.records().doc(ongoingSleep.id).update({
+          end: TS(),
+          durationMin: min
+        });
+        toast(`일어났어요 😊 · ${hm(min)} 잤어요`, "success");
+      } else {
+        const h = new Date().getHours();
+        const naptype = h >= 19 || h < 7 ? "night" : "nap";
+        await addRecordUndoable("sleep", {
+          naptype,
+          start: TS(),
+          end: null,
+          at: TS()
+        }, user, profile, toast, `수면 시작 😴 (${napKindLabel(naptype)})`);
+      }
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setQbusy(false);
+    }
+  };
   const quickDiaper = async t => {
     setQbusy(true);
     try {
@@ -1683,40 +1858,88 @@ const BornHome = ({
     className: "p-3"
   }, /*#__PURE__*/React.createElement("p", {
     className: "text-xs font-semibold text-slate-400 mb-2 px-1"
-  }, "\u26A1 \uBE60\uB978 \uC785\uB825"), /*#__PURE__*/React.createElement("div", {
-    className: "grid grid-cols-4 gap-2"
-  }, /*#__PURE__*/React.createElement("button", {
-    disabled: qbusy,
-    onClick: () => quickDiaper("pee"),
-    className: "flex flex-col items-center gap-1 py-2.5 rounded-xl bg-sky-50 dark:bg-sky-900/30 active:scale-95 transition disabled:opacity-50"
-  }, /*#__PURE__*/React.createElement("span", {
-    className: "text-xl"
-  }, "\uD83D\uDCA7"), /*#__PURE__*/React.createElement("span", {
-    className: "text-[12px] text-slate-600 dark:text-slate-300"
-  }, "\uC18C\uBCC0")), /*#__PURE__*/React.createElement("button", {
-    disabled: qbusy,
-    onClick: () => quickDiaper("poo"),
-    className: "flex flex-col items-center gap-1 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-900/30 active:scale-95 transition disabled:opacity-50"
-  }, /*#__PURE__*/React.createElement("span", {
-    className: "text-xl"
-  }, "\uD83D\uDCA9"), /*#__PURE__*/React.createElement("span", {
-    className: "text-[12px] text-slate-600 dark:text-slate-300"
-  }, "\uB300\uBCC0")), /*#__PURE__*/React.createElement("button", {
-    disabled: qbusy,
-    onClick: quickRepeatFeed,
-    className: "flex flex-col items-center gap-1 py-2.5 rounded-xl bg-teal-50 dark:bg-teal-900/30 active:scale-95 transition disabled:opacity-50"
-  }, /*#__PURE__*/React.createElement("span", {
-    className: "text-xl"
-  }, "\uD83D\uDD01"), /*#__PURE__*/React.createElement("span", {
-    className: "text-[12px] text-slate-600 dark:text-slate-300"
-  }, "\uC218\uC720\uBC18\uBCF5")), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setMemoOpen(true),
-    className: "flex flex-col items-center gap-1 py-2.5 rounded-xl bg-violet-50 dark:bg-violet-900/30 active:scale-95 transition"
-  }, /*#__PURE__*/React.createElement("span", {
-    className: "text-xl"
-  }, "\uD83D\uDCDD"), /*#__PURE__*/React.createElement("span", {
-    className: "text-[12px] text-slate-600 dark:text-slate-300"
-  }, "\uBA54\uBAA8")))), /*#__PURE__*/React.createElement("div", {
+  }, "\u26A1 \uBE60\uB978 \uC785\uB825"), (() => {
+    const qcls = bg => `flex flex-col items-center gap-1 py-2.5 rounded-xl ${bg} active:scale-95 transition disabled:opacity-50`;
+    const lbl = "text-[12px] text-slate-600 dark:text-slate-300";
+    const sleepStart = ongoingSleep && toDate(ongoingSleep.start);
+    const sleepMin = sleepStart ? Math.max(0, Math.floor((now - sleepStart) / 60000)) : null;
+    return /*#__PURE__*/React.createElement("div", {
+      className: "grid grid-cols-4 gap-2"
+    }, /*#__PURE__*/React.createElement("button", {
+      disabled: qbusy,
+      onClick: quickSleep,
+      "aria-label": ongoingSleep ? "기상 (수면 종료)" : "수면 시작",
+      className: qcls(ongoingSleep ? "bg-violet-100 dark:bg-violet-900/50 ring-2 ring-violet-300 dark:ring-violet-600" : "bg-violet-50 dark:bg-violet-900/30")
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "text-xl",
+      "aria-hidden": "true"
+    }, ongoingSleep ? "😊" : "😴"), /*#__PURE__*/React.createElement("span", {
+      className: lbl
+    }, ongoingSleep ? "기상" : "수면시작"), sleepMin != null && /*#__PURE__*/React.createElement("span", {
+      className: "text-[12px] text-violet-500 -mt-1 tabular-nums"
+    }, sleepMin < 60 ? `${sleepMin}분` : hm(sleepMin))), /*#__PURE__*/React.createElement("button", {
+      disabled: qbusy,
+      onClick: () => setFeedOpen(true),
+      className: qcls("bg-teal-50 dark:bg-teal-900/30")
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "text-xl",
+      "aria-hidden": "true"
+    }, "\uD83C\uDF7C"), /*#__PURE__*/React.createElement("span", {
+      className: lbl
+    }, "\uC218\uC720")), /*#__PURE__*/React.createElement("button", {
+      disabled: qbusy,
+      onClick: () => quickDiaper("pee"),
+      className: qcls("bg-sky-50 dark:bg-sky-900/30")
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "text-xl",
+      "aria-hidden": "true"
+    }, "\uD83D\uDCA7"), /*#__PURE__*/React.createElement("span", {
+      className: lbl
+    }, "\uC18C\uBCC0")), /*#__PURE__*/React.createElement("button", {
+      disabled: qbusy,
+      onClick: () => quickDiaper("poo"),
+      className: qcls("bg-amber-50 dark:bg-amber-900/30")
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "text-xl",
+      "aria-hidden": "true"
+    }, "\uD83D\uDCA9"), /*#__PURE__*/React.createElement("span", {
+      className: lbl
+    }, "\uB300\uBCC0")), /*#__PURE__*/React.createElement("button", {
+      disabled: qbusy,
+      onClick: quickRepeatFeed,
+      className: qcls("bg-teal-50 dark:bg-teal-900/30")
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "text-xl",
+      "aria-hidden": "true"
+    }, "\uD83D\uDD01"), /*#__PURE__*/React.createElement("span", {
+      className: lbl
+    }, "\uC218\uC720\uBC18\uBCF5")), /*#__PURE__*/React.createElement("button", {
+      disabled: qbusy,
+      onClick: () => setPumpOpen(true),
+      className: qcls("bg-rose-50 dark:bg-rose-900/30")
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "text-xl",
+      "aria-hidden": "true"
+    }, "\uD83E\uDD31"), /*#__PURE__*/React.createElement("span", {
+      className: lbl
+    }, "\uC720\uCD95")), /*#__PURE__*/React.createElement("button", {
+      onClick: () => setMemoOpen(true),
+      className: qcls("bg-violet-50 dark:bg-violet-900/30")
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "text-xl",
+      "aria-hidden": "true"
+    }, "\uD83D\uDCDD"), /*#__PURE__*/React.createElement("span", {
+      className: lbl
+    }, "\uBA54\uBAA8")), /*#__PURE__*/React.createElement("button", {
+      onClick: () => go("records"),
+      className: qcls("bg-slate-100 dark:bg-slate-700")
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "text-xl",
+      "aria-hidden": "true"
+    }, "\uD83D\uDCCB"), /*#__PURE__*/React.createElement("span", {
+      className: lbl
+    }, "\uC804\uCCB4\uAE30\uB85D")));
+  })()), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-3 gap-3"
   }, [{
     icon: "🍼",
@@ -1791,6 +2014,16 @@ const BornHome = ({
   })(), /*#__PURE__*/React.createElement(QuickMemoModal, {
     open: memoOpen,
     onClose: () => setMemoOpen(false)
+  }), /*#__PURE__*/React.createElement(QuickFeedModal, {
+    open: feedOpen,
+    onClose: () => setFeedOpen(false),
+    mode: "feeding",
+    recent: feedings
+  }), /*#__PURE__*/React.createElement(QuickFeedModal, {
+    open: pumpOpen,
+    onClose: () => setPumpOpen(false),
+    mode: "pump",
+    recent: pumps
   }), /*#__PURE__*/React.createElement(StatsModal, {
     open: statsOpen,
     onClose: () => setStatsOpen(false)
