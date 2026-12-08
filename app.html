@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=44"></script>
+  <script src="vendor/toto-core.js?v=45"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=44"></script>
+  <script src="vendor/toto-sql.js?v=45"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=44" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=45" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -473,9 +473,9 @@
      · hm 이 24시간을 넘는 값을 잘라낸다
      · 망가진 날짜에 'Invalid Date' 가 찍히지 않는다 */
   const {
-    toDate, fmtTime, fmtDate, fmtDateTime, ymd, isSameDay,
+    toDate, fmtTime, fmtDate, fmtDateTime, fmtDot, ymd, isSameDay,
     pad2, toLocalInput, fromLocalInput, ago, hm,
-    babyAge: coreBabyAge, dday: coreDday,
+    babyAge: coreBabyAge, dday: coreDday, isValidHm, birthMoment, sinceBirth,
     errMsg, diagnoseConfig, inspectBackup, verifyBackup,
     SV, isSV, applySV, isoOf,
     MAPPERS, FIELD_COL, ROLE_TO_DB, ROLE_FROM_DB,
@@ -486,7 +486,7 @@
   } = window.TotoCore;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v44";
+  const APP_VERSION = "v45";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1418,6 +1418,61 @@
     );
   };
 
+  /* 🐣 태어났어요 — 출생일·시각을 아기 정보에 넣는 창.
+     D-day 와 홈 화면은 '아기 정보의 출생일' 로만 바뀐다. 다이어리의 "세상에
+     온 날" 을 적어도 D-day 는 그대로였고, 실제로 그 둘을 헷갈렸다
+     (2026-12-08). 그래서 출산 전 홈 맨 위에 이 버튼을 두고, 날짜와 시각을
+     한 번에 받는다. 시각은 선택이지만 첫 이틀 "태어난 지 N시간" 에 쓴다.
+     다이어리 "세상에 온 날" 이 비어 있으면 같은 시각으로 함께 적어 둔다. */
+  const BornModal = ({ open, onClose }) => {
+    const { user, profile } = useAuth();
+    const toast = useToast();
+    const baby = useBaby();
+    const [date, setDate] = useState("");
+    const [time, setTime] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [err, setErr] = useState(null);
+    useEffect(() => {
+      if (!open) return;
+      const n = new Date();
+      setDate(baby.birthDate || ymd(n));
+      setTime(baby.birthTime || `${pad2(n.getHours())}:${pad2(n.getMinutes())}`);
+      setErr(null); setBusy(false);
+    }, [open]);
+    const save = async () => {
+      if (!date) { setErr("출생일을 골라주세요."); return; }
+      if (date > ymd(new Date())) { setErr("출생일이 오늘보다 뒤예요. 날짜를 확인해주세요."); return; }
+      if (time && !isValidHm(time)) { setErr("시각은 00:00~23:59 사이로 적어주세요."); return; }
+      setErr(null); setBusy(true);
+      try {
+        await COL.settings().set({ birthDate: date, birthTime: time || "" }, { merge: true });
+        // 다이어리 첫 칸이 비어 있으면 같은 시각으로 채운다 (있으면 손대지 않는다)
+        try {
+          const snap = await COL.records().where("type", "==", "milestone").get();
+          const has = snap.docs.some((d) => d.data().slot === "born");
+          if (!has) {
+            const at = new Date(`${date}T${time && isValidHm(time) ? time : "00:00"}:00`);
+            await addRecord("milestone", { title: "세상에 온 날", note: null, image: null, slot: "born", at }, user, profile);
+          }
+        } catch (e) { console.warn("다이어리 자동 기록 실패(계속 진행):", e && e.message); }
+        toast(`${baby.name} 태어난 걸 축하해요 🎉 홈이 생후 화면으로 바뀌어요.`, "success", { ms: 6000 });
+        onClose();
+      } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    };
+    return (
+      <Modal open={open} onClose={onClose} title="🐣 태어났어요!">
+        <div className="space-y-4">
+          <p className="text-sm text-slate-500 dark:text-slate-400">출생일을 넣으면 D-day 가 "생후 N일" 로 바뀌고 수유·수면 빠른 입력이 홈에 나와요.</p>
+          <Field label="출생일"><input className={inputCls + " w-full"} type="date" value={date} max={ymd(new Date())} onChange={(e) => setDate(e.target.value)} /></Field>
+          <Field label="출생 시각 (선택)"><input className={inputCls + " w-full"} type="time" value={time} onChange={(e) => setTime(e.target.value)} /></Field>
+          {err && <p role="alert" className="text-xs text-rose-500">{err}</p>}
+          <Btn onClick={save} disabled={busy} className="w-full">{busy ? "저장 중..." : "🎉 출생 기록 저장"}</Btn>
+          <p className="text-[12px] text-slate-400">나중에 더보기 → 아기 정보에서 고칠 수 있어요.</p>
+        </div>
+      </Modal>
+    );
+  };
+
   /* 홈은 시기에 따라 전혀 다른 화면이다. 예전에는 한 컴포넌트가 출산 후에
      쓰는 7개 기록 구독을 전부 연 뒤 출산 전 화면을 그렸다 — 지금 또또네가
      매일 여는 화면이 필요도 없는 조회 6개가 끝나길 기다렸다.
@@ -1433,8 +1488,10 @@
   const PregnantHome = ({ go }) => {
     const ageInfo = useBabyAge();
     const baby = useBaby();
+    const { isAdmin } = useAuth();
     const prenatals = useRecords("prenatal", 20);   // 출산 전 홈에 보여줄 초음파 기록
     const [memoOpen, setMemoOpen] = useState(false);
+    const [bornOpen, setBornOpen] = useState(false);
     const lastUs = prenatals && prenatals.length ? prenatals[0] : null;
 
     /* ── 출산 전 홈 ──────────────────────────────────────────────────
@@ -1460,6 +1517,16 @@
             </>
           )}
         </Card>
+
+        {/* 태어난 날 누르는 버튼. 관리자만 아기 정보를 바꿀 수 있으니 관리자에게만.
+            다른 가족에게는 "관리자가 넣으면 바뀐다" 를 알린다 — 안 그러면 다들
+            다이어리에 적고 왜 D-day 가 그대로인지 묻는다. */}
+        {isAdmin ? (
+          <Btn variant="primary" onClick={() => setBornOpen(true)} className="w-full text-base py-4">🐣 {baby.name} 태어났어요!</Btn>
+        ) : (
+          <p className="text-[12px] text-slate-400 text-center">아기가 태어나면 관리자(엄마·아빠)가 출생일을 넣어요. 그러면 홈이 바뀝니다.</p>
+        )}
+        <BornModal open={bornOpen} onClose={() => setBornOpen(false)} />
 
         {/* 가장 최근 초음파 — 지금 시기에 가장 자주 들여다보는 것 */}
         <button className="w-full text-left" onClick={() => go("records", "prenatal")}>
@@ -1610,6 +1677,17 @@
         <Card className="p-5 bg-gradient-to-br from-teal-50 to-violet-50 dark:from-slate-800 dark:to-slate-800">
           <p className="text-sm text-slate-500 dark:text-slate-400">{baby.name}</p>
           <p className="text-2xl font-bold text-slate-800 dark:text-white mt-0.5">{ageInfo.label}</p>
+          {(() => {
+            // 첫 이틀은 시간 단위가 더 와닿는다 — 출생 시각이 있을 때만
+            const since = sinceBirth(baby, new Date(now));
+            const born = birthMoment(baby);
+            return (
+              <>
+                {since && <p className="text-sm text-violet-500 mt-0.5 font-medium">{since}</p>}
+                {born && <p className="text-[12px] text-slate-400 mt-1">🐣 {fmtDot(born)}{baby.birthTime ? ` ${fmtTime(born)}` : ""} 출생</p>}
+              </>
+            );
+          })()}
           {(() => {
             // 다가오는 기념일 D-day (100일/200일/돌/2돌)
             const ms = [{ d: 100, n: "100일" }, { d: 200, n: "200일" }, { d: 365, n: "첫 돌" }, { d: 730, n: "두 돌" }];
@@ -2586,7 +2664,8 @@
   ];
 
   const DiaryEntryModal = ({ entry, onClose }) => {
-    const { user, profile } = useAuth();
+    const { user, profile, isAdmin } = useAuth();
+    const baby = useBaby();
     const toast = useToast();
     const [title, setTitle] = useState("");
     const [note, setNote] = useState("");
@@ -2614,7 +2693,16 @@
         const payload = { title: title.trim(), note: note || null, image: image || null, slot: slot ? slot.key : null, at: fromLocalInput(at) };
         if (rec) await COL.records().doc(rec.id).update(payload);
         else await addRecord("milestone", payload, user, profile);
-        toast("다이어리에 담았어요 📖", "success"); onClose();
+        /* "세상에 온 날" 을 적었는데 아기 정보에 출생일이 없으면 같이 넣는다.
+           D-day 와 홈은 아기 정보의 출생일로만 바뀐다 — 여기만 적고 왜
+           D-day 가 그대로냐고 물었다 (2026-12-08). 이미 있으면 건드리지 않는다. */
+        let extra = "";
+        if (slot && slot.key === "born" && isAdmin && !baby.birthDate && payload.at <= new Date()) {
+          const d = payload.at;
+          await COL.settings().set({ birthDate: ymd(d), birthTime: `${pad2(d.getHours())}:${pad2(d.getMinutes())}` }, { merge: true });
+          extra = " 출생일·시각도 아기 정보에 넣었어요 — 홈이 바뀌어요 🐣";
+        }
+        toast("다이어리에 담았어요 📖" + extra, "success", extra ? { ms: 6000 } : undefined); onClose();
       } catch (e) { toast(errMsg(e), "error"); } finally { setBusy(false); }
     };
     return (
@@ -4988,7 +5076,7 @@
     const confirm = useConfirm();
     const baby = useBaby();
     const [users, setUsers] = useState(null);
-    const [babyForm, setBabyForm] = useState({ name: baby.name, birthDate: baby.birthDate || "", dueDate: baby.dueDate || "", sex: baby.sex || "", unitsVol: (baby.units && baby.units.vol) || "ml" });
+    const [babyForm, setBabyForm] = useState({ name: baby.name, birthDate: baby.birthDate || "", birthTime: baby.birthTime || "", dueDate: baby.dueDate || "", sex: baby.sex || "", unitsVol: (baby.units && baby.units.vol) || "ml" });
     const [addOpen, setAddOpen] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
     const [backupBusy, setBackupBusy] = useState(false);
@@ -4996,7 +5084,7 @@
     const [nickOpen, setNickOpen] = useState(false);
     const [statusUser, setStatusUser] = useState(null); // 현황보기 대상
 
-    useEffect(() => setBabyForm({ name: baby.name, birthDate: baby.birthDate || "", dueDate: baby.dueDate || "", sex: baby.sex || "", unitsVol: (baby.units && baby.units.vol) || "ml" }), [baby]);
+    useEffect(() => setBabyForm({ name: baby.name, birthDate: baby.birthDate || "", birthTime: baby.birthTime || "", dueDate: baby.dueDate || "", sex: baby.sex || "", unitsVol: (baby.units && baby.units.vol) || "ml" }), [baby]);
 
     useEffect(() => {
       if (!isAdmin) return;
@@ -5176,7 +5264,10 @@
           <h3 className="font-bold text-slate-800 dark:text-white">아기 정보 {isAdmin ? "" : "(관리자만 수정)"}</h3>
           <Field label="이름"><input className={inputCls} value={babyForm.name} disabled={!isAdmin} onChange={(e) => setBabyForm({ ...babyForm, name: e.target.value })} /></Field>
           <Field label="출산 예정일"><input className={inputCls + " w-full"} type="date" value={babyForm.dueDate} disabled={!isAdmin} onChange={(e) => setBabyForm({ ...babyForm, dueDate: e.target.value })} /></Field>
-          <Field label="출생일 (태어난 뒤 입력)"><input className={inputCls + " w-full"} type="date" value={babyForm.birthDate} disabled={!isAdmin} onChange={(e) => setBabyForm({ ...babyForm, birthDate: e.target.value })} /></Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="출생일 (태어난 뒤 입력)"><input className={inputCls + " w-full"} type="date" value={babyForm.birthDate} disabled={!isAdmin} onChange={(e) => setBabyForm({ ...babyForm, birthDate: e.target.value })} /></Field>
+            <Field label="출생 시각 (선택)"><input className={inputCls + " w-full"} type="time" value={babyForm.birthTime} disabled={!isAdmin} onChange={(e) => setBabyForm({ ...babyForm, birthTime: e.target.value })} /></Field>
+          </div>
           {isAdmin ? (
             <>
               <ChipGroup label="성별 (WHO 성장곡선용)" value={babyForm.sex} onChange={(v) => setBabyForm({ ...babyForm, sex: v })}
@@ -6318,7 +6409,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=44"></script>
+  <script src="vendor/app-compiled.js?v=45"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

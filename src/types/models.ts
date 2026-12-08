@@ -22,6 +22,8 @@ export interface BabyInfo {
   name?: string;
   /** 출생일 (YYYY-MM-DD). 비어 있으면 임신 중 */
   birthDate?: string;
+  /** 출생 시각 (HH:MM, 선택). 태어난 날 "N시간 됐어요" 와 기록용 */
+  birthTime?: string;
   /** 출산 예정일 (YYYY-MM-DD) */
   dueDate?: string;
   sex?: "male" | "female" | "";

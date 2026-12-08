@@ -7,6 +7,8 @@ export type Seed = {
   babyName?: string;
   dueDate?: string;
   birthDate?: string;
+  /** 출생 시각 HH:MM (선택) */
+  birthTime?: string;
   records?: number;
   photos?: number;
   privatePhotos?: number;
@@ -30,7 +32,7 @@ export type Seed = {
 export function stubScript(seed: Seed = {}): string {
   const s: Required<Seed> = {
     role: "admin", approved: true, babyName: "또또",
-    dueDate: "2026-12-14", birthDate: "", records: 2, photos: 3,
+    dueDate: "2026-12-14", birthDate: "", birthTime: "", records: 2, photos: 3,
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false,
@@ -119,7 +121,7 @@ export function stubScript(seed: Seed = {}): string {
     albums: [{ id: "a1", family_id: "fam-1", title: "첫 크리스마스", emoji: "🎄", sort_order: 1, created_at: "" }],
     families: [{
       id: "fam-1", name: "또또네", invite_code: "AB3K9Z",
-      baby: { name: SEED.babyName, birthDate: SEED.birthDate, dueDate: SEED.dueDate, sex: "male", vaccines: {} }
+      baby: { name: SEED.babyName, birthDate: SEED.birthDate, birthTime: SEED.birthTime, dueDate: SEED.dueDate, sex: "male", vaccines: {} }
     }],
     saved_photos: [],
     settings: [{ id: "baby", data: {} }]

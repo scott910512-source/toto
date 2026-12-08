@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { babyAge, dday, isValidYmd, daysBetween, clampMinutes, toDate, ymd, isSameDay, fmtTime, fmtDate, fmtDateTime, ago } from "./dates";
+import { babyAge, dday, isValidYmd, daysBetween, clampMinutes, toDate, ymd, isSameDay, fmtTime, fmtDate, fmtDateTime, ago, isValidHm, birthMoment, sinceBirth } from "./dates";
 
 const D = (s: string) => new Date(`${s}T09:00:00`);
 
@@ -128,5 +128,34 @@ describe("화면에 찍히는 날짜·시간 글자", () => {
 
   it("값이 없으면 빈 문자열 (기록 없음 자리에 '-' 가 겹치지 않게)", () => {
     expect(ago(null)).toBe("");
+  });
+});
+
+describe("출생 시각", () => {
+  it("isValidHm — HH:MM 만 받는다", () => {
+    expect(isValidHm("03:20")).toBe(true);
+    expect(isValidHm("23:59")).toBe(true);
+    expect(isValidHm("24:00")).toBe(false);
+    expect(isValidHm("3:20")).toBe(false);
+    expect(isValidHm("")).toBe(false);
+  });
+  it("birthMoment — 날짜+시각, 시각 없으면 0시, 날짜 없으면 null", () => {
+    expect(birthMoment({ birthDate: "2026-12-08", birthTime: "03:20" })?.getTime()).toBe(new Date("2026-12-08T03:20:00").getTime());
+    expect(birthMoment({ birthDate: "2026-12-08" })?.getTime()).toBe(new Date("2026-12-08T00:00:00").getTime());
+    expect(birthMoment({ birthDate: "2026-12-08", birthTime: "나중에" })?.getTime()).toBe(new Date("2026-12-08T00:00:00").getTime());
+    expect(birthMoment({ dueDate: "2026-12-14" })).toBeNull();
+  });
+  it("sinceBirth — 첫 이틀만 '태어난 지 N시간 M분', 그 뒤·그 전·시각 없음은 null", () => {
+    const baby = { birthDate: "2026-12-08", birthTime: "03:20" };
+    expect(sinceBirth(baby, new Date("2026-12-08T08:45:00"))).toBe("태어난 지 5시간 25분");
+    expect(sinceBirth(baby, new Date("2026-12-08T03:50:00"))).toBe("태어난 지 30분");
+    expect(sinceBirth(baby, new Date("2026-12-10T03:20:00"))).toBeNull();
+    expect(sinceBirth(baby, new Date("2026-12-08T03:00:00"))).toBeNull();
+    expect(sinceBirth({ birthDate: "2026-12-08" }, new Date("2026-12-08T08:45:00"))).toBeNull();
+  });
+  it("babyAge 는 시각과 무관하게 날짜로만 생후 일수를 센다", () => {
+    const a = babyAge({ birthDate: "2026-12-08", birthTime: "23:50" }, new Date("2026-12-09T00:10:00"));
+    expect(a.mode).toBe("born");
+    if (a.mode === "born") expect(a.days).toBe(1);
   });
 });

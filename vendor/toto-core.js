@@ -109,6 +109,21 @@ var TotoCoreBundle = function(exports) {
     }
     return "";
   }
+  const isValidHm = (s) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+  function birthMoment(baby) {
+    if (!baby.birthDate || !isValidYmd(baby.birthDate)) return null;
+    const t = baby.birthTime && isValidHm(baby.birthTime) ? baby.birthTime : "00:00";
+    return /* @__PURE__ */ new Date(`${baby.birthDate}T${t}:00`);
+  }
+  function sinceBirth(baby, now = /* @__PURE__ */ new Date()) {
+    if (!baby.birthTime || !isValidHm(baby.birthTime)) return null;
+    const b = birthMoment(baby);
+    if (!b) return null;
+    const min = Math.floor((now.getTime() - b.getTime()) / 6e4);
+    if (min < 0 || min >= 48 * 60) return null;
+    const h = Math.floor(min / 60), m = min % 60;
+    return h > 0 ? `태어난 지 ${h}시간 ${m}분` : `태어난 지 ${m}분`;
+  }
   const clampMinutes = (m) => Math.max(0, Math.min(1440, m));
   function hm(mins) {
     const m = clampMinutes(mins);
@@ -1008,6 +1023,9 @@ var TotoCoreBundle = function(exports) {
     dday,
     clampMinutes,
     hm,
+    isValidHm,
+    birthMoment,
+    sinceBirth,
     isSameDay,
     fmtTime,
     fmtDate,

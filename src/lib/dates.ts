@@ -143,6 +143,30 @@ export function dday(baby: BabyInfo, when: unknown = new Date()): string {
   return "";
 }
 
+/** HH:MM 형식이고 실제 시각인지 */
+export const isValidHm = (s: string): boolean => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+
+/** 출생일 + 출생 시각을 한 시각으로. 시각이 없으면 그날 0시. 출생일이 없으면 null */
+export function birthMoment(baby: BabyInfo): Date | null {
+  if (!baby.birthDate || !isValidYmd(baby.birthDate)) return null;
+  const t = baby.birthTime && isValidHm(baby.birthTime) ? baby.birthTime : "00:00";
+  return new Date(`${baby.birthDate}T${t}:00`);
+}
+
+/**
+ * 태어난 첫 이틀에 쓰는 말 — "태어난 지 5시간 20분". 출생 시각이 없거나
+ * 48시간이 지났거나 아직 안 태어났으면 null (그때는 생후 N일이 맞다).
+ */
+export function sinceBirth(baby: BabyInfo, now: Date = new Date()): string | null {
+  if (!baby.birthTime || !isValidHm(baby.birthTime)) return null;
+  const b = birthMoment(baby);
+  if (!b) return null;
+  const min = Math.floor((now.getTime() - b.getTime()) / 60000);
+  if (min < 0 || min >= 48 * 60) return null;
+  const h = Math.floor(min / 60), m = min % 60;
+  return h > 0 ? `태어난 지 ${h}시간 ${m}분` : `태어난 지 ${m}분`;
+}
+
 /** 24시간을 넘는 값은 잘못 저장된 것으로 보고 잘라낸다 */
 export const clampMinutes = (m: number): number => Math.max(0, Math.min(1440, m));
 

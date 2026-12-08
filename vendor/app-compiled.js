@@ -160,6 +160,7 @@ const {
   fmtTime,
   fmtDate,
   fmtDateTime,
+  fmtDot,
   ymd,
   isSameDay,
   pad2,
@@ -169,6 +170,9 @@ const {
   hm,
   babyAge: coreBabyAge,
   dday: coreDday,
+  isValidHm,
+  birthMoment,
+  sinceBirth,
   errMsg,
   diagnoseConfig,
   inspectBackup,
@@ -197,7 +201,7 @@ const {
 } = window.TotoCore;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v44";
+const APP_VERSION = "v45";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1561,6 +1565,118 @@ const StatsModal = ({
   }, "\uC790\uC8FC \uBA39\uB294 \uC2DC\uAC04\uB300\uB97C \uD30C\uC545\uD574 \uC218\uC720 \uB9AC\uB4EC\uC744 \uC7A1\uC544\uBCF4\uC138\uC694."))));
 };
 
+/* 🐣 태어났어요 — 출생일·시각을 아기 정보에 넣는 창.
+   D-day 와 홈 화면은 '아기 정보의 출생일' 로만 바뀐다. 다이어리의 "세상에
+   온 날" 을 적어도 D-day 는 그대로였고, 실제로 그 둘을 헷갈렸다
+   (2026-12-08). 그래서 출산 전 홈 맨 위에 이 버튼을 두고, 날짜와 시각을
+   한 번에 받는다. 시각은 선택이지만 첫 이틀 "태어난 지 N시간" 에 쓴다.
+   다이어리 "세상에 온 날" 이 비어 있으면 같은 시각으로 함께 적어 둔다. */
+const BornModal = ({
+  open,
+  onClose
+}) => {
+  const {
+    user,
+    profile
+  } = useAuth();
+  const toast = useToast();
+  const baby = useBaby();
+  const [date, setDate] = useState("");
+  const [time, setTime] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    if (!open) return;
+    const n = new Date();
+    setDate(baby.birthDate || ymd(n));
+    setTime(baby.birthTime || `${pad2(n.getHours())}:${pad2(n.getMinutes())}`);
+    setErr(null);
+    setBusy(false);
+  }, [open]);
+  const save = async () => {
+    if (!date) {
+      setErr("출생일을 골라주세요.");
+      return;
+    }
+    if (date > ymd(new Date())) {
+      setErr("출생일이 오늘보다 뒤예요. 날짜를 확인해주세요.");
+      return;
+    }
+    if (time && !isValidHm(time)) {
+      setErr("시각은 00:00~23:59 사이로 적어주세요.");
+      return;
+    }
+    setErr(null);
+    setBusy(true);
+    try {
+      await COL.settings().set({
+        birthDate: date,
+        birthTime: time || ""
+      }, {
+        merge: true
+      });
+      // 다이어리 첫 칸이 비어 있으면 같은 시각으로 채운다 (있으면 손대지 않는다)
+      try {
+        const snap = await COL.records().where("type", "==", "milestone").get();
+        const has = snap.docs.some(d => d.data().slot === "born");
+        if (!has) {
+          const at = new Date(`${date}T${time && isValidHm(time) ? time : "00:00"}:00`);
+          await addRecord("milestone", {
+            title: "세상에 온 날",
+            note: null,
+            image: null,
+            slot: "born",
+            at
+          }, user, profile);
+        }
+      } catch (e) {
+        console.warn("다이어리 자동 기록 실패(계속 진행):", e && e.message);
+      }
+      toast(`${baby.name} 태어난 걸 축하해요 🎉 홈이 생후 화면으로 바뀌어요.`, "success", {
+        ms: 6000
+      });
+      onClose();
+    } catch (e) {
+      setErr(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return /*#__PURE__*/React.createElement(Modal, {
+    open: open,
+    onClose: onClose,
+    title: "\uD83D\uDC23 \uD0DC\uC5B4\uB0AC\uC5B4\uC694!"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "space-y-4"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-500 dark:text-slate-400"
+  }, "\uCD9C\uC0DD\uC77C\uC744 \uB123\uC73C\uBA74 D-day \uAC00 \"\uC0DD\uD6C4 N\uC77C\" \uB85C \uBC14\uB00C\uACE0 \uC218\uC720\xB7\uC218\uBA74 \uBE60\uB978 \uC785\uB825\uC774 \uD648\uC5D0 \uB098\uC640\uC694."), /*#__PURE__*/React.createElement(Field, {
+    label: "\uCD9C\uC0DD\uC77C"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls + " w-full",
+    type: "date",
+    value: date,
+    max: ymd(new Date()),
+    onChange: e => setDate(e.target.value)
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "\uCD9C\uC0DD \uC2DC\uAC01 (\uC120\uD0DD)"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls + " w-full",
+    type: "time",
+    value: time,
+    onChange: e => setTime(e.target.value)
+  })), err && /*#__PURE__*/React.createElement("p", {
+    role: "alert",
+    className: "text-xs text-rose-500"
+  }, err), /*#__PURE__*/React.createElement(Btn, {
+    onClick: save,
+    disabled: busy,
+    className: "w-full"
+  }, busy ? "저장 중..." : "🎉 출생 기록 저장"), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uB098\uC911\uC5D0 \uB354\uBCF4\uAE30 \u2192 \uC544\uAE30 \uC815\uBCF4\uC5D0\uC11C \uACE0\uCE60 \uC218 \uC788\uC5B4\uC694.")));
+};
+
 /* 홈은 시기에 따라 전혀 다른 화면이다. 예전에는 한 컴포넌트가 출산 후에
    쓰는 7개 기록 구독을 전부 연 뒤 출산 전 화면을 그렸다 — 지금 또또네가
    매일 여는 화면이 필요도 없는 조회 6개가 끝나길 기다렸다.
@@ -1585,8 +1701,12 @@ const PregnantHome = ({
 }) => {
   const ageInfo = useBabyAge();
   const baby = useBaby();
+  const {
+    isAdmin
+  } = useAuth();
   const prenatals = useRecords("prenatal", 20); // 출산 전 홈에 보여줄 초음파 기록
   const [memoOpen, setMemoOpen] = useState(false);
+  const [bornOpen, setBornOpen] = useState(false);
   const lastUs = prenatals && prenatals.length ? prenatals[0] : null;
 
   /* ── 출산 전 홈 ──────────────────────────────────────────────────
@@ -1610,7 +1730,16 @@ const PregnantHome = ({
     className: "text-3xl font-black text-violet-500 mt-1"
   }, ageInfo.label), /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 mt-2"
-  }, "\uC608\uC815\uC77C\uC774 \uC9C0\uB0AC\uC5B4\uC694. \uACE7 \uB9CC\uB098\uC694 \uD83D\uDC9C"))), /*#__PURE__*/React.createElement("button", {
+  }, "\uC608\uC815\uC77C\uC774 \uC9C0\uB0AC\uC5B4\uC694. \uACE7 \uB9CC\uB098\uC694 \uD83D\uDC9C"))), isAdmin ? /*#__PURE__*/React.createElement(Btn, {
+    variant: "primary",
+    onClick: () => setBornOpen(true),
+    className: "w-full text-base py-4"
+  }, "\uD83D\uDC23 ", baby.name, " \uD0DC\uC5B4\uB0AC\uC5B4\uC694!") : /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400 text-center"
+  }, "\uC544\uAE30\uAC00 \uD0DC\uC5B4\uB098\uBA74 \uAD00\uB9AC\uC790(\uC5C4\uB9C8\xB7\uC544\uBE60)\uAC00 \uCD9C\uC0DD\uC77C\uC744 \uB123\uC5B4\uC694. \uADF8\uB7EC\uBA74 \uD648\uC774 \uBC14\uB01D\uB2C8\uB2E4."), /*#__PURE__*/React.createElement(BornModal, {
+    open: bornOpen,
+    onClose: () => setBornOpen(false)
+  }), /*#__PURE__*/React.createElement("button", {
     className: "w-full text-left",
     onClick: () => go("records", "prenatal")
   }, /*#__PURE__*/React.createElement(Card, {
@@ -1820,6 +1949,15 @@ const BornHome = ({
   }, baby.name), /*#__PURE__*/React.createElement("p", {
     className: "text-2xl font-bold text-slate-800 dark:text-white mt-0.5"
   }, ageInfo.label), (() => {
+    // 첫 이틀은 시간 단위가 더 와닿는다 — 출생 시각이 있을 때만
+    const since = sinceBirth(baby, new Date(now));
+    const born = birthMoment(baby);
+    return /*#__PURE__*/React.createElement(React.Fragment, null, since && /*#__PURE__*/React.createElement("p", {
+      className: "text-sm text-violet-500 mt-0.5 font-medium"
+    }, since), born && /*#__PURE__*/React.createElement("p", {
+      className: "text-[12px] text-slate-400 mt-1"
+    }, "\uD83D\uDC23 ", fmtDot(born), baby.birthTime ? ` ${fmtTime(born)}` : "", " \uCD9C\uC0DD"));
+  })(), (() => {
     // 다가오는 기념일 D-day (100일/200일/돌/2돌)
     const ms = [{
       d: 100,
@@ -3654,8 +3792,10 @@ const DiaryEntryModal = ({
 }) => {
   const {
     user,
-    profile
+    profile,
+    isAdmin
   } = useAuth();
+  const baby = useBaby();
   const toast = useToast();
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
@@ -3699,7 +3839,23 @@ const DiaryEntryModal = ({
         at: fromLocalInput(at)
       };
       if (rec) await COL.records().doc(rec.id).update(payload);else await addRecord("milestone", payload, user, profile);
-      toast("다이어리에 담았어요 📖", "success");
+      /* "세상에 온 날" 을 적었는데 아기 정보에 출생일이 없으면 같이 넣는다.
+         D-day 와 홈은 아기 정보의 출생일로만 바뀐다 — 여기만 적고 왜
+         D-day 가 그대로냐고 물었다 (2026-12-08). 이미 있으면 건드리지 않는다. */
+      let extra = "";
+      if (slot && slot.key === "born" && isAdmin && !baby.birthDate && payload.at <= new Date()) {
+        const d = payload.at;
+        await COL.settings().set({
+          birthDate: ymd(d),
+          birthTime: `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+        }, {
+          merge: true
+        });
+        extra = " 출생일·시각도 아기 정보에 넣었어요 — 홈이 바뀌어요 🐣";
+      }
+      toast("다이어리에 담았어요 📖" + extra, "success", extra ? {
+        ms: 6000
+      } : undefined);
       onClose();
     } catch (e) {
       toast(errMsg(e), "error");
@@ -7231,6 +7387,7 @@ const Settings = ({
   const [babyForm, setBabyForm] = useState({
     name: baby.name,
     birthDate: baby.birthDate || "",
+    birthTime: baby.birthTime || "",
     dueDate: baby.dueDate || "",
     sex: baby.sex || "",
     unitsVol: baby.units && baby.units.vol || "ml"
@@ -7245,6 +7402,7 @@ const Settings = ({
   useEffect(() => setBabyForm({
     name: baby.name,
     birthDate: baby.birthDate || "",
+    birthTime: baby.birthTime || "",
     dueDate: baby.dueDate || "",
     sex: baby.sex || "",
     unitsVol: baby.units && baby.units.vol || "ml"
@@ -7580,7 +7738,9 @@ const Settings = ({
       ...babyForm,
       dueDate: e.target.value
     })
-  })), /*#__PURE__*/React.createElement(Field, {
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-2 gap-3"
+  }, /*#__PURE__*/React.createElement(Field, {
     label: "\uCD9C\uC0DD\uC77C (\uD0DC\uC5B4\uB09C \uB4A4 \uC785\uB825)"
   }, /*#__PURE__*/React.createElement("input", {
     className: inputCls + " w-full",
@@ -7591,7 +7751,18 @@ const Settings = ({
       ...babyForm,
       birthDate: e.target.value
     })
-  })), isAdmin ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(ChipGroup, {
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "\uCD9C\uC0DD \uC2DC\uAC01 (\uC120\uD0DD)"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls + " w-full",
+    type: "time",
+    value: babyForm.birthTime,
+    disabled: !isAdmin,
+    onChange: e => setBabyForm({
+      ...babyForm,
+      birthTime: e.target.value
+    })
+  }))), isAdmin ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(ChipGroup, {
     label: "\uC131\uBCC4 (WHO \uC131\uC7A5\uACE1\uC120\uC6A9)",
     value: babyForm.sex,
     onChange: v => setBabyForm({

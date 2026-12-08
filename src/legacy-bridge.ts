@@ -19,7 +19,7 @@
    ========================================================================== */
 import {
   GESTATION_DAYS, pad2, toDate, midnight, daysBetween, ymd, fmtDot, isValidYmd,
-  toLocalInput, fromLocalInput, babyAge, dday, clampMinutes, hm,
+  toLocalInput, fromLocalInput, babyAge, dday, clampMinutes, hm, isValidHm, birthMoment, sinceBirth,
   isSameDay, fmtTime, fmtDate, fmtDateTime, ago,
 } from "@/lib/dates";
 import { errMsg, AppError } from "@/lib/errors";
@@ -38,7 +38,7 @@ import { createDbHealth, isAuthExpired } from "@/lib/dbHealth";
 export const TotoCore = {
   // 날짜·시간
   GESTATION_DAYS, pad2, toDate, midnight, daysBetween, ymd, fmtDot, isValidYmd,
-  toLocalInput, fromLocalInput, babyAge, dday, clampMinutes, hm,
+  toLocalInput, fromLocalInput, babyAge, dday, clampMinutes, hm, isValidHm, birthMoment, sinceBirth,
   isSameDay, fmtTime, fmtDate, fmtDateTime, ago,
   // 오류 문구
   errMsg, AppError,
