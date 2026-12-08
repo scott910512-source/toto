@@ -37,8 +37,8 @@ writeFileSync(INPUT, "@tailwind base;\n@tailwind components;\n@tailwind utilitie
 
 try {
   execFileSync(
-    "npx",
-    ["tailwindcss", "-c", CONFIG, "-i", INPUT, "-o", OUT, "--minify"],
+    process.execPath,
+    [join(ROOT, "node_modules/tailwindcss/lib/cli.js"), "-c", CONFIG, "-i", INPUT, "-o", OUT, "--minify"],
     { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] },
   );
 } catch (e) {
