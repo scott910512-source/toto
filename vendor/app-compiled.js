@@ -201,7 +201,7 @@ const {
 } = window.TotoCore;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v46";
+const APP_VERSION = "v47";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1573,7 +1573,8 @@ const StatsModal = ({
    다이어리 "세상에 온 날" 이 비어 있으면 같은 시각으로 함께 적어 둔다. */
 const BornModal = ({
   open,
-  onClose
+  onClose,
+  birthGrowth
 }) => {
   const {
     user,
@@ -1583,6 +1584,9 @@ const BornModal = ({
   const baby = useBaby();
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
+  const [weight, setWeight] = useState("");
+  const [height, setHeight] = useState("");
+  const [head, setHead] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   useEffect(() => {
@@ -1590,9 +1594,14 @@ const BornModal = ({
     const n = new Date();
     setDate(baby.birthDate || ymd(n));
     setTime(baby.birthTime || `${pad2(n.getHours())}:${pad2(n.getMinutes())}`);
+    // 이미 적은 출생 측정값이 있으면 채워서 고칠 수 있게
+    setWeight(birthGrowth && birthGrowth.weight != null ? String(birthGrowth.weight) : "");
+    setHeight(birthGrowth && birthGrowth.height != null ? String(birthGrowth.height) : "");
+    setHead(birthGrowth && birthGrowth.head != null ? String(birthGrowth.head) : "");
     setErr(null);
     setBusy(false);
   }, [open]);
+  const num = v => v === "" ? null : Number(v);
   const save = async () => {
     if (!date) {
       setErr("출생일을 골라주세요.");
@@ -1606,6 +1615,12 @@ const BornModal = ({
       setErr("시각은 00:00~23:59 사이로 적어주세요.");
       return;
     }
+    for (const [v, nm, lo, hi] of [[weight, "몸무게", 0.3, 10], [height, "키", 20, 80], [head, "머리둘레", 20, 50]]) {
+      if (v !== "" && !(Number(v) >= lo && Number(v) <= hi)) {
+        setErr(`${nm}가 이상해요 (${lo}~${hi} 사이). 단위를 확인해주세요.`);
+        return;
+      }
+    }
     setErr(null);
     setBusy(true);
     try {
@@ -1615,20 +1630,34 @@ const BornModal = ({
       }, {
         merge: true
       });
+      const bornAt = new Date(`${date}T${time && isValidHm(time) ? time : "00:00"}:00`);
+      /* 출생 몸무게·키는 성장 기록의 첫 점(생후 0일)이다 — 따로 두면 성장
+         곡선이 출생부터 그려지지 않는다. 그날 기록이 이미 있으면 그 기록을 고친다. */
+      if (weight !== "" || height !== "" || head !== "") {
+        const vals = {
+          weight: num(weight),
+          height: num(height),
+          head: num(head)
+        };
+        if (birthGrowth) await COL.records().doc(birthGrowth.id).update({
+          ...vals,
+          at: bornAt
+        });else await addRecord("growth", {
+          ...vals,
+          at: bornAt
+        }, user, profile);
+      }
       // 다이어리 첫 칸이 비어 있으면 같은 시각으로 채운다 (있으면 손대지 않는다)
       try {
         const snap = await COL.records().where("type", "==", "milestone").get();
         const has = snap.docs.some(d => d.data().slot === "born");
-        if (!has) {
-          const at = new Date(`${date}T${time && isValidHm(time) ? time : "00:00"}:00`);
-          await addRecord("milestone", {
-            title: "세상에 온 날",
-            note: null,
-            image: null,
-            slot: "born",
-            at
-          }, user, profile);
-        }
+        if (!has) await addRecord("milestone", {
+          title: "세상에 온 날",
+          note: null,
+          image: null,
+          slot: "born",
+          at: bornAt
+        }, user, profile);
       } catch (e) {
         console.warn("다이어리 자동 기록 실패(계속 진행):", e && e.message);
       }
@@ -1665,7 +1694,41 @@ const BornModal = ({
     type: "time",
     value: time,
     onChange: e => setTime(e.target.value)
-  })), err && /*#__PURE__*/React.createElement("p", {
+  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm font-medium text-slate-600 dark:text-slate-300 mb-1.5"
+  }, "\uD0DC\uC5B4\uB0A0 \uB54C \uC7B0 \uAC83 (\uC120\uD0DD \xB7 \uC131\uC7A5 \uAE30\uB85D \uCCAB \uC904\uC5D0 \uB4E4\uC5B4\uAC00\uC694)"), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-3 gap-2"
+  }, /*#__PURE__*/React.createElement(Field, {
+    label: "\uBAB8\uBB34\uAC8C (kg)"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls,
+    type: "number",
+    inputMode: "decimal",
+    step: "0.01",
+    value: weight,
+    onChange: e => setWeight(e.target.value),
+    placeholder: "3.2"
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "\uD0A4 (cm)"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls,
+    type: "number",
+    inputMode: "decimal",
+    step: "0.1",
+    value: height,
+    onChange: e => setHeight(e.target.value),
+    placeholder: "50"
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "\uBA38\uB9AC\uB458\uB808 (cm)"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls,
+    type: "number",
+    inputMode: "decimal",
+    step: "0.1",
+    value: head,
+    onChange: e => setHead(e.target.value),
+    placeholder: "34"
+  })))), err && /*#__PURE__*/React.createElement("p", {
     role: "alert",
     className: "text-xs text-rose-500"
   }, err), /*#__PURE__*/React.createElement(Btn, {
@@ -1827,8 +1890,15 @@ const BornHome = ({
   const pumps = useRecords("pump", 50);
   const solids = useRecords("solid", 50);
   const meds = useRecords("med", 50);
+  const growths = useRecords("growth", 50);
   const ageInfo = useBabyAge();
   const baby = useBaby();
+  const {
+    isAdmin
+  } = useAuth();
+  const [bornOpen, setBornOpen] = useState(false);
+  // 출생일에 잰 성장 기록 = 출생 몸무게·키
+  const birthGrowth = (growths || []).find(r => baby.birthDate && ymd(toDate(r.at)) === baby.birthDate) || null;
   const now = useNow(30000);
   const [memoOpen, setMemoOpen] = useState(false);
   const [feedOpen, setFeedOpen] = useState(false);
@@ -1966,7 +2036,16 @@ const BornHome = ({
       className: "text-sm text-violet-500 mt-0.5 font-medium"
     }, since), born && /*#__PURE__*/React.createElement("p", {
       className: "text-[12px] text-slate-400 mt-1"
-    }, "\uD83D\uDC23 ", fmtDot(born), baby.birthTime ? ` ${fmtTime(born)}` : "", " \uCD9C\uC0DD"));
+    }, "\uD83D\uDC23 ", fmtDot(born), baby.birthTime ? ` ${fmtTime(born)}` : "", " \uCD9C\uC0DD"), birthGrowth && (birthGrowth.weight != null || birthGrowth.height != null) ? /*#__PURE__*/React.createElement("p", {
+      className: "text-[12px] text-slate-400"
+    }, "\u2696\uFE0F ", [birthGrowth.weight != null && `${birthGrowth.weight}kg`, birthGrowth.height != null && `${birthGrowth.height}cm`, birthGrowth.head != null && `머리 ${birthGrowth.head}cm`].filter(Boolean).join(" · "), isAdmin && /*#__PURE__*/React.createElement("button", {
+      onClick: () => setBornOpen(true),
+      className: "ml-2 underline min-h-[44px]",
+      "aria-label": "\uCD9C\uC0DD \uC815\uBCF4 \uACE0\uCE58\uAE30"
+    }, "\uACE0\uCE58\uAE30")) : isAdmin && growths && ageInfo.days <= 60 && /*#__PURE__*/React.createElement("button", {
+      onClick: () => setBornOpen(true),
+      className: "mt-1 text-[12px] text-teal-600 dark:text-teal-400 underline min-h-[44px]"
+    }, "\u2696\uFE0F \uCD9C\uC0DD \uBAB8\uBB34\uAC8C\xB7\uD0A4 \uC801\uAE30"));
   })(), (() => {
     // 다가오는 기념일 D-day (100일/200일/돌/2돌)
     const ms = [{
@@ -2167,6 +2246,10 @@ const BornHome = ({
   })(), /*#__PURE__*/React.createElement(QuickMemoModal, {
     open: memoOpen,
     onClose: () => setMemoOpen(false)
+  }), /*#__PURE__*/React.createElement(BornModal, {
+    open: bornOpen,
+    onClose: () => setBornOpen(false),
+    birthGrowth: birthGrowth
   }), /*#__PURE__*/React.createElement(QuickFeedModal, {
     open: feedOpen,
     onClose: () => setFeedOpen(false),

@@ -103,3 +103,42 @@ test("7) 더보기 → 아기 정보에 출생 시각 칸이 있고 저장에 �
   await expect.poll(async () => (await familyPatch(page)).length).toBe(1);
   expect((await familyPatch(page))[0]).toMatchObject({ birthDate: "2026-12-08", birthTime: "03:20" });
 });
+
+test("8) 태어났어요 창에서 몸무게·키·머리둘레를 넣으면 그 시각의 성장 기록으로 들어간다", async ({ page }) => {
+  await boot(page, { birthDate: "" });
+  await page.getByRole("button", { name: /태어났어요/ }).click();
+  const dlg = page.getByRole("dialog", { name: /태어났어요/ });
+  await dlg.getByLabel(/출생 시각/).fill("03:20");
+  await dlg.getByLabel("몸무게 (kg)").fill("3.24");
+  await dlg.getByLabel("키 (cm)").fill("50.5");
+  await dlg.getByRole("button", { name: /출생 기록 저장/ }).click();
+  await expect.poll(async () => (await familyPatch(page)).length).toBe(1);
+  const g = (await calls(page)).filter((c) => c.op === "insert" && c.t === "records" && c.row?.type === "growth");
+  expect(g).toHaveLength(1);
+  expect(g[0]!.row!.data).toMatchObject({ weight: 3.24, height: 50.5, head: null });
+  expect(String(g[0]!.row!.at)).toContain(today());
+});
+
+test("9) 몸무게 단위를 틀리면(g 로 적음) 저장하지 않고 알려준다", async ({ page }) => {
+  await boot(page, { birthDate: "" });
+  await page.getByRole("button", { name: /태어났어요/ }).click();
+  const dlg = page.getByRole("dialog", { name: /태어났어요/ });
+  await dlg.getByLabel("몸무게 (kg)").fill("3240");
+  await dlg.getByRole("button", { name: /출생 기록 저장/ }).click();
+  await expect(dlg.getByRole("alert")).toContainText("몸무게가 이상해요");
+  expect(await familyPatch(page)).toHaveLength(0);
+});
+
+test("10) 출산 후 홈: 출생 측정값이 없으면 '적기' 버튼, 적으면 홈에 보인다", async ({ page }) => {
+  await boot(page, { birthDate: today(), birthTime: "03:20" });
+  await expect(page.getByText("빠른 입력")).toBeVisible();
+  await page.getByRole("button", { name: /출생 몸무게·키 적기/ }).click();
+  const dlg = page.getByRole("dialog", { name: /태어났어요/ });
+  await expect(dlg.getByLabel("출생일")).toHaveValue(today());   // 이미 넣은 날짜·시각이 채워져 있다
+  await expect(dlg.getByLabel(/출생 시각/)).toHaveValue("03:20");
+  await dlg.getByLabel("몸무게 (kg)").fill("3.2");
+  await dlg.getByRole("button", { name: /출생 기록 저장/ }).click();
+  await expect(dlg).toHaveCount(0);
+  const g = (await calls(page)).filter((c) => c.op === "insert" && c.t === "records" && c.row?.type === "growth");
+  expect(g).toHaveLength(1);
+});

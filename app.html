@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=46"></script>
+  <script src="vendor/toto-core.js?v=47"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=46"></script>
+  <script src="vendor/toto-sql.js?v=47"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=46" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=47" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -503,7 +503,7 @@
   } = window.TotoCore;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v46";
+  const APP_VERSION = "v47";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1441,12 +1441,15 @@
      (2026-12-08). 그래서 출산 전 홈 맨 위에 이 버튼을 두고, 날짜와 시각을
      한 번에 받는다. 시각은 선택이지만 첫 이틀 "태어난 지 N시간" 에 쓴다.
      다이어리 "세상에 온 날" 이 비어 있으면 같은 시각으로 함께 적어 둔다. */
-  const BornModal = ({ open, onClose }) => {
+  const BornModal = ({ open, onClose, birthGrowth }) => {
     const { user, profile } = useAuth();
     const toast = useToast();
     const baby = useBaby();
     const [date, setDate] = useState("");
     const [time, setTime] = useState("");
+    const [weight, setWeight] = useState("");
+    const [height, setHeight] = useState("");
+    const [head, setHead] = useState("");
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState(null);
     useEffect(() => {
@@ -1454,23 +1457,36 @@
       const n = new Date();
       setDate(baby.birthDate || ymd(n));
       setTime(baby.birthTime || `${pad2(n.getHours())}:${pad2(n.getMinutes())}`);
+      // 이미 적은 출생 측정값이 있으면 채워서 고칠 수 있게
+      setWeight(birthGrowth && birthGrowth.weight != null ? String(birthGrowth.weight) : "");
+      setHeight(birthGrowth && birthGrowth.height != null ? String(birthGrowth.height) : "");
+      setHead(birthGrowth && birthGrowth.head != null ? String(birthGrowth.head) : "");
       setErr(null); setBusy(false);
     }, [open]);
+    const num = (v) => (v === "" ? null : Number(v));
     const save = async () => {
       if (!date) { setErr("출생일을 골라주세요."); return; }
       if (date > ymd(new Date())) { setErr("출생일이 오늘보다 뒤예요. 날짜를 확인해주세요."); return; }
       if (time && !isValidHm(time)) { setErr("시각은 00:00~23:59 사이로 적어주세요."); return; }
+      for (const [v, nm, lo, hi] of [[weight, "몸무게", 0.3, 10], [height, "키", 20, 80], [head, "머리둘레", 20, 50]]) {
+        if (v !== "" && !(Number(v) >= lo && Number(v) <= hi)) { setErr(`${nm}가 이상해요 (${lo}~${hi} 사이). 단위를 확인해주세요.`); return; }
+      }
       setErr(null); setBusy(true);
       try {
         await COL.settings().set({ birthDate: date, birthTime: time || "" }, { merge: true });
+        const bornAt = new Date(`${date}T${time && isValidHm(time) ? time : "00:00"}:00`);
+        /* 출생 몸무게·키는 성장 기록의 첫 점(생후 0일)이다 — 따로 두면 성장
+           곡선이 출생부터 그려지지 않는다. 그날 기록이 이미 있으면 그 기록을 고친다. */
+        if (weight !== "" || height !== "" || head !== "") {
+          const vals = { weight: num(weight), height: num(height), head: num(head) };
+          if (birthGrowth) await COL.records().doc(birthGrowth.id).update({ ...vals, at: bornAt });
+          else await addRecord("growth", { ...vals, at: bornAt }, user, profile);
+        }
         // 다이어리 첫 칸이 비어 있으면 같은 시각으로 채운다 (있으면 손대지 않는다)
         try {
           const snap = await COL.records().where("type", "==", "milestone").get();
           const has = snap.docs.some((d) => d.data().slot === "born");
-          if (!has) {
-            const at = new Date(`${date}T${time && isValidHm(time) ? time : "00:00"}:00`);
-            await addRecord("milestone", { title: "세상에 온 날", note: null, image: null, slot: "born", at }, user, profile);
-          }
+          if (!has) await addRecord("milestone", { title: "세상에 온 날", note: null, image: null, slot: "born", at: bornAt }, user, profile);
         } catch (e) { console.warn("다이어리 자동 기록 실패(계속 진행):", e && e.message); }
         toast(`${baby.name} 태어난 걸 축하해요 🎉 홈이 생후 화면으로 바뀌어요.`, "success", { ms: 6000 });
         onClose();
@@ -1482,6 +1498,14 @@
           <p className="text-sm text-slate-500 dark:text-slate-400">출생일을 넣으면 D-day 가 "생후 N일" 로 바뀌고 수유·수면 빠른 입력이 홈에 나와요.</p>
           <Field label="출생일"><input className={inputCls + " w-full"} type="date" value={date} max={ymd(new Date())} onChange={(e) => setDate(e.target.value)} /></Field>
           <Field label="출생 시각 (선택)"><input className={inputCls + " w-full"} type="time" value={time} onChange={(e) => setTime(e.target.value)} /></Field>
+          <div>
+            <p className="text-sm font-medium text-slate-600 dark:text-slate-300 mb-1.5">태어날 때 잰 것 (선택 · 성장 기록 첫 줄에 들어가요)</p>
+            <div className="grid grid-cols-3 gap-2">
+              <Field label="몸무게 (kg)"><input className={inputCls} type="number" inputMode="decimal" step="0.01" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="3.2" /></Field>
+              <Field label="키 (cm)"><input className={inputCls} type="number" inputMode="decimal" step="0.1" value={height} onChange={(e) => setHeight(e.target.value)} placeholder="50" /></Field>
+              <Field label="머리둘레 (cm)"><input className={inputCls} type="number" inputMode="decimal" step="0.1" value={head} onChange={(e) => setHead(e.target.value)} placeholder="34" /></Field>
+            </div>
+          </div>
           {err && <p role="alert" className="text-xs text-rose-500">{err}</p>}
           <Btn onClick={save} disabled={busy} className="w-full">{busy ? "저장 중..." : "🎉 출생 기록 저장"}</Btn>
           <p className="text-[12px] text-slate-400">나중에 더보기 → 아기 정보에서 고칠 수 있어요.</p>
@@ -1608,8 +1632,13 @@
     const pumps = useRecords("pump", 50);
     const solids = useRecords("solid", 50);
     const meds = useRecords("med", 50);
+    const growths = useRecords("growth", 50);
     const ageInfo = useBabyAge();
     const baby = useBaby();
+    const { isAdmin } = useAuth();
+    const [bornOpen, setBornOpen] = useState(false);
+    // 출생일에 잰 성장 기록 = 출생 몸무게·키
+    const birthGrowth = (growths || []).find((r) => baby.birthDate && ymd(toDate(r.at)) === baby.birthDate) || null;
     const now = useNow(30000);
     const [memoOpen, setMemoOpen] = useState(false);
     const [feedOpen, setFeedOpen] = useState(false);
@@ -1702,6 +1731,14 @@
               <>
                 {since && <p className="text-sm text-violet-500 mt-0.5 font-medium">{since}</p>}
                 {born && <p className="text-[12px] text-slate-400 mt-1">🐣 {fmtDot(born)}{baby.birthTime ? ` ${fmtTime(born)}` : ""} 출생</p>}
+                {birthGrowth && (birthGrowth.weight != null || birthGrowth.height != null) ? (
+                  <p className="text-[12px] text-slate-400">
+                    ⚖️ {[birthGrowth.weight != null && `${birthGrowth.weight}kg`, birthGrowth.height != null && `${birthGrowth.height}cm`, birthGrowth.head != null && `머리 ${birthGrowth.head}cm`].filter(Boolean).join(" · ")}
+                    {isAdmin && <button onClick={() => setBornOpen(true)} className="ml-2 underline min-h-[44px]" aria-label="출생 정보 고치기">고치기</button>}
+                  </p>
+                ) : (isAdmin && growths && ageInfo.days <= 60 && (
+                  <button onClick={() => setBornOpen(true)} className="mt-1 text-[12px] text-teal-600 dark:text-teal-400 underline min-h-[44px]">⚖️ 출생 몸무게·키 적기</button>
+                ))}
               </>
             );
           })()}
@@ -1821,6 +1858,7 @@
         })()}
 
         <QuickMemoModal open={memoOpen} onClose={() => setMemoOpen(false)} />
+        <BornModal open={bornOpen} onClose={() => setBornOpen(false)} birthGrowth={birthGrowth} />
         <QuickFeedModal open={feedOpen} onClose={() => setFeedOpen(false)} mode="feeding" recent={feedings} />
         <QuickFeedModal open={pumpOpen} onClose={() => setPumpOpen(false)} mode="pump" recent={pumps} />
         <StatsModal open={statsOpen} onClose={() => setStatsOpen(false)} />
@@ -6445,7 +6483,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=46"></script>
+  <script src="vendor/app-compiled.js?v=47"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
