@@ -201,7 +201,7 @@ const {
 } = window.TotoCore;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v47";
+const APP_VERSION = "v48";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -7442,7 +7442,9 @@ const DdayWidgetCard = () => {
   const [open, setOpen] = useState(false);
   const appUrl = location.origin + location.pathname;
   const ddayUrl = appUrl.replace(/[^/]*$/, "dday.html") + "?name=" + encodeURIComponent(baby.name || "아기") + "&due=" + encodeURIComponent(baby.dueDate || "") + "&birth=" + encodeURIComponent(baby.birthDate || "");
-  const code = useMemo(() => WIDGET_SRC.split("__NAME__").join((baby.name || "아기").replace(/"/g, "")).split("__DUE__").join(baby.dueDate || "").split("__BIRTH__").join(baby.birthDate || "").split("__APPURL__").join(appUrl), [baby.name, baby.dueDate, baby.birthDate, appUrl]);
+  const code = useMemo(() => WIDGET_SRC.split("__NAME__").join((baby.name || "아기").replace(/"/g, "")).split("__DUE__").join(baby.dueDate || "").split("__BIRTH__").join(baby.birthDate || "").split("__BIRTHTIME__").join(baby.birthTime || "")
+  // 아기 정보가 바뀌면 stamp 도 바뀐다 → 위젯이 새 코드로 알아본다
+  .split("__STAMP__").join([baby.dueDate || "", baby.birthDate || "", baby.birthTime || ""].join("|")).split("__APPURL__").join(appUrl), [baby.name, baby.dueDate, baby.birthDate, baby.birthTime, appUrl]);
   const copy = async (text, msg) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -7480,7 +7482,7 @@ const DdayWidgetCard = () => {
     className: "list-decimal pl-4 space-y-1 mt-2 leading-relaxed"
   }, /*#__PURE__*/React.createElement("li", null, "App Store \uC5D0\uC11C ", /*#__PURE__*/React.createElement("b", null, "Scriptable"), " \uC124\uCE58 (\uBB34\uB8CC)"), /*#__PURE__*/React.createElement("li", null, "\uC571 \uC5F4\uACE0 \uC624\uB978\uCABD \uC704 ", /*#__PURE__*/React.createElement("b", null, "\uFF0B"), " \u2192 \uC704\uC5D0\uC11C \uBCF5\uC0AC\uD55C \uCF54\uB4DC ", /*#__PURE__*/React.createElement("b", null, "\uBD99\uC5EC\uB123\uAE30")), /*#__PURE__*/React.createElement("li", null, "\uC67C\uCABD \uC704 \u2699\uFE0F \u2192 Name \uC5D0 ", /*#__PURE__*/React.createElement("b", null, baby.name || "아기", " D-day"), " \uC785\uB825 \u2192 Done"), /*#__PURE__*/React.createElement("li", null, /*#__PURE__*/React.createElement("b", null, "\uD648\uD654\uBA74"), " \uBE48 \uACF3 \uAE38\uAC8C \uB204\uB974\uAE30 \u2192 ", /*#__PURE__*/React.createElement("b", null, "\uFF0B"), " \u2192 Scriptable \uAC80\uC0C9"), /*#__PURE__*/React.createElement("li", null, "\uC88C\uC6B0\uB85C \uBC00\uC5B4 ", /*#__PURE__*/React.createElement("b", null, "\uC81C\uC77C \uD070 \uD06C\uAE30"), " \uC120\uD0DD \u2192 \uC704\uC82F \uCD94\uAC00"), /*#__PURE__*/React.createElement("li", null, "\uCD94\uAC00\uB41C \uC704\uC82F \uAE38\uAC8C \uB204\uB974\uAE30 \u2192 ", /*#__PURE__*/React.createElement("b", null, "\uC704\uC82F \uD3B8\uC9D1"), " \u2192 Script \uB97C \uBC29\uAE08 \uB9CC\uB4E0 \uAC83\uC73C\uB85C")), /*#__PURE__*/React.createElement("p", {
     className: "mt-2 text-slate-400"
-  }, "\xB7 \uC7A0\uAE08\uD654\uBA74 \uC704\uC82F\uC740 iOS \uAC00 \uD06C\uAE30\uB97C \uACE0\uC815\uD574\uC11C \uC791\uAC8C \uB098\uC635\uB2C8\uB2E4. \uD06C\uAC8C \uBCF4\uB824\uBA74 \uD648\uD654\uBA74\uC5D0 \uC62C\uB9AC\uC138\uC694.", /*#__PURE__*/React.createElement("br", null), "\xB7 \uC544\uAE30\uAC00 \uD0DC\uC5B4\uB098\uBA74 \uC571 ", /*#__PURE__*/React.createElement("b", null, "\uC544\uAE30 \uC815\uBCF4"), "\uC5D0 \uCD9C\uC0DD\uC77C\uC744 \uB123\uACE0 \uCF54\uB4DC\uB97C \uB2E4\uC2DC \uBCF5\uC0AC\uD574 \uBD99\uC5EC\uB123\uC73C\uBA74 D+ \uB85C \uBC14\uB01D\uB2C8\uB2E4.", /*#__PURE__*/React.createElement("br", null), "\xB7 ", /*#__PURE__*/React.createElement("b", null, "\uC804\uCCB4\uD654\uBA74 \uB9C1\uD06C"), "\uB294 Safari \uB85C \uC5F4\uACE0 [\uACF5\uC720 \u2192 \uD648 \uD654\uBA74\uC5D0 \uCD94\uAC00] \uD558\uBA74 \uD654\uBA74 \uC804\uCCB4\uB97C D-day \uAC00 \uCC44\uC6C1\uB2C8\uB2E4.")), open && /*#__PURE__*/React.createElement("div", {
+  }, "\xB7 \uC7A0\uAE08\uD654\uBA74 \uC704\uC82F\uC740 iOS \uAC00 \uD06C\uAE30\uB97C \uACE0\uC815\uD574\uC11C \uC791\uAC8C \uB098\uC635\uB2C8\uB2E4. \uD06C\uAC8C \uBCF4\uB824\uBA74 \uD648\uD654\uBA74\uC5D0 \uC62C\uB9AC\uC138\uC694.", /*#__PURE__*/React.createElement("br", null), "\xB7 \uC544\uAE30\uAC00 \uD0DC\uC5B4\uB098\uBA74 \uCD9C\uC0DD\uC77C\uC744 \uB123\uC740 \uB4A4 ", /*#__PURE__*/React.createElement("b", null, "\uC704\uC82F \uCF54\uB4DC \uBCF5\uC0AC"), " \u2192 Scriptable \uC758 \uAE30\uC874 \uC2A4\uD06C\uB9BD\uD2B8\uB97C \uC5F4\uC5B4 \uC804\uCCB4 \uC120\uD0DD \u2192 \uBD99\uC5EC\uB123\uAE30. \uC0C8 \uCF54\uB4DC\uAC00 \uC704\uC82F\uC758 \uC61B \uC800\uC7A5\uAC12\uBCF4\uB2E4 \uC6B0\uC120\uC774\uB77C \uBC14\uB85C D+ \uB85C \uBC14\uB01D\uB2C8\uB2E4.", /*#__PURE__*/React.createElement("br", null), "\xB7 ", /*#__PURE__*/React.createElement("b", null, "\uC804\uCCB4\uD654\uBA74 \uB9C1\uD06C"), "\uB294 Safari \uB85C \uC5F4\uACE0 [\uACF5\uC720 \u2192 \uD648 \uD654\uBA74\uC5D0 \uCD94\uAC00] \uD558\uBA74 \uD654\uBA74 \uC804\uCCB4\uB97C D-day \uAC00 \uCC44\uC6C1\uB2C8\uB2E4.")), open && /*#__PURE__*/React.createElement("div", {
     className: "space-y-2"
   }, /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400"
@@ -8664,19 +8666,26 @@ const DEFAULTS = {
   name: "__NAME__",
   dueDate: "__DUE__",
   birthDate: "__BIRTH__",
+  birthTime: "__BIRTHTIME__",
   appUrl: "__APPURL__",
+  stamp: "__STAMP__",     // 앱이 이 코드를 만들 때의 아기 정보 요약 — 바뀌면 새 코드로 본다
 };
 // ───────────────────────────────────────────────────────────────────────────
 
 /* 저장된 설정 — 앱에서 ▶︎ 로 실행해 입력하면 기기에 보관되고,
-   위젯은 그 값을 씁니다. 아기가 태어나면 출생일만 다시 넣으면 D+ 로 바뀝니다. */
+   위젯은 그 값을 씁니다. 아기가 태어나면 앱에서 코드를 다시 복사해
+   붙여넣거나, 여기서 출생일만 다시 넣으면 D+ 로 바뀝니다. */
 const STORE_KEY = "toto-dday-config";
 
 const loadConfig = () => {
   try {
     if (Keychain.contains(STORE_KEY)) {
       const saved = JSON.parse(Keychain.get(STORE_KEY));
-      return { ...DEFAULTS, ...saved };
+      /* 앱에서 새로 복사한 코드(stamp 가 다름)가 저장값보다 우선한다.
+         예전에는 저장값이 이겨서, 태어난 뒤 코드를 다시 붙여넣어도 D- 그대로였다.
+         같은 코드를 다시 붙여넣은 거면(stamp 같음) 위젯에서 손으로 고친 값을 지킨다. */
+      if (saved.stamp === DEFAULTS.stamp) return { ...DEFAULTS, ...saved };
+      return { ...saved, ...DEFAULTS };
     }
   } catch (e) { /* 저장값이 깨졌으면 기본값 사용 */ }
   return { ...DEFAULTS };
@@ -8734,7 +8743,7 @@ async function editConfig() {
   }
 
   BABY.name = name; BABY.dueDate = due; BABY.birthDate = birth;
-  const ok = saveConfig({ name, dueDate: due, birthDate: birth, appUrl: BABY.appUrl });
+  const ok = saveConfig({ name, dueDate: due, birthDate: birth, birthTime: BABY.birthTime, appUrl: BABY.appUrl, stamp: DEFAULTS.stamp });
   if (!ok) {
     const e = new Alert();
     e.title = "저장하지 못했어요";
@@ -8767,6 +8776,10 @@ function computeState() {
     if (days >= 0) {
       const weeks = Math.floor(days / 7);
       const months = Math.floor(days / 30.44);
+      // 다가오는 기념일 — 앱 홈과 같은 순서
+      const ms = [[100, "100일"], [200, "200일"], [365, "첫 생일"], [730, "두 번째 생일"]];
+      const up = ms.find((m) => m[0] >= days);
+      const t = /^\\d{2}:\\d{2}$/.test(BABY.birthTime || "") ? " " + BABY.birthTime : "";
       return {
         mode: "born",
         big: \`D+\${days}\`,
@@ -8774,11 +8787,11 @@ function computeState() {
         detail: days === 0 ? "오늘 태어났어요 🎉"
               : months >= 1 ? \`\${weeks}주 · 약 \${months}개월\`
               : \`\${weeks}주 \${days % 7}일\`,
-        foot: \`\${BABY.birthDate.replace(/-/g, ".")} 출생\`,
-        progress: Math.min(1, days / 365),
-        progressLabel: days === 365 ? "첫 생일 🎂"
-                     : days < 365 ? \`첫 생일까지 \${365 - days}일\`
-                     : "",
+        foot: \`\${BABY.birthDate.replace(/-/g, ".")}\${t} 출생\`,
+        progress: up ? Math.min(1, days / up[0]) : 1,
+        progressLabel: !up ? ""
+                     : up[0] === days ? \`\${up[1]} 🎂\`
+                     : \`\${up[1]}까지 D-\${up[0] - days}\`,
       };
     }
   }

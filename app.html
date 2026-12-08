@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=47"></script>
+  <script src="vendor/toto-core.js?v=48"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=47"></script>
+  <script src="vendor/toto-sql.js?v=48"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=47" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=48" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -503,7 +503,7 @@
   } = window.TotoCore;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v47";
+  const APP_VERSION = "v48";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -5067,7 +5067,10 @@
       .split("__NAME__").join((baby.name || "아기").replace(/"/g, ""))
       .split("__DUE__").join(baby.dueDate || "")
       .split("__BIRTH__").join(baby.birthDate || "")
-      .split("__APPURL__").join(appUrl), [baby.name, baby.dueDate, baby.birthDate, appUrl]);
+      .split("__BIRTHTIME__").join(baby.birthTime || "")
+      // 아기 정보가 바뀌면 stamp 도 바뀐다 → 위젯이 새 코드로 알아본다
+      .split("__STAMP__").join([baby.dueDate || "", baby.birthDate || "", baby.birthTime || ""].join("|"))
+      .split("__APPURL__").join(appUrl), [baby.name, baby.dueDate, baby.birthDate, baby.birthTime, appUrl]);
 
     const copy = async (text, msg) => {
       try {
@@ -5120,7 +5123,7 @@
           </ol>
           <p className="mt-2 text-slate-400">
             · 잠금화면 위젯은 iOS 가 크기를 고정해서 작게 나옵니다. 크게 보려면 홈화면에 올리세요.<br />
-            · 아기가 태어나면 앱 <b>아기 정보</b>에 출생일을 넣고 코드를 다시 복사해 붙여넣으면 D+ 로 바뀝니다.<br />
+            · 아기가 태어나면 출생일을 넣은 뒤 <b>위젯 코드 복사</b> → Scriptable 의 기존 스크립트를 열어 전체 선택 → 붙여넣기. 새 코드가 위젯의 옛 저장값보다 우선이라 바로 D+ 로 바뀝니다.<br />
             · <b>전체화면 링크</b>는 Safari 로 열고 [공유 → 홈 화면에 추가] 하면 화면 전체를 D-day 가 채웁니다.
           </p>
         </details>
@@ -5896,19 +5899,26 @@ const DEFAULTS = {
   name: "__NAME__",
   dueDate: "__DUE__",
   birthDate: "__BIRTH__",
+  birthTime: "__BIRTHTIME__",
   appUrl: "__APPURL__",
+  stamp: "__STAMP__",     // 앱이 이 코드를 만들 때의 아기 정보 요약 — 바뀌면 새 코드로 본다
 };
 // ───────────────────────────────────────────────────────────────────────────
 
 /* 저장된 설정 — 앱에서 ▶︎ 로 실행해 입력하면 기기에 보관되고,
-   위젯은 그 값을 씁니다. 아기가 태어나면 출생일만 다시 넣으면 D+ 로 바뀝니다. */
+   위젯은 그 값을 씁니다. 아기가 태어나면 앱에서 코드를 다시 복사해
+   붙여넣거나, 여기서 출생일만 다시 넣으면 D+ 로 바뀝니다. */
 const STORE_KEY = "toto-dday-config";
 
 const loadConfig = () => {
   try {
     if (Keychain.contains(STORE_KEY)) {
       const saved = JSON.parse(Keychain.get(STORE_KEY));
-      return { ...DEFAULTS, ...saved };
+      /* 앱에서 새로 복사한 코드(stamp 가 다름)가 저장값보다 우선한다.
+         예전에는 저장값이 이겨서, 태어난 뒤 코드를 다시 붙여넣어도 D- 그대로였다.
+         같은 코드를 다시 붙여넣은 거면(stamp 같음) 위젯에서 손으로 고친 값을 지킨다. */
+      if (saved.stamp === DEFAULTS.stamp) return { ...DEFAULTS, ...saved };
+      return { ...saved, ...DEFAULTS };
     }
   } catch (e) { /* 저장값이 깨졌으면 기본값 사용 */ }
   return { ...DEFAULTS };
@@ -5966,7 +5976,7 @@ async function editConfig() {
   }
 
   BABY.name = name; BABY.dueDate = due; BABY.birthDate = birth;
-  const ok = saveConfig({ name, dueDate: due, birthDate: birth, appUrl: BABY.appUrl });
+  const ok = saveConfig({ name, dueDate: due, birthDate: birth, birthTime: BABY.birthTime, appUrl: BABY.appUrl, stamp: DEFAULTS.stamp });
   if (!ok) {
     const e = new Alert();
     e.title = "저장하지 못했어요";
@@ -5999,6 +6009,10 @@ function computeState() {
     if (days >= 0) {
       const weeks = Math.floor(days / 7);
       const months = Math.floor(days / 30.44);
+      // 다가오는 기념일 — 앱 홈과 같은 순서
+      const ms = [[100, "100일"], [200, "200일"], [365, "첫 생일"], [730, "두 번째 생일"]];
+      const up = ms.find((m) => m[0] >= days);
+      const t = /^\\d{2}:\\d{2}$/.test(BABY.birthTime || "") ? " " + BABY.birthTime : "";
       return {
         mode: "born",
         big: \`D+\${days}\`,
@@ -6006,11 +6020,11 @@ function computeState() {
         detail: days === 0 ? "오늘 태어났어요 🎉"
               : months >= 1 ? \`\${weeks}주 · 약 \${months}개월\`
               : \`\${weeks}주 \${days % 7}일\`,
-        foot: \`\${BABY.birthDate.replace(/-/g, ".")} 출생\`,
-        progress: Math.min(1, days / 365),
-        progressLabel: days === 365 ? "첫 생일 🎂"
-                     : days < 365 ? \`첫 생일까지 \${365 - days}일\`
-                     : "",
+        foot: \`\${BABY.birthDate.replace(/-/g, ".")}\${t} 출생\`,
+        progress: up ? Math.min(1, days / up[0]) : 1,
+        progressLabel: !up ? ""
+                     : up[0] === days ? \`\${up[1]} 🎂\`
+                     : \`\${up[1]}까지 D-\${up[0] - days}\`,
       };
     }
   }
@@ -6483,7 +6497,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=47"></script>
+  <script src="vendor/app-compiled.js?v=48"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
