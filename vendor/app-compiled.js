@@ -201,7 +201,7 @@ const {
 } = window.TotoCore;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v48";
+const APP_VERSION = "v49";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -325,6 +325,36 @@ const auth = {
   },
   signOut: () => sb.auth.signOut()
 };
+
+/* ── 비밀번호 재설정 링크로 돌아온 경우 ───────────────────────────────
+   메일의 링크를 누르면 Supabase 가 앱 주소 뒤에 #access_token=…&type=recovery
+   를 붙여 돌려보낸다. 이 앱은 주소 조각(#/records 등)을 화면 이동에 쓰므로
+   supabase-js 의 자동 감지(detectSessionInUrl)를 끄고 여기서 직접 읽는다.
+   읽자마자 조각을 지워 토큰이 주소창·방문기록에 남지 않게 한다.
+   (대시보드의 Site URL / Redirect URLs 에 앱 주소가 있어야 여기로 온다 —
+    없으면 localhost 로 보낸다. supabase/README.md 참고) */
+const recoveryFromUrl = (() => {
+  try {
+    const raw = (location.hash || "").replace(/^#\/?/, "");
+    if (!/access_token=|error=/.test(raw)) return null;
+    const hp = new URLSearchParams(raw);
+    if (hp.get("error")) return {
+      kind: "error",
+      message: hp.get("error_description") || hp.get("error_code") || hp.get("error")
+    };
+    if (hp.get("access_token") && hp.get("type") === "recovery") {
+      return {
+        kind: "token",
+        access_token: hp.get("access_token"),
+        refresh_token: hp.get("refresh_token") || ""
+      };
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+})();
+if (recoveryFromUrl) history.replaceState(null, "", location.pathname + location.search + "#/more");
 
 /* 예전 버전이 localStorage 에 평문으로 남긴 비밀번호를 제거한다.
    (앱을 열 때마다 확인해서, 구버전을 쓰다 온 기기도 즉시 정리되게 한다) */
@@ -724,6 +754,42 @@ const AuthProvider = ({
 }) => {
   const [user, setUser] = useState(undefined); // undefined=로딩, null=비로그인
   const [profile, setProfile] = useState(null); // users/{uid} 문서
+  const toast = useToast();
+  // 재설정 링크로 들어왔으면 로그인되는 대로 "새 비밀번호" 창을 띄운다
+  const [recovery, setRecovery] = useState(!!(recoveryFromUrl && recoveryFromUrl.kind === "token"));
+  useEffect(() => {
+    if (!recoveryFromUrl) return;
+    if (recoveryFromUrl.kind === "error") {
+      toast(/expired|invalid/i.test(recoveryFromUrl.message || "") ? "재설정 링크가 만료됐거나 이미 쓴 링크예요. 로그인 화면에서 다시 요청해주세요." : errMsg(recoveryFromUrl.message), "error", {
+        ms: 8000
+      });
+      return;
+    }
+    sb.auth.setSession({
+      access_token: recoveryFromUrl.access_token,
+      refresh_token: recoveryFromUrl.refresh_token
+    }).then(({
+      error
+    }) => {
+      if (error) throw error;
+    }).catch(e => {
+      setRecovery(false);
+      toast("재설정 링크로 로그인하지 못했어요: " + errMsg(e), "error", {
+        ms: 8000
+      });
+    });
+    // 자동 감지를 켠 환경(다른 흐름)에서도 같은 창이 뜨게 이벤트도 듣는다
+    const {
+      data: sub
+    } = sb.auth.onAuthStateChange(ev => {
+      if (ev === "PASSWORD_RECOVERY") setRecovery(true);
+    });
+    return () => {
+      try {
+        sub.subscription.unsubscribe();
+      } catch (e) {}
+    };
+  }, []);
 
   // 이메일이 ADMIN_EMAILS 에 있으면 무조건 관리자 (대소문자 무시)
   const isAdminEmail = email => !!email && ADMIN_EMAILS.map(e => e.toLowerCase()).includes(email.toLowerCase());
@@ -770,7 +836,11 @@ const AuthProvider = ({
       approved,
       adminMismatch
     }
-  }, children);
+  }, children, /*#__PURE__*/React.createElement(PasswordModal, {
+    open: recovery && !!user,
+    onClose: () => setRecovery(false),
+    recovery: true
+  }));
 };
 
 /* ========================================================================
@@ -977,7 +1047,9 @@ const Login = () => {
     }
     try {
       await auth.sendPasswordResetEmail(email.trim());
-      toast("재설정 메일을 보냈습니다.", "success");
+      toast("재설정 메일을 보냈어요. 메일의 링크를 누르면 이 앱으로 돌아와 새 비밀번호를 정합니다.", "success", {
+        ms: 7000
+      });
     } catch (ex) {
       setErr(errMsg(ex));
     }
@@ -1157,6 +1229,95 @@ const NicknameModal = ({
     disabled: busy,
     className: "w-full"
   }, busy ? "저장 중..." : "저장")));
+};
+
+/* 비밀번호 바꾸기. 재설정 링크로 들어왔을 때(recovery)와 더보기에서 직접
+   바꿀 때 같은 창을 쓴다. 재설정 흐름에서는 닫아도 로그인은 돼 있으므로,
+   닫으면 "다음에 더보기에서 바꿀 수 있다" 고 알려준다. */
+const PasswordModal = ({
+  open,
+  onClose,
+  recovery = false
+}) => {
+  const toast = useToast();
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    if (open) {
+      setPw("");
+      setPw2("");
+      setErr(null);
+      setBusy(false);
+    }
+  }, [open]);
+  const save = async () => {
+    if (pw.length < 6) {
+      setErr("비밀번호는 6자 이상이어야 해요.");
+      return;
+    }
+    if (pw !== pw2) {
+      setErr("두 비밀번호가 서로 달라요.");
+      return;
+    }
+    setErr(null);
+    setBusy(true);
+    try {
+      const {
+        error
+      } = await sb.auth.updateUser({
+        password: pw
+      });
+      if (error) throw error;
+      toast("비밀번호를 바꿨어요. 다음 로그인부터 새 비밀번호를 쓰세요 🔑", "success", {
+        ms: 6000
+      });
+      onClose();
+    } catch (e) {
+      setErr(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const close = () => {
+    if (recovery) toast("비밀번호는 바꾸지 않았어요. 더보기 → 내 계정에서 언제든 바꿀 수 있어요.", "info", {
+      ms: 6000
+    });
+    onClose();
+  };
+  return /*#__PURE__*/React.createElement(Modal, {
+    open: open,
+    onClose: close,
+    title: recovery ? "🔑 새 비밀번호 설정" : "🔑 비밀번호 변경"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "space-y-4"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-500 dark:text-slate-400"
+  }, recovery ? "재설정 링크로 들어오셨어요. 새 비밀번호를 정해주세요." : "지금 로그인한 계정의 비밀번호를 바꿔요."), /*#__PURE__*/React.createElement(Field, {
+    label: "\uC0C8 \uBE44\uBC00\uBC88\uD638 (6\uC790 \uC774\uC0C1)"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls,
+    type: "password",
+    autoComplete: "new-password",
+    value: pw,
+    onChange: e => setPw(e.target.value)
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "\uC0C8 \uBE44\uBC00\uBC88\uD638 \uD655\uC778"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls,
+    type: "password",
+    autoComplete: "new-password",
+    value: pw2,
+    onChange: e => setPw2(e.target.value)
+  })), err && /*#__PURE__*/React.createElement("p", {
+    role: "alert",
+    className: "text-xs text-rose-500"
+  }, err), /*#__PURE__*/React.createElement(Btn, {
+    onClick: save,
+    disabled: busy,
+    className: "w-full"
+  }, busy ? "저장 중..." : "비밀번호 저장")));
 };
 
 // PWA 설치 유도 배너 (이미 설치/standalone이면 숨김)
@@ -7527,6 +7688,7 @@ const Settings = ({
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupProg, setBackupProg] = useState(null);
   const [nickOpen, setNickOpen] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
   const [statusUser, setStatusUser] = useState(null); // 현황보기 대상
 
   useEffect(() => setBabyForm({
@@ -7829,10 +7991,15 @@ const Settings = ({
     className: "flex items-start justify-between"
   }, /*#__PURE__*/React.createElement("h3", {
     className: "font-bold text-slate-800 dark:text-white mb-2"
-  }, "\uB0B4 \uACC4\uC815"), /*#__PURE__*/React.createElement("button", {
+  }, "\uB0B4 \uACC4\uC815"), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-1.5"
+  }, /*#__PURE__*/React.createElement("button", {
     onClick: () => setNickOpen(true),
     className: "text-xs px-3 min-h-[44px] rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
-  }, "\u270F\uFE0F \uB2C9\uB124\uC784 \uBCC0\uACBD")), /*#__PURE__*/React.createElement("p", {
+  }, "\u270F\uFE0F \uB2C9\uB124\uC784 \uBCC0\uACBD"), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setPwOpen(true),
+    className: "text-xs px-3 min-h-[44px] rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
+  }, "\uD83D\uDD11 \uBE44\uBC00\uBC88\uD638 \uBCC0\uACBD"))), /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-700 dark:text-slate-200"
   }, /*#__PURE__*/React.createElement("b", null, profile && profile.name), " ", /*#__PURE__*/React.createElement("span", {
     className: "text-slate-400"
@@ -7843,6 +8010,9 @@ const Settings = ({
   }, isAdmin ? "관리자" : roleLabel(profile && profile.role))), /*#__PURE__*/React.createElement(NicknameModal, {
     open: nickOpen,
     onClose: () => setNickOpen(false)
+  }), /*#__PURE__*/React.createElement(PasswordModal, {
+    open: pwOpen,
+    onClose: () => setPwOpen(false)
   }), !focus && /*#__PURE__*/React.createElement(MyMedals, null), show("baby") && /*#__PURE__*/React.createElement(Card, {
     className: "p-4 space-y-3"
   }, /*#__PURE__*/React.createElement("h3", {

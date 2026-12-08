@@ -181,12 +181,29 @@ export function stubScript(seed: Seed = {}): string {
     return api;
   }
 
+  var AUTH_CBS = [];
   window.supabase = { createClient: function () { return {
     auth: {
       getSession: function () {
         return Promise.resolve({ data: { session: SEED.loggedOut ? null : { user: { id: UID, email: SEED.email } } } });
       },
-      onAuthStateChange: function () { return { data: { subscription: { unsubscribe: function () {} } } }; },
+      onAuthStateChange: function (cb) {
+        AUTH_CBS.push(cb);
+        return { data: { subscription: { unsubscribe: function () { AUTH_CBS = AUTH_CBS.filter(function (f) { return f !== cb; }); } } } };
+      },
+      /* 재설정 링크의 토큰으로 로그인 — 진짜처럼 SIGNED_IN 을 알린다 */
+      setSession: function (s) {
+        window.__E2E.calls.push({ op: "setSession", args: s });
+        SEED.loggedOut = false;
+        var sess = { user: { id: UID, email: SEED.email } };
+        AUTH_CBS.slice().forEach(function (f) { f("SIGNED_IN", sess); });
+        return Promise.resolve({ data: { session: sess }, error: null });
+      },
+      updateUser: function (a) {
+        window.__E2E.calls.push({ op: "updateUser", args: a });
+        if (a && a.password === "samesame") return Promise.resolve({ data: null, error: { message: "New password should be different from the old password." } });
+        return Promise.resolve({ data: { user: { id: UID } }, error: null });
+      },
       signInWithPassword: function (a) {
         window.__E2E.calls.push({ op: "signIn", args: a });
         if (SEED.signInError) return Promise.resolve({ data: null, error: { message: SEED.signInError } });

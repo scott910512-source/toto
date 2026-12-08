@@ -50,6 +50,22 @@ CI 에서도 매번 돌아갑니다.
   경우, 그 사람만 자기 가족으로 떼어냅니다. 파일 안에 이메일을 적는 곳이
   있습니다.
 
+## 인증 주소 설정 — 비밀번호 재설정 메일이 localhost 로 가면
+
+SQL 이 아니라 대시보드 설정입니다. 재설정·가입 확인 메일의 링크는 Supabase 가
+**Authentication → URL Configuration** 의 값으로 만듭니다. 기본값이
+`http://localhost:3000` 이라, 앱이 돌아올 주소를 보내도 허용 목록에 없으면
+무시하고 localhost 로 보냅니다.
+
+1. 대시보드 → **Authentication → URL Configuration**
+2. **Site URL**: `https://scott910512-source.github.io/toto/app.html`
+3. **Redirect URLs** 에 추가: `https://scott910512-source.github.io/toto/**`
+4. Save
+
+그 뒤 로그인 화면의 "비밀번호를 잊으셨나요?" → 메일의 링크 → 앱으로 돌아오면
+**새 비밀번호 설정** 창이 뜹니다 (`e2e/password-reset.spec.ts`). 링크는 한 번만,
+보통 1시간 안에 써야 합니다. 로그인한 뒤에는 더보기 → 내 계정 → 🔑 비밀번호 변경.
+
 ## 하지 않는 것
 
 - 테이블을 지우거나(`drop`) 초기화하지 않습니다.
