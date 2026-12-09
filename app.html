@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=49"></script>
+  <script src="vendor/toto-core.js?v=50"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=49"></script>
+  <script src="vendor/toto-sql.js?v=50"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=49" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=50" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -500,10 +500,11 @@
     MEDALS, medalStats, earnedMedals,
     tempStage, fhrCheck, crlGuide, roleLabel,
     createDbHealth, isAuthExpired,
+    daysOld, ageTag, stampText, photoDay, groupByDay, monthGrid, shiftMonth, WEEKDAYS_KO,
   } = window.TotoCore;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v49";
+  const APP_VERSION = "v50";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1713,6 +1714,8 @@
     const solids = useRecords("solid", 50);
     const meds = useRecords("med", 50);
     const growths = useRecords("growth", 50);
+    // 오늘의 한 장 — 최근 12장만 받아 오늘 찍은 것을 고른다
+    const recentPhotos = usePhotos(12);
     const ageInfo = useBabyAge();
     const baby = useBaby();
     const { isAdmin } = useAuth();
@@ -1794,6 +1797,10 @@
       });
     }
     const avg = (k) => (weekly.reduce((s, d) => s + d[k], 0) / 7);
+
+    // 오늘 찍은(또는 올린) 사진 — 초음파 제외, 내가 볼 수 있는 것만
+    const todayKey = ymd(today);
+    const todayPhotos = (recentPhotos || []).filter((p) => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin) && photoDay(p) === todayKey);
 
     /* ── 출산 후 홈 ───────────────────────────────────────────────── */
     return (
@@ -1888,6 +1895,33 @@
               </div>
             );
           })()}
+        </Card>
+
+        {/* 오늘의 한 장 — 쑥쑥찰칵처럼 "하루 한 장" 을 홈이 챙긴다.
+            오늘 사진이 있으면 그 사진들을, 없으면 카메라를 바로 연다. */}
+        <Card className="today-photo p-4">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="font-bold text-slate-800 dark:text-white">📸 오늘의 한 장 <span className="text-sm font-medium text-violet-500 ml-1">{ageTag(baby, today)}</span></h3>
+            <button onClick={() => go("gallery", "calendar")} className="text-xs text-teal-600 dark:text-teal-400 min-h-[44px] px-2 -mr-2">📅 날짜별 보기 ›</button>
+          </div>
+          {!recentPhotos ? <p className="text-sm text-slate-400">불러오는 중…</p> : todayPhotos.length === 0 ? (
+            <div className="flex items-center gap-3">
+              <p className="flex-1 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">오늘 사진이 아직 없어요.<br />하루 한 장, 쑥쑥 자라는 모습을 남겨요.</p>
+              <button onClick={onCapture} className="shrink-0 min-h-[44px] px-4 rounded-xl bg-teal-500 text-white text-sm font-semibold active:scale-95 transition">📷 지금 찍기</button>
+            </div>
+          ) : (
+            <button onClick={() => go("gallery", todayKey)} className="w-full text-left" aria-label={`오늘 사진 ${todayPhotos.length}장 보기`}>
+              <div className="grid grid-cols-4 gap-1.5">
+                {todayPhotos.slice(0, 4).map((p, i) => (
+                  <div key={p.id} className="relative aspect-square rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700">
+                    <img src={p.thumbUrl || p.url} alt={p.caption || "오늘 사진"} className="w-full h-full object-cover" />
+                    {i === 3 && todayPhotos.length > 4 && <span className="absolute inset-0 bg-black/50 text-white text-sm font-bold flex items-center justify-center">+{todayPhotos.length - 3}</span>}
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-slate-400 mt-1.5">오늘 {todayPhotos.length}장 · 눌러서 보기</p>
+            </button>
+          )}
         </Card>
         {/* 오늘 요약 — 눌러서 해당 기록으로 */}
         <div className="grid grid-cols-3 gap-3">
@@ -3411,6 +3445,7 @@
     // 초음파 업로드는 임신 페이지에서만 → 갤러리 업로드는 아기사진/성장기록만
     const catOptions = defaultCategory === "ultrasound" ? ALL_CATS.filter((c) => c.value === "ultrasound") : ALL_CATS.filter((c) => c.value !== "ultrasound");
     const { user, profile } = useAuth();
+    const baby = useBaby();
     const toast = useToast();
     const [files, setFiles] = useState([]);
     const [category, setCategory] = useState(defaultCategory);
@@ -3585,7 +3620,10 @@
 
           {/* 촬영 시각 (EXIF 우선, 수정 가능) */}
           <DateTimeField value={takenAt} onChange={setTakenAt} label="촬영 시각" />
-          <p className="text-[12px] text-slate-400">여러 장은 각 사진의 촬영정보(EXIF)가 있으면 자동 적용돼요.</p>
+          <p className="text-[12px] text-slate-400">
+            {takenAt && ageTag(baby, fromLocalInput(takenAt)) && <span className="text-violet-500 font-medium mr-2">👶 {ageTag(baby, fromLocalInput(takenAt))}</span>}
+            여러 장은 각 사진의 촬영정보(EXIF)가 있으면 자동 적용돼요.
+          </p>
 
           {progress && (
             <div>
@@ -3651,9 +3689,13 @@
      ======================================================================== */
   const PhotoCard = ({ photo, saved, uid, onOpen }) => {
     const liked = isLikedBy(photo, uid);
+    const baby = useBaby();
+    // 쑥쑥찰칵처럼 사진마다 그날 나이가 붙는다 — "생후 12일"
+    const age = ageTag(baby, photo.takenAt || photo.createdAt);
     return (
       <div className="relative group">
         {isPrivate(photo) && <span className="absolute top-1 left-1 z-10 text-[12px] bg-black/55 text-white rounded-full px-1.5 py-0.5" title="나만보기">🔒</span>}
+        {age && <span className="photo-age absolute top-1 right-1 z-10 text-[12px] bg-black/50 text-white rounded-full px-1.5 py-0.5 pointer-events-none">{age}</span>}
         <button onClick={onOpen} className="block w-full" aria-label={`${photo.uploaderName}님의 사진 열기`}>
           <img src={photo.url} alt={photo.caption || `${photo.uploaderName}님이 올린 사진`} loading="lazy"
             className="w-full aspect-square object-cover rounded-xl bg-slate-100 dark:bg-slate-700" />
@@ -3832,10 +3874,125 @@
     );
   };
 
-  const Gallery = ({ openUpload, canUpload = true }) => {
+  /* ========================================================================
+     20-d. 날짜별(달력) 보기 — 쑥쑥찰칵 식 "하루 한 칸"
+     ------------------------------------------------------------------------
+     · 달력 칸마다 그날 첫 사진이 썸네일로, 장수가 배지로 붙는다
+     · 칸을 누르면 그날 사진이 아래에 "12월 9일 (화) · 생후 1일" 로 펼쳐진다
+     · 사진 없는 날도 칸이 보인다 — 빈 날이 보여야 "오늘 한 장" 생각이 난다
+     · 사진은 최신순으로 60장씩 받아오므로, 보고 있는 달이 아직 안 받아진
+       범위면 더 받아오라고 부모(Gallery)에게 알린다
+     ======================================================================== */
+  const PhotoCalendar = ({ photos, uid, saved, initialDay, canMore, onNeedMore, canUpload, openUpload }) => {
+    const baby = useBaby();
+    const today = ymd(new Date());
+    const start = initialDay && /^\d{4}-\d{2}-\d{2}$/.test(initialDay) ? initialDay : today;
+    const [ym, setYm] = useState({ year: +start.slice(0, 4), month: +start.slice(5, 7) });
+    const [day, setDay] = useState(initialDay && /^\d{4}-\d{2}-\d{2}$/.test(initialDay) ? initialDay : null);
+    const [detail, setDetail] = useState(null);
+
+    const byDay = useMemo(() => groupByDay(photos || []), [photos]);
+    const weeks = useMemo(() => monthGrid(ym.year, ym.month), [ym.year, ym.month]);
+    const monthKey = `${ym.year}-${pad2(ym.month)}`;
+    const monthStat = useMemo(() => {
+      let n = 0, days = 0;
+      byDay.forEach((arr, k) => { if (k.startsWith(monthKey)) { n += arr.length; days++; } });
+      return { n, days };
+    }, [byDay, monthKey]);
+
+    // 보고 있는 달보다 오래된 사진이 아직 안 받아졌으면 더 받아온다
+    const oldest = photos && photos.length ? photoDay(photos[photos.length - 1]) : "";
+    useEffect(() => {
+      if (canMore && oldest && oldest > `${monthKey}-01`) onNeedMore();
+    }, [canMore, oldest, monthKey]);
+
+    const dayList = day ? (byDay.get(day) || []) : [];
+    const dayDate = day ? new Date(`${day}T12:00:00`) : null;
+    const dayTitle = dayDate ? `${dayDate.getMonth() + 1}월 ${dayDate.getDate()}일 (${WEEKDAYS_KO[dayDate.getDay()]})` : "";
+    const dayAge = dayDate ? ageTag(baby, dayDate) : "";
+    const isThisMonth = monthKey === today.slice(0, 7);
+
+    return (
+      <div className="space-y-3 fade-in">
+        <Card className="p-3">
+          <div className="flex items-center justify-between">
+            <button onClick={() => setYm((v) => shiftMonth(v.year, v.month, -1))} aria-label="이전 달"
+              className="w-11 h-11 rounded-xl text-xl text-slate-500 dark:text-slate-300">‹</button>
+            <div className="text-center">
+              <p className="font-bold text-slate-800 dark:text-white">{ym.year}년 {ym.month}월</p>
+              <p className="text-[12px] text-slate-400">{monthStat.n ? `${monthStat.days}일 · ${monthStat.n}장` : "사진 없음"}</p>
+            </div>
+            <button onClick={() => setYm((v) => shiftMonth(v.year, v.month, 1))} aria-label="다음 달"
+              className="w-11 h-11 rounded-xl text-xl text-slate-500 dark:text-slate-300">›</button>
+          </div>
+          {!isThisMonth && (
+            <button onClick={() => { setYm({ year: +today.slice(0, 4), month: +today.slice(5, 7) }); setDay(today); }}
+              className="w-full text-xs text-teal-600 dark:text-teal-400 min-h-[44px]">오늘로 →</button>
+          )}
+          <div className="grid grid-cols-7 gap-1 mt-1" role="grid" aria-label={`${ym.year}년 ${ym.month}월 사진 달력`}>
+            {WEEKDAYS_KO.map((w, i) => (
+              <div key={w} className={`text-center text-[12px] py-1 ${i === 0 ? "text-rose-400" : i === 6 ? "text-sky-400" : "text-slate-400"}`}>{w}</div>
+            ))}
+            {weeks.flat().map((d, i) => {
+              if (!d) return <div key={"e" + i} aria-hidden="true" />;
+              const k = ymd(d);
+              const arr = byDay.get(k) || [];
+              const cover = arr[0];
+              const isToday = k === today;
+              const isBirth = baby.birthDate === k;
+              const future = k > today;
+              const age = daysOld(baby, d);
+              const label = `${d.getMonth() + 1}월 ${d.getDate()}일${age != null ? ` 생후 ${age}일` : ""}${arr.length ? ` 사진 ${arr.length}장` : " 사진 없음"}`;
+              return (
+                <button key={k} role="gridcell" aria-label={label} aria-selected={day === k} disabled={future && !arr.length}
+                  onClick={() => setDay(day === k ? null : k)}
+                  className={`relative aspect-square rounded-lg overflow-hidden text-left ${cover ? "" : "bg-slate-50 dark:bg-slate-700/60"} ${day === k ? "ring-2 ring-violet-400" : isToday ? "ring-2 ring-teal-400" : ""} ${future ? "opacity-40" : ""}`}>
+                  {cover && <img src={cover.thumbUrl || cover.url} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover" />}
+                  <span className={`absolute top-0.5 left-1 text-[12px] font-semibold tabular-nums ${cover ? "text-white drop-shadow" : isToday ? "text-teal-600 dark:text-teal-300" : "text-slate-500 dark:text-slate-300"}`}>{d.getDate()}</span>
+                  {isBirth && <span className="absolute bottom-0.5 left-1 text-[12px]" aria-hidden="true">🐣</span>}
+                  {arr.length > 1 && <span className="absolute bottom-0.5 right-1 text-[12px] bg-black/60 text-white rounded-full px-1 leading-4">{arr.length}</span>}
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+
+        {day && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                {dayTitle}{dayAge && <span className="ml-2 text-violet-500 font-semibold">👶 {dayAge}</span>}
+              </p>
+              <span className="text-xs text-slate-400">{dayList.length}장</span>
+            </div>
+            {dayList.length === 0 ? (
+              <Card className="p-6 text-center text-sm text-slate-400">
+                이날 사진이 없어요.
+                {canUpload && day === today && <><br /><button onClick={openUpload} className="mt-2 text-teal-600 dark:text-teal-400 font-medium min-h-[44px]">📷 오늘 한 장 남기기</button></>}
+              </Card>
+            ) : (
+              <div className="photo-grid grid grid-cols-3 gap-2">
+                {dayList.map((p, i) => <PhotoCard key={p.id} photo={p} uid={uid} saved={saved.has(p.id)} onOpen={() => setDetail(i)} />)}
+              </div>
+            )}
+          </div>
+        )}
+        {!day && <p className="text-center text-xs text-slate-400">날짜를 누르면 그날 사진이 아래에 보여요</p>}
+
+        {detail != null && (
+          <PhotoDetail list={dayList} index={detail} setIndex={setDetail} uid={uid} saved={saved} onClose={() => setDetail(null)} />
+        )}
+      </div>
+    );
+  };
+
+  const Gallery = ({ openUpload, canUpload = true, sub = null }) => {
     const { user, isAdmin } = useAuth();
     const [lim, setLim] = useState(60);          // 무한스크롤: 60장씩 늘려가며 로딩
     const photos = usePhotos(lim);
+    /* 주소로도 연다 — #/gallery/calendar 또는 #/gallery/2026-12-09 (홈 '오늘의 한 장' 에서) */
+    const [calView, setCalView] = useState(!!sub);
+    useEffect(() => { if (sub) setCalView(true); }, [sub]);
     const [cat, setCat] = useState("all");
     const [sort, setSort] = useState("recent");
     const [q, setQ] = useState("");
@@ -3945,11 +4102,21 @@
         <div className="flex gap-2">
           <button onClick={() => setAlbumView(true)} aria-label="앨범 보기"
             className="flex-1 min-h-[44px] rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-sm font-medium">📚 앨범</button>
+          <button onClick={() => setCalView((v) => !v)} aria-label="날짜별 보기" aria-pressed={calView}
+            className={`flex-1 min-h-[44px] rounded-xl text-sm font-medium border ${calView
+              ? "bg-teal-500 border-teal-500 text-white"
+              : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`}>📅 날짜별</button>
           <button onClick={() => setShowSlide(true)} aria-label="슬라이드쇼 시작"
             className="flex-1 min-h-[44px] rounded-xl bg-violet-400 text-white text-sm font-medium">▶ 슬라이드쇼</button>
         </div>
 
-        {filterOpen && (
+        {calView && photos && (
+          <PhotoCalendar photos={list} uid={user.uid} saved={saved} initialDay={sub}
+            canMore={canMore} onNeedMore={() => setLim((n) => n + 60)} canUpload={canUpload} openUpload={openUpload} />
+        )}
+        {calView && !photos && <Spinner />}
+
+        {!calView && filterOpen && (
           <Card className="p-3 space-y-3 fade-in">
             <div className="flex gap-1.5 overflow-x-auto no-scrollbar" role="tablist" aria-label="카테고리 필터">
               {cats.map((c) => (
@@ -3990,7 +4157,7 @@
           </Card>
         )}
 
-        {!photos ? <Spinner /> : list.length === 0 ? (
+        {calView ? null : !photos ? <Spinner /> : list.length === 0 ? (
           <Card className="p-8 text-center text-sm text-slate-400">{q || from || to ? "검색 결과가 없어요." : <>아직 사진이 없어요.<br />{canUpload ? "아래 + 버튼으로 추가해보세요." : "가족이 올린 사진이 여기에 보여요."}</>}</Card>
         ) : (
           <>
@@ -4080,20 +4247,8 @@
     useEffect(() => { if (idx >= deck.length && deck.length) setIdx(0); }, [deck.length, idx]);
     const cur = deck[idx];
 
-    // D-day (출생 전이면 D-, 출생 후면 D+)
-    const ddayOf = (when) => {
-      const d = toDate(when);
-      if (!d) return "";
-      if (baby.birthDate) {
-        const n = Math.floor((d - new Date(baby.birthDate)) / 86400000);
-        return n >= 0 ? `D+${n}` : "";
-      }
-      if (baby.dueDate) {
-        const n = Math.ceil((new Date(baby.dueDate) - d) / 86400000);
-        return n > 0 ? `D-${n}` : "";
-      }
-      return "";
-    };
+    // 그날 나이 (출생 전이면 D-, 출생 후면 "생후 N일" — 갤러리 카드와 같은 글자)
+    const ddayOf = (when) => ageTag(baby, when);
     const dotDate = (v) => { const d = toDate(v); return d ? `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}` : ""; };
 
     const go = useCallback((d) => {
@@ -4360,6 +4515,8 @@
     const touch = useRef(null);
     if (!p) return null;
     const canEdit = isAdmin || p.uploadedBy === user.uid; // 등록자 또는 관리자
+    const baby = useBaby();
+    const age = ageTag(baby, p.takenAt || p.createdAt);
 
     const prev = () => setIndex((i) => (i > 0 ? i - 1 : i));
     const next = () => setIndex((i) => (i < list.length - 1 ? i + 1 : i));
@@ -4378,6 +4535,38 @@
         const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
         a.download = `baby_${p.id}.jpg`; a.click(); URL.revokeObjectURL(a.href);
       } catch { window.open(p.url, "_blank"); }
+    };
+    /* 날짜 도장 — "2026.12.09 · 생후 1일 · 또또" 를 오른쪽 아래에 찍어 저장.
+       쑥쑥찰칵의 핵심 기능. 원본은 그대로 두고 내려받는 사본에만 찍는다.
+       서명 URL 은 다른 출처라 <img> 를 바로 그리면 캔버스가 오염되므로
+       blob 으로 받아 그린다. */
+    const [stamping, setStamping] = useState(false);
+    const downloadStamped = async () => {
+      if (stamping) return;
+      setStamping(true);
+      try {
+        const res = await fetch(p.url); const blob = await res.blob();
+        const src = URL.createObjectURL(blob);
+        const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("이미지를 열 수 없어요")); i.src = src; });
+        const c = document.createElement("canvas");
+        c.width = img.naturalWidth; c.height = img.naturalHeight;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        URL.revokeObjectURL(src);
+        const text = stampText(baby, p.takenAt || p.createdAt) || fmtDot(p.createdAt);
+        const fs = Math.max(22, Math.round(Math.min(c.width, c.height) / 26));
+        ctx.font = `600 ${fs}px -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif`;
+        ctx.textAlign = "right"; ctx.textBaseline = "alphabetic";
+        ctx.shadowColor = "rgba(0,0,0,.65)"; ctx.shadowBlur = Math.round(fs / 3); ctx.shadowOffsetY = Math.round(fs / 12);
+        ctx.fillStyle = "rgba(255,255,255,.96)";
+        ctx.fillText(text, c.width - fs, c.height - fs);
+        const out = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
+        if (!out) throw new Error("사진을 만들 수 없어요");
+        const a = document.createElement("a"); a.href = URL.createObjectURL(out);
+        a.download = `toto_${photoDay(p) || "photo"}${age ? "_" + age.replace(/\s+/g, "") : ""}.jpg`; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        toast("날짜 도장을 찍어 저장했어요 🏷️", "success");
+      } catch (e) { toast(errMsg(e), "error"); } finally { setStamping(false); }
     };
     const remove = async () => {
       if (!(await confirm("이 사진을 삭제할까요?"))) return;
@@ -4420,9 +4609,15 @@
           {p.place && <p className="text-sm text-slate-500 dark:text-slate-400">📍 {p.place}
             {p.gps && <a href={`https://maps.google.com/?q=${p.gps.lat},${p.gps.lng}`} target="_blank" rel="noopener" className="text-teal-500 ml-1 underline">지도</a>}
           </p>}
-          {p.takenAt && <p className="text-xs text-slate-400">📅 촬영: {fmtDateTime(p.takenAt)}</p>}
+          {(p.takenAt || age) && (
+            <p className="text-xs text-slate-400">
+              {p.takenAt && <>📅 촬영: {fmtDateTime(p.takenAt)}</>}
+              {age && <span className="ml-2 text-violet-500 font-medium">👶 {age}</span>}
+            </p>
+          )}
           <div className="flex gap-2">
             <Btn variant="ghost" onClick={download} className="flex-1 text-sm py-2.5">⬇️ 다운로드</Btn>
+            <Btn variant="ghost" onClick={downloadStamped} disabled={stamping} className="flex-1 text-sm py-2.5" aria-label="날짜 도장 찍어 저장">{stamping ? "만드는 중…" : "🏷️ 날짜 도장"}</Btn>
             {canEdit && <Btn variant="lavender" onClick={() => setEditOpen(true)} className="flex-1 text-sm py-2.5">✏️ 수정</Btn>}
             {canEdit && <Btn variant="danger" onClick={remove} className="flex-1 text-sm py-2.5">🗑️ 삭제</Btn>}
           </div>
@@ -6464,7 +6659,7 @@ Script.complete();
         <main className="app-main">
           {tab === "dashboard" && <Dashboard go={go} onCapture={() => homeCamera.current?.click()} />}
           {tab === "records" && <Records sub={recSub} setSub={setRecSub} openUpload={() => openUpload("ultrasound")} />}
-          {tab === "gallery" && <Gallery openUpload={() => openUpload("baby")} />}
+          {tab === "gallery" && <Gallery openUpload={() => openUpload("baby")} sub={sub} />}
           {tab === "letters" && <Letters />}
           {/* 더보기 — 예전 '저장·설정' 을 포함해 한 곳에 모았다 */}
           {tab === "more" && !sub && <MoreMenu nav={nav} />}
@@ -6582,7 +6777,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=49"></script>
+  <script src="vendor/app-compiled.js?v=50"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

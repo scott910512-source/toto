@@ -1010,6 +1010,64 @@ var TotoCoreBundle = function(exports) {
     const code = String((_b = e == null ? void 0 : e.code) != null ? _b : "");
     return /JWT expired|token is expired|invalid JWT|JWSError/i.test(raw) || code === "PGRST301";
   }
+  function daysOld(baby, when) {
+    const d = toDate(when);
+    if (!d || !baby.birthDate || !isValidYmd(baby.birthDate)) return null;
+    const n = daysBetween(/* @__PURE__ */ new Date(`${baby.birthDate}T00:00:00`), d);
+    return n >= 0 ? n : null;
+  }
+  function ageTag(baby, when) {
+    const n = daysOld(baby, when);
+    if (n != null) {
+      if (n === 0) return "태어난 날";
+      if (n === 100) return "100일";
+      if (n === 200) return "200일";
+      if (n === 365) return "첫 돌";
+      if (n === 730) return "두 돌";
+      return `생후 ${n}일`;
+    }
+    const d = toDate(when);
+    if (d && baby.dueDate && isValidYmd(baby.dueDate)) {
+      const left = daysBetween(d, /* @__PURE__ */ new Date(`${baby.dueDate}T00:00:00`));
+      if (left > 0) return `D-${left}`;
+      if (left === 0) return "D-DAY";
+    }
+    return "";
+  }
+  function stampText(baby, when) {
+    const d = toDate(when);
+    if (!d) return "";
+    const date = `${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}`;
+    return [date, ageTag(baby, d), (baby.name || "").trim()].filter(Boolean).join(" · ");
+  }
+  const photoDay = (p) => ymd(p.takenAt || p.createdAt);
+  function groupByDay(photos2) {
+    const m = /* @__PURE__ */ new Map();
+    for (const p of photos2) {
+      const k = photoDay(p);
+      if (!k) continue;
+      const arr = m.get(k);
+      if (arr) arr.push(p);
+      else m.set(k, [p]);
+    }
+    return m;
+  }
+  function monthGrid(year, month) {
+    const first = new Date(year, month - 1, 1);
+    const last = new Date(year, month, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < first.getDay(); i++) cells.push(null);
+    for (let d = 1; d <= last; d++) cells.push(new Date(year, month - 1, d));
+    while (cells.length % 7) cells.push(null);
+    const weeks = [];
+    for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+    return weeks;
+  }
+  function shiftMonth(year, month, by) {
+    const d = new Date(year, month - 1 + by, 1);
+    return { year: d.getFullYear(), month: d.getMonth() + 1 };
+  }
+  const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
   const TotoCore = {
     // 날짜·시간
     GESTATION_DAYS,
@@ -1076,7 +1134,16 @@ var TotoCoreBundle = function(exports) {
     ROLE_LABEL,
     // DB 연결 상태 ("불러오지 못함" 을 "없음" 으로 보이지 않게)
     createDbHealth,
-    isAuthExpired
+    isAuthExpired,
+    // 날짜별 사진 · 생후 N일 · 달력
+    daysOld,
+    ageTag,
+    stampText,
+    photoDay,
+    groupByDay,
+    monthGrid,
+    shiftMonth,
+    WEEKDAYS_KO
   };
   if (typeof window !== "undefined") window.TotoCore = TotoCore;
   exports.TotoCore = TotoCore;

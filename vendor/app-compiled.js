@@ -197,11 +197,19 @@ const {
   crlGuide,
   roleLabel,
   createDbHealth,
-  isAuthExpired
+  isAuthExpired,
+  daysOld,
+  ageTag,
+  stampText,
+  photoDay,
+  groupByDay,
+  monthGrid,
+  shiftMonth,
+  WEEKDAYS_KO
 } = window.TotoCore;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v49";
+const APP_VERSION = "v50";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -2052,6 +2060,8 @@ const BornHome = ({
   const solids = useRecords("solid", 50);
   const meds = useRecords("med", 50);
   const growths = useRecords("growth", 50);
+  // 오늘의 한 장 — 최근 12장만 받아 오늘 찍은 것을 고른다
+  const recentPhotos = usePhotos(12);
   const ageInfo = useBabyAge();
   const baby = useBaby();
   const {
@@ -2177,6 +2187,10 @@ const BornHome = ({
     });
   }
   const avg = k => weekly.reduce((s, d) => s + d[k], 0) / 7;
+
+  // 오늘 찍은(또는 올린) 사진 — 초음파 제외, 내가 볼 수 있는 것만
+  const todayKey = ymd(today);
+  const todayPhotos = (recentPhotos || []).filter(p => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin) && photoDay(p) === todayKey);
 
   /* ── 출산 후 홈 ───────────────────────────────────────────────── */
   return /*#__PURE__*/React.createElement("div", {
@@ -2332,7 +2346,44 @@ const BornHome = ({
     }, "\uD83D\uDCCB"), /*#__PURE__*/React.createElement("span", {
       className: lbl
     }, "\uC804\uCCB4\uAE30\uB85D")));
-  })()), /*#__PURE__*/React.createElement("div", {
+  })()), /*#__PURE__*/React.createElement(Card, {
+    className: "today-photo p-4"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center justify-between mb-2"
+  }, /*#__PURE__*/React.createElement("h3", {
+    className: "font-bold text-slate-800 dark:text-white"
+  }, "\uD83D\uDCF8 \uC624\uB298\uC758 \uD55C \uC7A5 ", /*#__PURE__*/React.createElement("span", {
+    className: "text-sm font-medium text-violet-500 ml-1"
+  }, ageTag(baby, today))), /*#__PURE__*/React.createElement("button", {
+    onClick: () => go("gallery", "calendar"),
+    className: "text-xs text-teal-600 dark:text-teal-400 min-h-[44px] px-2 -mr-2"
+  }, "\uD83D\uDCC5 \uB0A0\uC9DC\uBCC4 \uBCF4\uAE30 \u203A")), !recentPhotos ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400"
+  }, "\uBD88\uB7EC\uC624\uB294 \uC911\u2026") : todayPhotos.length === 0 ? /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center gap-3"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "flex-1 text-sm text-slate-500 dark:text-slate-400 leading-relaxed"
+  }, "\uC624\uB298 \uC0AC\uC9C4\uC774 \uC544\uC9C1 \uC5C6\uC5B4\uC694.", /*#__PURE__*/React.createElement("br", null), "\uD558\uB8E8 \uD55C \uC7A5, \uC465\uC465 \uC790\uB77C\uB294 \uBAA8\uC2B5\uC744 \uB0A8\uACA8\uC694."), /*#__PURE__*/React.createElement("button", {
+    onClick: onCapture,
+    className: "shrink-0 min-h-[44px] px-4 rounded-xl bg-teal-500 text-white text-sm font-semibold active:scale-95 transition"
+  }, "\uD83D\uDCF7 \uC9C0\uAE08 \uCC0D\uAE30")) : /*#__PURE__*/React.createElement("button", {
+    onClick: () => go("gallery", todayKey),
+    className: "w-full text-left",
+    "aria-label": `오늘 사진 ${todayPhotos.length}장 보기`
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-4 gap-1.5"
+  }, todayPhotos.slice(0, 4).map((p, i) => /*#__PURE__*/React.createElement("div", {
+    key: p.id,
+    className: "relative aspect-square rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700"
+  }, /*#__PURE__*/React.createElement("img", {
+    src: p.thumbUrl || p.url,
+    alt: p.caption || "오늘 사진",
+    className: "w-full h-full object-cover"
+  }), i === 3 && todayPhotos.length > 4 && /*#__PURE__*/React.createElement("span", {
+    className: "absolute inset-0 bg-black/50 text-white text-sm font-bold flex items-center justify-center"
+  }, "+", todayPhotos.length - 3)))), /*#__PURE__*/React.createElement("p", {
+    className: "text-xs text-slate-400 mt-1.5"
+  }, "\uC624\uB298 ", todayPhotos.length, "\uC7A5 \xB7 \uB20C\uB7EC\uC11C \uBCF4\uAE30"))), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-3 gap-3"
   }, [{
     icon: "🍼",
@@ -5152,6 +5203,7 @@ const UploadModal = ({
     user,
     profile
   } = useAuth();
+  const baby = useBaby();
   const toast = useToast();
   const [files, setFiles] = useState([]);
   const [category, setCategory] = useState(defaultCategory);
@@ -5417,7 +5469,9 @@ const UploadModal = ({
     label: "\uCD2C\uC601 \uC2DC\uAC01"
   }), /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400"
-  }, "\uC5EC\uB7EC \uC7A5\uC740 \uAC01 \uC0AC\uC9C4\uC758 \uCD2C\uC601\uC815\uBCF4(EXIF)\uAC00 \uC788\uC73C\uBA74 \uC790\uB3D9 \uC801\uC6A9\uB3FC\uC694."), progress && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }, takenAt && ageTag(baby, fromLocalInput(takenAt)) && /*#__PURE__*/React.createElement("span", {
+    className: "text-violet-500 font-medium mr-2"
+  }, "\uD83D\uDC76 ", ageTag(baby, fromLocalInput(takenAt))), "\uC5EC\uB7EC \uC7A5\uC740 \uAC01 \uC0AC\uC9C4\uC758 \uCD2C\uC601\uC815\uBCF4(EXIF)\uAC00 \uC788\uC73C\uBA74 \uC790\uB3D9 \uC801\uC6A9\uB3FC\uC694."), progress && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     className: "flex justify-between text-xs text-slate-500 mb-1"
   }, /*#__PURE__*/React.createElement("span", null, "\uC5C5\uB85C\uB4DC \uC911 ", progress.done + 1, "/", progress.total), /*#__PURE__*/React.createElement("span", null, progress.pct, "%")), /*#__PURE__*/React.createElement("div", {
     className: "w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"
@@ -5501,12 +5555,17 @@ const PhotoCard = ({
   onOpen
 }) => {
   const liked = isLikedBy(photo, uid);
+  const baby = useBaby();
+  // 쑥쑥찰칵처럼 사진마다 그날 나이가 붙는다 — "생후 12일"
+  const age = ageTag(baby, photo.takenAt || photo.createdAt);
   return /*#__PURE__*/React.createElement("div", {
     className: "relative group"
   }, isPrivate(photo) && /*#__PURE__*/React.createElement("span", {
     className: "absolute top-1 left-1 z-10 text-[12px] bg-black/55 text-white rounded-full px-1.5 py-0.5",
     title: "\uB098\uB9CC\uBCF4\uAE30"
-  }, "\uD83D\uDD12"), /*#__PURE__*/React.createElement("button", {
+  }, "\uD83D\uDD12"), age && /*#__PURE__*/React.createElement("span", {
+    className: "photo-age absolute top-1 right-1 z-10 text-[12px] bg-black/50 text-white rounded-full px-1.5 py-0.5 pointer-events-none"
+  }, age), /*#__PURE__*/React.createElement("button", {
     onClick: onOpen,
     className: "block w-full",
     "aria-label": `${photo.uploaderName}님의 사진 열기`
@@ -5750,9 +5809,171 @@ const AlbumGrid = ({
     className: "p-8 text-center text-sm text-slate-400"
   }, "\uC544\uC9C1 \uC568\uBC94\uC774 \uC5C6\uC5B4\uC694."));
 };
+
+/* ========================================================================
+   20-d. 날짜별(달력) 보기 — 쑥쑥찰칵 식 "하루 한 칸"
+   ------------------------------------------------------------------------
+   · 달력 칸마다 그날 첫 사진이 썸네일로, 장수가 배지로 붙는다
+   · 칸을 누르면 그날 사진이 아래에 "12월 9일 (화) · 생후 1일" 로 펼쳐진다
+   · 사진 없는 날도 칸이 보인다 — 빈 날이 보여야 "오늘 한 장" 생각이 난다
+   · 사진은 최신순으로 60장씩 받아오므로, 보고 있는 달이 아직 안 받아진
+     범위면 더 받아오라고 부모(Gallery)에게 알린다
+   ======================================================================== */
+const PhotoCalendar = ({
+  photos,
+  uid,
+  saved,
+  initialDay,
+  canMore,
+  onNeedMore,
+  canUpload,
+  openUpload
+}) => {
+  const baby = useBaby();
+  const today = ymd(new Date());
+  const start = initialDay && /^\d{4}-\d{2}-\d{2}$/.test(initialDay) ? initialDay : today;
+  const [ym, setYm] = useState({
+    year: +start.slice(0, 4),
+    month: +start.slice(5, 7)
+  });
+  const [day, setDay] = useState(initialDay && /^\d{4}-\d{2}-\d{2}$/.test(initialDay) ? initialDay : null);
+  const [detail, setDetail] = useState(null);
+  const byDay = useMemo(() => groupByDay(photos || []), [photos]);
+  const weeks = useMemo(() => monthGrid(ym.year, ym.month), [ym.year, ym.month]);
+  const monthKey = `${ym.year}-${pad2(ym.month)}`;
+  const monthStat = useMemo(() => {
+    let n = 0,
+      days = 0;
+    byDay.forEach((arr, k) => {
+      if (k.startsWith(monthKey)) {
+        n += arr.length;
+        days++;
+      }
+    });
+    return {
+      n,
+      days
+    };
+  }, [byDay, monthKey]);
+
+  // 보고 있는 달보다 오래된 사진이 아직 안 받아졌으면 더 받아온다
+  const oldest = photos && photos.length ? photoDay(photos[photos.length - 1]) : "";
+  useEffect(() => {
+    if (canMore && oldest && oldest > `${monthKey}-01`) onNeedMore();
+  }, [canMore, oldest, monthKey]);
+  const dayList = day ? byDay.get(day) || [] : [];
+  const dayDate = day ? new Date(`${day}T12:00:00`) : null;
+  const dayTitle = dayDate ? `${dayDate.getMonth() + 1}월 ${dayDate.getDate()}일 (${WEEKDAYS_KO[dayDate.getDay()]})` : "";
+  const dayAge = dayDate ? ageTag(baby, dayDate) : "";
+  const isThisMonth = monthKey === today.slice(0, 7);
+  return /*#__PURE__*/React.createElement("div", {
+    className: "space-y-3 fade-in"
+  }, /*#__PURE__*/React.createElement(Card, {
+    className: "p-3"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center justify-between"
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: () => setYm(v => shiftMonth(v.year, v.month, -1)),
+    "aria-label": "\uC774\uC804 \uB2EC",
+    className: "w-11 h-11 rounded-xl text-xl text-slate-500 dark:text-slate-300"
+  }, "\u2039"), /*#__PURE__*/React.createElement("div", {
+    className: "text-center"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "font-bold text-slate-800 dark:text-white"
+  }, ym.year, "\uB144 ", ym.month, "\uC6D4"), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, monthStat.n ? `${monthStat.days}일 · ${monthStat.n}장` : "사진 없음")), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setYm(v => shiftMonth(v.year, v.month, 1)),
+    "aria-label": "\uB2E4\uC74C \uB2EC",
+    className: "w-11 h-11 rounded-xl text-xl text-slate-500 dark:text-slate-300"
+  }, "\u203A")), !isThisMonth && /*#__PURE__*/React.createElement("button", {
+    onClick: () => {
+      setYm({
+        year: +today.slice(0, 4),
+        month: +today.slice(5, 7)
+      });
+      setDay(today);
+    },
+    className: "w-full text-xs text-teal-600 dark:text-teal-400 min-h-[44px]"
+  }, "\uC624\uB298\uB85C \u2192"), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-7 gap-1 mt-1",
+    role: "grid",
+    "aria-label": `${ym.year}년 ${ym.month}월 사진 달력`
+  }, WEEKDAYS_KO.map((w, i) => /*#__PURE__*/React.createElement("div", {
+    key: w,
+    className: `text-center text-[12px] py-1 ${i === 0 ? "text-rose-400" : i === 6 ? "text-sky-400" : "text-slate-400"}`
+  }, w)), weeks.flat().map((d, i) => {
+    if (!d) return /*#__PURE__*/React.createElement("div", {
+      key: "e" + i,
+      "aria-hidden": "true"
+    });
+    const k = ymd(d);
+    const arr = byDay.get(k) || [];
+    const cover = arr[0];
+    const isToday = k === today;
+    const isBirth = baby.birthDate === k;
+    const future = k > today;
+    const age = daysOld(baby, d);
+    const label = `${d.getMonth() + 1}월 ${d.getDate()}일${age != null ? ` 생후 ${age}일` : ""}${arr.length ? ` 사진 ${arr.length}장` : " 사진 없음"}`;
+    return /*#__PURE__*/React.createElement("button", {
+      key: k,
+      role: "gridcell",
+      "aria-label": label,
+      "aria-selected": day === k,
+      disabled: future && !arr.length,
+      onClick: () => setDay(day === k ? null : k),
+      className: `relative aspect-square rounded-lg overflow-hidden text-left ${cover ? "" : "bg-slate-50 dark:bg-slate-700/60"} ${day === k ? "ring-2 ring-violet-400" : isToday ? "ring-2 ring-teal-400" : ""} ${future ? "opacity-40" : ""}`
+    }, cover && /*#__PURE__*/React.createElement("img", {
+      src: cover.thumbUrl || cover.url,
+      alt: "",
+      loading: "lazy",
+      className: "absolute inset-0 w-full h-full object-cover"
+    }), /*#__PURE__*/React.createElement("span", {
+      className: `absolute top-0.5 left-1 text-[12px] font-semibold tabular-nums ${cover ? "text-white drop-shadow" : isToday ? "text-teal-600 dark:text-teal-300" : "text-slate-500 dark:text-slate-300"}`
+    }, d.getDate()), isBirth && /*#__PURE__*/React.createElement("span", {
+      className: "absolute bottom-0.5 left-1 text-[12px]",
+      "aria-hidden": "true"
+    }, "\uD83D\uDC23"), arr.length > 1 && /*#__PURE__*/React.createElement("span", {
+      className: "absolute bottom-0.5 right-1 text-[12px] bg-black/60 text-white rounded-full px-1 leading-4"
+    }, arr.length));
+  }))), day && /*#__PURE__*/React.createElement("div", {
+    className: "space-y-2"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center justify-between px-1"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm font-bold text-slate-700 dark:text-slate-200"
+  }, dayTitle, dayAge && /*#__PURE__*/React.createElement("span", {
+    className: "ml-2 text-violet-500 font-semibold"
+  }, "\uD83D\uDC76 ", dayAge)), /*#__PURE__*/React.createElement("span", {
+    className: "text-xs text-slate-400"
+  }, dayList.length, "\uC7A5")), dayList.length === 0 ? /*#__PURE__*/React.createElement(Card, {
+    className: "p-6 text-center text-sm text-slate-400"
+  }, "\uC774\uB0A0 \uC0AC\uC9C4\uC774 \uC5C6\uC5B4\uC694.", canUpload && day === today && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("br", null), /*#__PURE__*/React.createElement("button", {
+    onClick: openUpload,
+    className: "mt-2 text-teal-600 dark:text-teal-400 font-medium min-h-[44px]"
+  }, "\uD83D\uDCF7 \uC624\uB298 \uD55C \uC7A5 \uB0A8\uAE30\uAE30"))) : /*#__PURE__*/React.createElement("div", {
+    className: "photo-grid grid grid-cols-3 gap-2"
+  }, dayList.map((p, i) => /*#__PURE__*/React.createElement(PhotoCard, {
+    key: p.id,
+    photo: p,
+    uid: uid,
+    saved: saved.has(p.id),
+    onOpen: () => setDetail(i)
+  })))), !day && /*#__PURE__*/React.createElement("p", {
+    className: "text-center text-xs text-slate-400"
+  }, "\uB0A0\uC9DC\uB97C \uB204\uB974\uBA74 \uADF8\uB0A0 \uC0AC\uC9C4\uC774 \uC544\uB798\uC5D0 \uBCF4\uC5EC\uC694"), detail != null && /*#__PURE__*/React.createElement(PhotoDetail, {
+    list: dayList,
+    index: detail,
+    setIndex: setDetail,
+    uid: uid,
+    saved: saved,
+    onClose: () => setDetail(null)
+  }));
+};
 const Gallery = ({
   openUpload,
-  canUpload = true
+  canUpload = true,
+  sub = null
 }) => {
   const {
     user,
@@ -5760,6 +5981,11 @@ const Gallery = ({
   } = useAuth();
   const [lim, setLim] = useState(60); // 무한스크롤: 60장씩 늘려가며 로딩
   const photos = usePhotos(lim);
+  /* 주소로도 연다 — #/gallery/calendar 또는 #/gallery/2026-12-09 (홈 '오늘의 한 장' 에서) */
+  const [calView, setCalView] = useState(!!sub);
+  useEffect(() => {
+    if (sub) setCalView(true);
+  }, [sub]);
   const [cat, setCat] = useState("all");
   const [sort, setSort] = useState("recent");
   const [q, setQ] = useState("");
@@ -5887,10 +6113,24 @@ const Gallery = ({
     "aria-label": "\uC568\uBC94 \uBCF4\uAE30",
     className: "flex-1 min-h-[44px] rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-sm font-medium"
   }, "\uD83D\uDCDA \uC568\uBC94"), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setCalView(v => !v),
+    "aria-label": "\uB0A0\uC9DC\uBCC4 \uBCF4\uAE30",
+    "aria-pressed": calView,
+    className: `flex-1 min-h-[44px] rounded-xl text-sm font-medium border ${calView ? "bg-teal-500 border-teal-500 text-white" : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`
+  }, "\uD83D\uDCC5 \uB0A0\uC9DC\uBCC4"), /*#__PURE__*/React.createElement("button", {
     onClick: () => setShowSlide(true),
     "aria-label": "\uC2AC\uB77C\uC774\uB4DC\uC1FC \uC2DC\uC791",
     className: "flex-1 min-h-[44px] rounded-xl bg-violet-400 text-white text-sm font-medium"
-  }, "\u25B6 \uC2AC\uB77C\uC774\uB4DC\uC1FC")), filterOpen && /*#__PURE__*/React.createElement(Card, {
+  }, "\u25B6 \uC2AC\uB77C\uC774\uB4DC\uC1FC")), calView && photos && /*#__PURE__*/React.createElement(PhotoCalendar, {
+    photos: list,
+    uid: user.uid,
+    saved: saved,
+    initialDay: sub,
+    canMore: canMore,
+    onNeedMore: () => setLim(n => n + 60),
+    canUpload: canUpload,
+    openUpload: openUpload
+  }), calView && !photos && /*#__PURE__*/React.createElement(Spinner, null), !calView && filterOpen && /*#__PURE__*/React.createElement(Card, {
     className: "p-3 space-y-3 fade-in"
   }, /*#__PURE__*/React.createElement("div", {
     className: "flex gap-1.5 overflow-x-auto no-scrollbar",
@@ -5942,7 +6182,7 @@ const Gallery = ({
       setQ("");
     },
     className: "w-full py-2.5 rounded-xl text-sm text-slate-500 dark:text-slate-300"
-  }, "\uC870\uAC74 \uBAA8\uB450 \uC9C0\uC6B0\uAE30")), !photos ? /*#__PURE__*/React.createElement(Spinner, null) : list.length === 0 ? /*#__PURE__*/React.createElement(Card, {
+  }, "\uC870\uAC74 \uBAA8\uB450 \uC9C0\uC6B0\uAE30")), calView ? null : !photos ? /*#__PURE__*/React.createElement(Spinner, null) : list.length === 0 ? /*#__PURE__*/React.createElement(Card, {
     className: "p-8 text-center text-sm text-slate-400"
   }, q || from || to ? "검색 결과가 없어요." : /*#__PURE__*/React.createElement(React.Fragment, null, "\uC544\uC9C1 \uC0AC\uC9C4\uC774 \uC5C6\uC5B4\uC694.", /*#__PURE__*/React.createElement("br", null), canUpload ? "아래 + 버튼으로 추가해보세요." : "가족이 올린 사진이 여기에 보여요.")) : /*#__PURE__*/React.createElement(React.Fragment, null, grouped ? (() => {
     const g = [];
@@ -6085,20 +6325,8 @@ const Slideshow = ({
   }, [deck.length, idx]);
   const cur = deck[idx];
 
-  // D-day (출생 전이면 D-, 출생 후면 D+)
-  const ddayOf = when => {
-    const d = toDate(when);
-    if (!d) return "";
-    if (baby.birthDate) {
-      const n = Math.floor((d - new Date(baby.birthDate)) / 86400000);
-      return n >= 0 ? `D+${n}` : "";
-    }
-    if (baby.dueDate) {
-      const n = Math.ceil((new Date(baby.dueDate) - d) / 86400000);
-      return n > 0 ? `D-${n}` : "";
-    }
-    return "";
-  };
+  // 그날 나이 (출생 전이면 D-, 출생 후면 "생후 N일" — 갤러리 카드와 같은 글자)
+  const ddayOf = when => ageTag(baby, when);
   const dotDate = v => {
     const d = toDate(v);
     return d ? `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}` : "";
@@ -6500,7 +6728,8 @@ const PhotoDetail = ({
   const touch = useRef(null);
   if (!p) return null;
   const canEdit = isAdmin || p.uploadedBy === user.uid; // 등록자 또는 관리자
-
+  const baby = useBaby();
+  const age = ageTag(baby, p.takenAt || p.createdAt);
   const prev = () => setIndex(i => i > 0 ? i - 1 : i);
   const next = () => setIndex(i => i < list.length - 1 ? i + 1 : i);
   const onTouchStart = e => touch.current = e.touches[0].clientX;
@@ -6526,6 +6755,54 @@ const PhotoDetail = ({
       URL.revokeObjectURL(a.href);
     } catch {
       window.open(p.url, "_blank");
+    }
+  };
+  /* 날짜 도장 — "2026.12.09 · 생후 1일 · 또또" 를 오른쪽 아래에 찍어 저장.
+     쑥쑥찰칵의 핵심 기능. 원본은 그대로 두고 내려받는 사본에만 찍는다.
+     서명 URL 은 다른 출처라 <img> 를 바로 그리면 캔버스가 오염되므로
+     blob 으로 받아 그린다. */
+  const [stamping, setStamping] = useState(false);
+  const downloadStamped = async () => {
+    if (stamping) return;
+    setStamping(true);
+    try {
+      const res = await fetch(p.url);
+      const blob = await res.blob();
+      const src = URL.createObjectURL(blob);
+      const img = await new Promise((ok, no) => {
+        const i = new Image();
+        i.onload = () => ok(i);
+        i.onerror = () => no(new Error("이미지를 열 수 없어요"));
+        i.src = src;
+      });
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      URL.revokeObjectURL(src);
+      const text = stampText(baby, p.takenAt || p.createdAt) || fmtDot(p.createdAt);
+      const fs = Math.max(22, Math.round(Math.min(c.width, c.height) / 26));
+      ctx.font = `600 ${fs}px -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif`;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "alphabetic";
+      ctx.shadowColor = "rgba(0,0,0,.65)";
+      ctx.shadowBlur = Math.round(fs / 3);
+      ctx.shadowOffsetY = Math.round(fs / 12);
+      ctx.fillStyle = "rgba(255,255,255,.96)";
+      ctx.fillText(text, c.width - fs, c.height - fs);
+      const out = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
+      if (!out) throw new Error("사진을 만들 수 없어요");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(out);
+      a.download = `toto_${photoDay(p) || "photo"}${age ? "_" + age.replace(/\s+/g, "") : ""}.jpg`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      toast("날짜 도장을 찍어 저장했어요 🏷️", "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setStamping(false);
     }
   };
   const remove = async () => {
@@ -6611,15 +6888,23 @@ const PhotoDetail = ({
     target: "_blank",
     rel: "noopener",
     className: "text-teal-500 ml-1 underline"
-  }, "\uC9C0\uB3C4")), p.takenAt && /*#__PURE__*/React.createElement("p", {
+  }, "\uC9C0\uB3C4")), (p.takenAt || age) && /*#__PURE__*/React.createElement("p", {
     className: "text-xs text-slate-400"
-  }, "\uD83D\uDCC5 \uCD2C\uC601: ", fmtDateTime(p.takenAt)), /*#__PURE__*/React.createElement("div", {
+  }, p.takenAt && /*#__PURE__*/React.createElement(React.Fragment, null, "\uD83D\uDCC5 \uCD2C\uC601: ", fmtDateTime(p.takenAt)), age && /*#__PURE__*/React.createElement("span", {
+    className: "ml-2 text-violet-500 font-medium"
+  }, "\uD83D\uDC76 ", age)), /*#__PURE__*/React.createElement("div", {
     className: "flex gap-2"
   }, /*#__PURE__*/React.createElement(Btn, {
     variant: "ghost",
     onClick: download,
     className: "flex-1 text-sm py-2.5"
-  }, "\u2B07\uFE0F \uB2E4\uC6B4\uB85C\uB4DC"), canEdit && /*#__PURE__*/React.createElement(Btn, {
+  }, "\u2B07\uFE0F \uB2E4\uC6B4\uB85C\uB4DC"), /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: downloadStamped,
+    disabled: stamping,
+    className: "flex-1 text-sm py-2.5",
+    "aria-label": "\uB0A0\uC9DC \uB3C4\uC7A5 \uCC0D\uC5B4 \uC800\uC7A5"
+  }, stamping ? "만드는 중…" : "🏷️ 날짜 도장"), canEdit && /*#__PURE__*/React.createElement(Btn, {
     variant: "lavender",
     onClick: () => setEditOpen(true),
     className: "flex-1 text-sm py-2.5"
@@ -9352,7 +9637,8 @@ const MainApp = () => {
     setSub: setRecSub,
     openUpload: () => openUpload("ultrasound")
   }), tab === "gallery" && /*#__PURE__*/React.createElement(Gallery, {
-    openUpload: () => openUpload("baby")
+    openUpload: () => openUpload("baby"),
+    sub: sub
   }), tab === "letters" && /*#__PURE__*/React.createElement(Letters, null), tab === "more" && !sub && /*#__PURE__*/React.createElement(MoreMenu, {
     nav: nav
   }), tab === "more" && sub && /*#__PURE__*/React.createElement(MoreDetail, {

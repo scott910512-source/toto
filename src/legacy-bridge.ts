@@ -34,6 +34,7 @@ import { canSeePhoto, canSeeLetter, likeCountOf, likedByMe } from "@/lib/visibil
 import { MEDALS, medalStats, earnedMedals, medalProgress } from "@/lib/medals";
 import { tempStage, fhrCheck, crlGuide, roleLabel, ROLE_LABEL } from "@/lib/guides";
 import { createDbHealth, isAuthExpired } from "@/lib/dbHealth";
+import { daysOld, ageTag, stampText, photoDay, groupByDay, monthGrid, shiftMonth, WEEKDAYS_KO } from "@/lib/photoCalendar";
 
 export const TotoCore = {
   // 날짜·시간
@@ -62,6 +63,8 @@ export const TotoCore = {
   tempStage, fhrCheck, crlGuide, roleLabel, ROLE_LABEL,
   // DB 연결 상태 ("불러오지 못함" 을 "없음" 으로 보이지 않게)
   createDbHealth, isAuthExpired,
+  // 날짜별 사진 · 생후 N일 · 달력
+  daysOld, ageTag, stampText, photoDay, groupByDay, monthGrid, shiftMonth, WEEKDAYS_KO,
 } as const;
 
 declare global {
