@@ -1,0 +1,195 @@
+import { test, expect, type Page, type Route } from "@playwright/test";
+import { stubScript, type Seed } from "./fixtures/stub";
+import { serveVendorLocally } from "./fixtures/offline";
+
+/* 데스크탑 저장소 — 사진 원본을 집 컴퓨터 하드에.
+   진짜 서버(desktop-store/server.mjs)는 node --test 로 따로 검증하고,
+   여기서는 앱이 서버를 올바르게 부르는지 가짜 서버(page.route)로 본다. */
+
+const DESK = "https://desk.test";
+type Call = { method: string; path: string; auth: string | null; size: number };
+
+/** 가짜 데스크탑 서버. 올린 파일 크기를 기억해 HEAD 에 돌려준다 (옮기기의 크기 확인용). */
+async function fakeDesk(page: Page, opts: { down?: boolean; free?: number } = {}) {
+  const calls: Call[] = [];
+  const files = new Map<string, number>();
+  const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD, PUT, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Expose-Headers": "Content-Length" };
+  await page.route(`${DESK}/**`, async (route: Route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const method = req.method();
+    if (method === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    const body = req.postDataBuffer();
+    calls.push({ method, path: url.pathname, auth: req.headers()["authorization"] || null, size: body ? body.length : 0 });
+    if (opts.down) return route.fulfill({ status: 503, headers: cors, body: "down" });
+    if (url.pathname === "/health") return route.fulfill({ status: 200, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify({ ok: true, used: 12345678, free: opts.free ?? 2 * 1024 ** 4, files: files.size, version: "1.0.0" }) });
+    if (!req.headers()["authorization"]) return route.fulfill({ status: 401, headers: cors, body: "{}" });
+    const key = url.pathname.replace(/^\/o\//, "");
+    if (method === "PUT") { files.set(key, body ? body.length : 0); return route.fulfill({ status: 201, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify({ ok: true, bytes: body ? body.length : 0 }) }); }
+    if (method === "HEAD") { const n = files.get(key); return n == null ? route.fulfill({ status: 404, headers: cors }) : route.fulfill({ status: 200, headers: { ...cors, "Content-Length": String(n) }, body: "" }); }
+    if (method === "GET") return route.fulfill({ status: 200, headers: { ...cors, "Content-Type": "image/jpeg" }, body: Buffer.from("ORIGINAL-JPEG-BYTES") });
+    if (method === "DELETE") { files.delete(key); return route.fulfill({ status: 200, headers: { ...cors, "Content-Type": "application/json" }, body: "{\"ok\":true}" }); }
+    return route.fulfill({ status: 405, headers: cors });
+  });
+  return { calls, files };
+}
+
+/* 가짜 데스크탑은 serveVendorLocally 뒤에 등록해야 한다 — 그 픽스처가 바깥 주소를
+   전부 막는데(오프라인 보장), Playwright 는 나중에 등록한 route 를 먼저 맞춰 본다. */
+async function open(page: Page, seed: Seed, hash = "", desk: { down?: boolean; free?: number } | null = {}) {
+  await serveVendorLocally(page);
+  const fake = desk ? await fakeDesk(page, desk) : null;
+  await page.route("**/supabase-config.js", (r) => r.fulfill({ contentType: "application/javascript", body: stubScript(seed) }));
+  await page.goto("/app.html" + hash, { waitUntil: "load" });
+  await page.waitForTimeout(2000);
+  return fake!;
+}
+const calls = (page: Page) => page.evaluate(() => (window as unknown as { __E2E: { calls: Array<Record<string, unknown>> } }).__E2E.calls);
+
+test.describe("저장 공간 화면", () => {
+  test("1) 용량 추정이 보이고, 주소를 넣어 연결 확인 → 켜기 하면 설정에 저장된다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 3, privatePhotos: 0 }, "#/more/storage", {});
+    const usage = page.locator(".storage-usage");
+    await expect(usage).toContainText("저장 용량");
+    await expect(usage).toContainText("사진 3장");
+    await expect(usage.getByRole("progressbar")).toBeVisible();
+
+    const card = page.locator(".storage-desk");
+    await card.getByLabel("데스크탑 주소").fill("https://desk.test/");
+    await card.getByRole("button", { name: "🔌 연결 확인" }).click();
+    await expect(card.getByRole("status")).toContainText("🟢 연결됨");
+    await expect(card.getByRole("status")).toContainText("여유 2.00 TB");
+    expect(desk.calls.some((c) => c.method === "GET" && c.path === "/health")).toBe(true);
+
+    await card.getByRole("button", { name: /켜기/ }).click();
+    await page.waitForTimeout(500);
+    const upd = (await calls(page)).filter((c) => c.op === "update" && c.t === "families").pop() as { patch: { baby: { desk: unknown } } } | undefined;
+    expect(upd?.patch.baby.desk).toEqual({ url: "https://desk.test", enabled: true });
+  });
+
+  test("2) http 주소는 거절한다 (토큰이 평문으로 새면 안 된다)", async ({ page }) => {
+    await open(page, { role: "admin", photos: 0, privatePhotos: 0 }, "#/more/storage");
+    const card = page.locator(".storage-desk");
+    await card.getByLabel("데스크탑 주소").fill("http://192.168.0.10:8787");
+    await card.getByRole("button", { name: "🔌 연결 확인" }).click();
+    await expect(page.getByText("https:// 로 시작하는 주소", { exact: false })).toBeVisible();
+    expect((await calls(page)).some((c) => c.op === "update" && c.t === "families")).toBe(false);
+  });
+
+  test("3) 관리자가 아니면 저장 공간 메뉴가 없다", async ({ page }) => {
+    await open(page, { role: "parent", photos: 0, privatePhotos: 0 }, "#/more");
+    await expect(page.getByText("저장 공간")).toHaveCount(0);
+  });
+});
+
+test.describe("업로드", () => {
+  test("4) 켜져 있으면 원본은 데스크탑으로, 미리보기·썸네일은 Supabase 로", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", {});
+    await page.getByRole("button", { name: "사진 업로드" }).click();
+    const dlg = page.getByRole("dialog", { name: "📷 사진 업로드" });
+    await dlg.locator("input[multiple]").setInputFiles("icon-192.png");
+    await dlg.getByRole("button", { name: "업로드", exact: true }).click();
+    await expect(dlg).not.toBeVisible();
+
+    const put = desk.calls.find((c) => c.method === "PUT");
+    expect(put).toBeTruthy();
+    expect(put!.path).toMatch(/^\/o\/fam-1\/\d{4}\/\d{2}\/[a-z0-9]+_o\.jpg$/);
+    expect(put!.auth).toBe("Bearer e2e-token");
+    expect(put!.size).toBeGreaterThan(100);
+
+    const c = await calls(page);
+    const ups = c.filter((x) => x.op === "upload").map((x) => String(x.path));
+    expect(ups.some((p) => /_o\./.test(p))).toBe(false);       // 원본은 Supabase 에 안 간다
+    expect(ups.some((p) => /_p\.jpg$/.test(p))).toBe(true);
+    expect(ups.some((p) => /_t\.jpg$/.test(p))).toBe(true);
+    const ins = c.find((x) => x.op === "insert" && x.t === "media") as { row: { storage_path: string; preview_path: string } };
+    expect(ins.row.storage_path).toBe("desk:" + put!.path.replace(/^\/o\//, ""));
+    expect(ins.row.preview_path).toMatch(/_p\.jpg$/);
+  });
+
+  test("5) 데스크탑이 꺼져 있으면 예전처럼 Supabase 에 원본을 올리고 알려준다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", { down: true });
+    await page.getByRole("button", { name: "사진 업로드" }).click();
+    const dlg = page.getByRole("dialog", { name: "📷 사진 업로드" });
+    await dlg.locator("input[multiple]").setInputFiles("icon-192.png");
+    await dlg.getByRole("button", { name: "업로드", exact: true }).click();
+    await expect(page.getByText("데스크탑에 못 올려", { exact: false })).toBeVisible();
+    expect(desk.calls.some((c) => c.method === "PUT")).toBe(false);
+    const c = await calls(page);
+    expect(c.some((x) => x.op === "upload" && /_o\./.test(String(x.path)))).toBe(true);
+    const ins = c.find((x) => x.op === "insert" && x.t === "media") as { row: { storage_path: string } };
+    expect(ins.row.storage_path.startsWith("desk:")).toBe(false);
+  });
+
+  test("6) 꺼져 있을 때(enabled=false)는 주소가 있어도 Supabase 에 올린다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: false }, "#/gallery", {});
+    await page.getByRole("button", { name: "사진 업로드" }).click();
+    const dlg = page.getByRole("dialog", { name: "📷 사진 업로드" });
+    await dlg.locator("input[multiple]").setInputFiles("icon-192.png");
+    await dlg.getByRole("button", { name: "업로드", exact: true }).click();
+    await expect(dlg).not.toBeVisible();
+    expect(desk.calls.length).toBe(0);
+    expect((await calls(page)).some((x) => x.op === "upload" && /_o\./.test(String(x.path)))).toBe(true);
+  });
+});
+
+test.describe("데스크탑에 있는 사진", () => {
+  test("7) 갤러리에는 미리보기로 보이고, 상세에 표시가 있고, 다운로드는 데스크탑에서 토큰으로 받는다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 2, privatePhotos: 0, deskUrl: DESK, deskPhotos: 1 }, "#/gallery", {});
+    await expect(page.locator(".photo-grid img")).toHaveCount(2);     // desk 원본도 미리보기로 보인다
+    await page.locator(".photo-grid img").first().click();
+    const dlg = page.getByRole("dialog", { name: "사진 상세" });
+    await expect(dlg).toContainText("원본은 집 데스크탑에 있어요");
+    const dl = page.waitForEvent("download");
+    await dlg.getByRole("button", { name: "⬇️ 다운로드" }).click();
+    await dl;
+    const get = desk.calls.find((c) => c.method === "GET" && c.path.startsWith("/o/"));
+    expect(get).toBeTruthy();
+    expect(get!.path).toBe("/o/fam-1/2026/09/x0_o.jpg");
+    expect(get!.auth).toBe("Bearer e2e-token");
+  });
+
+  test("8) 삭제하면 데스크탑에도 지우라고 하고, Supabase 에는 미리보기·썸네일만 지운다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 1, privatePhotos: 0, deskUrl: DESK, deskPhotos: 1 }, "#/gallery", {});
+    await page.locator(".photo-grid img").first().click();
+    const dlg = page.getByRole("dialog", { name: "사진 상세" });
+    await dlg.getByRole("button", { name: /삭제/ }).click();
+    await page.getByRole("dialog", { name: "확인" }).getByRole("button", { name: "삭제" }).click();
+    await expect(dlg).not.toBeVisible();
+    const del = desk.calls.find((c) => c.method === "DELETE");
+    expect(del?.path).toBe("/o/fam-1/2026/09/x0_o.jpg");
+    const rm = (await calls(page)).find((c) => c.op === "removeFiles") as { paths: string[] };
+    expect(rm.paths.some((p) => p.startsWith("desk:"))).toBe(false);
+    expect(rm.paths).toEqual(expect.arrayContaining(["fam-1/2026/09/x0_p.jpg", "fam-1/2026/09/x0_t.jpg"]));
+  });
+});
+
+test.describe("원본 옮기기", () => {
+  test("9) 복사 → 크기 확인 → DB 경로 바꾸기 → Supabase 원본 삭제, 그 순서로만", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 2, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/more/storage", {});
+    const mig = page.locator(".storage-migrate");
+    await expect(mig).toContainText("옮길 수 있는 원본 2장");
+    await mig.getByRole("button", { name: "🚚 2장 옮기기" }).click();
+    await page.getByRole("dialog", { name: "확인" }).getByRole("button", { name: "옮기기", exact: true }).click();
+    await expect(mig).toContainText("끝 · 2 / 2 · 성공 2", { timeout: 15_000 });
+
+    const puts = desk.calls.filter((c) => c.method === "PUT").map((c) => c.path).sort();
+    expect(puts).toEqual(["/o/fam-1/2026/09/x0_o.jpg", "/o/fam-1/2026/09/x1_o.jpg"]);
+    expect(desk.calls.filter((c) => c.method === "HEAD").length).toBe(2);
+    const c = await calls(page);
+    const upd = c.filter((x) => x.op === "update" && x.t === "media").map((x) => (x.patch as { storage_path: string }).storage_path).sort();
+    expect(upd).toEqual(["desk:fam-1/2026/09/x0_o.jpg", "desk:fam-1/2026/09/x1_o.jpg"]);
+    const removed = c.filter((x) => x.op === "removeFiles").flatMap((x) => x.paths as string[]).sort();
+    expect(removed).toEqual(["fam-1/2026/09/x0_o.jpg", "fam-1/2026/09/x1_o.jpg"]);   // 미리보기·썸네일은 안 지운다
+    // 순서: 각 사진마다 update 가 removeFiles 보다 먼저
+    const seq = c.filter((x) => (x.op === "update" && x.t === "media") || x.op === "removeFiles").map((x) => x.op);
+    expect(seq).toEqual(["update", "removeFiles", "update", "removeFiles"]);
+  });
+
+  test("10) 데스크탑이 꺼져 있으면 옮기기 버튼이 막혀 있다", async ({ page }) => {
+    await open(page, { role: "admin", photos: 2, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/more/storage", { down: true });
+    const mig = page.locator(".storage-migrate");
+    await expect(mig.getByRole("button", { name: /옮기기/ })).toBeDisabled();
+    await expect(page.locator(".storage-desk").getByRole("status")).toContainText("🔴 연결 안 됨");
+  });
+});

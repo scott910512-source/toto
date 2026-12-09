@@ -27,6 +27,12 @@ export type Seed = {
   dbError?: string;
   /** 30분 전에 시작해 아직 안 끝난 수면 한 건을 넣는다 (홈 '기상' 버튼용) */
   ongoingSleep?: boolean;
+  /** 데스크탑 저장소 주소 (아기 설정 baby.desk.url). 테스트는 page.route 로 가짜 서버를 댄다 */
+  deskUrl?: string;
+  /** 새 사진 원본을 데스크탑에 (baby.desk.enabled) */
+  deskEnabled?: boolean;
+  /** 처음 N장의 원본을 이미 데스크탑에 있는 것("desk:" 경로)으로 만든다 */
+  deskPhotos?: number;
 };
 
 export function stubScript(seed: Seed = {}): string {
@@ -35,7 +41,7 @@ export function stubScript(seed: Seed = {}): string {
     dueDate: "2026-12-14", birthDate: "", birthTime: "", records: 2, photos: 3,
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
-    ongoingSleep: false,
+    ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
     ...seed,
   };
 
@@ -66,7 +72,7 @@ export function stubScript(seed: Seed = {}): string {
     var owner = (isPriv && SEED.privateOwner === "other") ? OTHER : UID;
     MEDIA.push({
       id: "m" + i, family_id: "fam-1", album_id: i === 0 ? "a1" : null,
-      storage_path: "fam-1/2026/09/x" + i + "_o.jpg",
+      storage_path: (i < (SEED.deskPhotos || 0) ? "desk:" : "") + "fam-1/2026/09/x" + i + "_o.jpg",
       preview_path: "fam-1/2026/09/x" + i + "_p.jpg",
       thumb_path: "fam-1/2026/09/x" + i + "_t.jpg",
       type: "image", category: "baby",
@@ -107,7 +113,8 @@ export function stubScript(seed: Seed = {}): string {
 
   var PATH = {};
   MEDIA.forEach(function (m) {
-    PATH[m.thumb_path] = m.__u; PATH[m.preview_path] = m.__u; PATH[m.storage_path] = m.__u;
+    PATH[m.thumb_path] = m.__u; PATH[m.preview_path] = m.__u;
+    if (m.storage_path.indexOf("desk:") !== 0) PATH[m.storage_path] = m.__u;   // 데스크탑 원본은 Supabase 에 없다
   });
 
   var DB = {
@@ -121,7 +128,8 @@ export function stubScript(seed: Seed = {}): string {
     albums: [{ id: "a1", family_id: "fam-1", title: "첫 크리스마스", emoji: "🎄", sort_order: 1, created_at: "" }],
     families: [{
       id: "fam-1", name: "또또네", invite_code: "AB3K9Z",
-      baby: { name: SEED.babyName, birthDate: SEED.birthDate, birthTime: SEED.birthTime, dueDate: SEED.dueDate, sex: "male", vaccines: {} }
+      baby: { name: SEED.babyName, birthDate: SEED.birthDate, birthTime: SEED.birthTime, dueDate: SEED.dueDate, sex: "male", vaccines: {},
+        desk: SEED.deskUrl ? { url: SEED.deskUrl, enabled: !!SEED.deskEnabled } : undefined }
     }],
     saved_photos: [],
     settings: [{ id: "baby", data: {} }]
@@ -185,7 +193,8 @@ export function stubScript(seed: Seed = {}): string {
   window.supabase = { createClient: function () { return {
     auth: {
       getSession: function () {
-        return Promise.resolve({ data: { session: SEED.loggedOut ? null : { user: { id: UID, email: SEED.email } } } });
+        // access_token: 데스크탑 저장소가 가족 확인에 쓴다 (Authorization: Bearer …)
+        return Promise.resolve({ data: { session: SEED.loggedOut ? null : { user: { id: UID, email: SEED.email }, access_token: "e2e-token" } } });
       },
       onAuthStateChange: function (cb) {
         AUTH_CBS.push(cb);

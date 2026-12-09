@@ -773,6 +773,135 @@ var TotoCoreBundle = function(exports) {
       TS: () => SV.serverTimestamp()
     };
   }
+  const DESK_PREFIX = "desk:";
+  const isDeskPath = (p) => typeof p === "string" && p.startsWith(DESK_PREFIX);
+  const deskKey = (p) => isDeskPath(p) ? p.slice(DESK_PREFIX.length) : p;
+  function normalizeDeskUrl(input) {
+    const s = String(input != null ? input : "").trim();
+    if (!s) return null;
+    let u;
+    try {
+      u = new URL(s);
+    } catch {
+      return null;
+    }
+    const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
+    if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return null;
+    if (u.username || u.password || u.search || u.hash) return null;
+    const path = u.pathname.replace(/\/+$/, "");
+    return `${u.protocol}//${u.host}${path}`;
+  }
+  const DESK_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*(\/[A-Za-z0-9][A-Za-z0-9_-]*)*\.[a-z0-9]{1,5}$/;
+  const isValidDeskKey = (k) => typeof k === "string" && k.length <= 200 && DESK_KEY_RE.test(k);
+  function createDeskClient(o) {
+    var _a, _b, _c;
+    const url = normalizeDeskUrl(o.url);
+    if (!url) throw new Error("데스크탑 저장소 주소가 올바르지 않아요 (https:// 로 시작해야 해요).");
+    const doFetch = (_a = o.fetchFn) != null ? _a : (...a) => fetch(...a);
+    const now = (_b = o.nowFn) != null ? _b : () => Date.now();
+    const ttl = (_c = o.healthTtlMs) != null ? _c : 3e4;
+    let cached = null;
+    const objUrl = (key) => {
+      if (!isValidDeskKey(key)) throw new Error("사진 경로가 올바르지 않아요.");
+      return `${url}/o/${key}`;
+    };
+    const authed = async () => {
+      const t = await o.getToken();
+      if (!t) throw new Error("로그인이 필요해요.");
+      return { Authorization: `Bearer ${t}` };
+    };
+    const fail = (res) => {
+      if (res.status === 401) return new Error("데스크탑 저장소가 로그인을 받아주지 않았어요. 다시 로그인해 보세요.");
+      if (res.status === 403) return new Error("이 사진을 데스크탑에서 다룰 권한이 없어요.");
+      if (res.status === 404) return new Error("데스크탑에 그 사진이 없어요.");
+      if (res.status === 413) return new Error("사진이 너무 커서 데스크탑이 받지 않았어요.");
+      if (res.status === 507) return new Error("데스크탑 디스크가 가득 찼어요.");
+      return new Error(`데스크탑 저장소 오류 (HTTP ${res.status})`);
+    };
+    async function health(force = false) {
+      const t = now();
+      if (!force && cached && t - cached.at < ttl) return cached.h;
+      let h;
+      try {
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 6e3) : null;
+        const res = await doFetch(`${url}/health`, { method: "GET", signal: ctrl == null ? void 0 : ctrl.signal, cache: "no-store" });
+        if (timer) clearTimeout(timer);
+        if (!res.ok) h = { ok: false, error: `HTTP ${res.status}` };
+        else {
+          const j = await res.json().catch(() => ({}));
+          h = { ok: j.ok !== false, used: num(j.used), free: num(j.free), files: num(j.files), version: typeof j.version === "string" ? j.version : void 0 };
+        }
+      } catch (e) {
+        h = { ok: false, error: e instanceof Error && e.name === "AbortError" ? "응답 없음 (꺼져 있거나 주소가 틀려요)" : "연결할 수 없어요" };
+      }
+      cached = { at: t, h };
+      return h;
+    }
+    async function put(key, body, contentType = "application/octet-stream") {
+      var _a2;
+      const res = await doFetch(objUrl(key), {
+        method: "PUT",
+        headers: { ...await authed(), "Content-Type": contentType },
+        body
+      });
+      if (!res.ok) throw fail(res);
+      const j = await res.json().catch(() => ({}));
+      return { bytes: (_a2 = num(j.bytes)) != null ? _a2 : sizeOf(body) };
+    }
+    async function get(key) {
+      const res = await doFetch(objUrl(key), { method: "GET", headers: await authed() });
+      if (!res.ok) throw fail(res);
+      return res;
+    }
+    async function size(key) {
+      const res = await doFetch(objUrl(key), { method: "HEAD", headers: await authed() });
+      if (res.status === 404) return null;
+      if (!res.ok) throw fail(res);
+      const n = Number(res.headers.get("content-length"));
+      return Number.isFinite(n) ? n : null;
+    }
+    async function del(key) {
+      const res = await doFetch(objUrl(key), { method: "DELETE", headers: await authed() });
+      if (res.status === 404) return;
+      if (!res.ok) throw fail(res);
+    }
+    return { url, health, put, get, size, del };
+  }
+  const num = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
+  const sizeOf = (b) => b instanceof Blob ? b.size : b.byteLength;
+  const SUPABASE_FREE_BYTES = 1024 ** 3;
+  const VARIANT_BYTES_PER_PHOTO = 450 * 1024;
+  const TYPICAL_ORIGINAL_BYTES = 3.2 * 1024 * 1024;
+  function estimateUsage(photos2, originalsToDesk, limit = SUPABASE_FREE_BYTES) {
+    let supabaseBytes = 0, deskBytes = 0, onDesk = 0;
+    for (const p of photos2) {
+      const b = typeof p.bytes === "number" && p.bytes > 0 ? p.bytes : TYPICAL_ORIGINAL_BYTES;
+      supabaseBytes += VARIANT_BYTES_PER_PHOTO;
+      if (isDeskPath(p.storagePath)) {
+        onDesk++;
+        deskBytes += b;
+      } else supabaseBytes += b;
+    }
+    const perPhoto = originalsToDesk ? VARIANT_BYTES_PER_PHOTO : VARIANT_BYTES_PER_PHOTO + TYPICAL_ORIGINAL_BYTES;
+    const room = Math.max(0, Math.floor((limit - supabaseBytes) / perPhoto));
+    return {
+      photos: photos2.length,
+      onDesk,
+      supabaseBytes,
+      deskBytes,
+      pct: Math.round(supabaseBytes / limit * 1e3) / 10,
+      roomPhotos: room
+    };
+  }
+  function fmtBytes(n) {
+    if (n == null || !Number.isFinite(n)) return "-";
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 ** 2) return `${(n / 1024).toFixed(0)} KB`;
+    if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+    if (n < 1024 ** 4) return `${(n / 1024 ** 3).toFixed(2)} GB`;
+    return `${(n / 1024 ** 4).toFixed(2)} TB`;
+  }
   const TTL_SEC = 60 * 60;
   const RENEW_MS = 2 * 60 * 1e3;
   const CHUNK = 90;
@@ -787,7 +916,7 @@ var TotoCoreBundle = function(exports) {
     async function signPaths(paths) {
       var _a2;
       const t = now();
-      const uniq = [...new Set((paths || []).filter((p) => !!p))];
+      const uniq = [...new Set((paths || []).filter((p) => !!p && !isDeskPath(p)))];
       const need = uniq.filter((p) => {
         const c = cache.get(p);
         return !c || c.exp < t + RENEW_MS;
@@ -830,7 +959,7 @@ var TotoCoreBundle = function(exports) {
       return res;
     }
     async function removeFiles(paths) {
-      const list = (Array.isArray(paths) ? paths : [paths]).filter((p) => !!p);
+      const list = (Array.isArray(paths) ? paths : [paths]).filter((p) => !!p && !isDeskPath(p));
       if (!list.length) return;
       try {
         await client.storage.from(bucket).remove(list);
@@ -1143,7 +1272,17 @@ var TotoCoreBundle = function(exports) {
     groupByDay,
     monthGrid,
     shiftMonth,
-    WEEKDAYS_KO
+    WEEKDAYS_KO,
+    // 데스크탑 저장소 (사진 원본을 집 컴퓨터 하드에)
+    isDeskPath,
+    deskKey,
+    normalizeDeskUrl,
+    createDeskClient,
+    estimateUsage,
+    fmtBytes,
+    SUPABASE_FREE_BYTES,
+    DESK_PREFIX,
+    isValidDeskKey
   };
   if (typeof window !== "undefined") window.TotoCore = TotoCore;
   exports.TotoCore = TotoCore;

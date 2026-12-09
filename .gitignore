@@ -18,3 +18,7 @@ e2e/vendor/empty.css
 
 # 새 구조 빌드 결과물 (vendor/ 는 배포에 쓰이므로 커밋한다)
 dist/
+
+# 데스크탑 저장소 — 접속 정보와 사진 폴더
+desktop-store/.env
+desktop-store/data/

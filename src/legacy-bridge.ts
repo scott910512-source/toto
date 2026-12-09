@@ -35,6 +35,7 @@ import { MEDALS, medalStats, earnedMedals, medalProgress } from "@/lib/medals";
 import { tempStage, fhrCheck, crlGuide, roleLabel, ROLE_LABEL } from "@/lib/guides";
 import { createDbHealth, isAuthExpired } from "@/lib/dbHealth";
 import { daysOld, ageTag, stampText, photoDay, groupByDay, monthGrid, shiftMonth, WEEKDAYS_KO } from "@/lib/photoCalendar";
+import { isDeskPath, deskKey, normalizeDeskUrl, createDeskClient, estimateUsage, fmtBytes, SUPABASE_FREE_BYTES, DESK_PREFIX, isValidDeskKey } from "@/lib/deskStore";
 
 export const TotoCore = {
   // 날짜·시간
@@ -65,6 +66,8 @@ export const TotoCore = {
   createDbHealth, isAuthExpired,
   // 날짜별 사진 · 생후 N일 · 달력
   daysOld, ageTag, stampText, photoDay, groupByDay, monthGrid, shiftMonth, WEEKDAYS_KO,
+  // 데스크탑 저장소 (사진 원본을 집 컴퓨터 하드에)
+  isDeskPath, deskKey, normalizeDeskUrl, createDeskClient, estimateUsage, fmtBytes, SUPABASE_FREE_BYTES, DESK_PREFIX, isValidDeskKey,
 } as const;
 
 declare global {

@@ -29,6 +29,8 @@ export interface BabyInfo {
   sex?: "male" | "female" | "";
   vaccines?: Record<string, boolean>;
   units?: { vol?: "ml" | "oz" };
+  /** 사진 원본을 둘 데스크탑 저장소 (desktop-store/). enabled 면 새 사진 원본이 그리로 간다 */
+  desk?: { url?: string; enabled?: boolean };
 }
 
 export interface Profile {

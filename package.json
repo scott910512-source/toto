@@ -12,6 +12,7 @@
     "lint": "eslint src --ext .ts,.tsx --max-warnings 0",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:desk": "node --test desktop-store/server.test.mjs",
     "e2e": "npm run e2e:prepare && playwright test",
     "e2e:ui": "playwright test --ui",
     "verify": "node tools/verify-legacy.mjs && node tools/check-touch-size.mjs",

@@ -12,6 +12,7 @@
    ========================================================================== */
 import { MAPPERS } from "@/repositories/legacyMappers";
 import { BACKUP_VERSION, type BackupFile } from "./backupTypes";
+import { backupPathOf } from "./backup";
 import type { BabyInfo, Photo } from "@/types/models";
 
 type Row = Record<string, unknown>;
@@ -144,7 +145,7 @@ export async function buildBackup(c: RemoteConfig, o: BuildOptions): Promise<Bac
     const p = metas[i]!;
     o.onProgress?.({ label: "사진 담는 중", done: i, total: metas.length });
     if (!o.withPhotos) { photos.push({ ...p, url: "" }); continue; }
-    const path = p.storagePath || p.previewPath || p.thumbPath;
+    const path = backupPathOf(p);     // 데스크탑 원본은 미리보기로 대신
     if (!path) { failed.push(p.id); continue; }
     try {
       const { bytes, mime } = await downloadObject(c, token, path);

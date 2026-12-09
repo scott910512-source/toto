@@ -1,5 +1,6 @@
 import { fetchSigned } from "./storageDefault";
 import { toDate } from "./dates";
+import { isDeskPath } from "./deskStore";
 import type { Album, BabyInfo, BabyRecord, Photo, Profile } from "@/types/models";
 import { BACKUP_VERSION } from "./backupTypes";
 import type { BackupFile } from "./backupTypes";
@@ -22,9 +23,16 @@ const blobToDataUrl = (blob: Blob): Promise<string> =>
     fr.readAsDataURL(blob);
   });
 
+/** 백업에 담을 파일 경로. 원본이 데스크탑("desk:")에 있으면 Supabase 에 있는
+    미리보기를 담는다 — 백업은 Supabase 만 읽는다 (데스크탑은 자기 하드 그 자체가 보관본). */
+export function backupPathOf(p: Pick<Photo, "storagePath" | "previewPath" | "thumbPath">): string | null {
+  if (p.storagePath && !isDeskPath(p.storagePath)) return p.storagePath;
+  return p.previewPath || p.thumbPath || null;
+}
+
 /** 사진 원본을 받아 base64 로 만든다. 실패하면 null. */
 export async function photoToDataUrl(p: Photo): Promise<string | null> {
-  const path = p.storagePath || p.previewPath || p.thumbPath;
+  const path = backupPathOf(p);
   if (!path) return null;
   try {
     const res = await fetchSigned(path);

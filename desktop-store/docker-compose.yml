@@ -1,0 +1,21 @@
+# 또또 데스크탑 저장소
+#   1) .env 를 만들어 SUPABASE_URL / SUPABASE_ANON_KEY / PHOTO_DIR 를 적는다 (.env.example 참고)
+#   2) docker compose up -d
+#   3) http://localhost:8787/health 가 {"ok":true,...} 면 성공
+# 밖(폰·조부모댁)에서 쓰려면 HTTPS 주소가 필요하다 — README.md 의 "밖에서 열기".
+services:
+  toto-store:
+    build: .
+    image: toto-desktop-store:local
+    container_name: toto-store
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8787}:8787"
+    environment:
+      SUPABASE_URL: ${SUPABASE_URL}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://scott910512-source.github.io}
+      MAX_MB: ${MAX_MB:-100}
+    volumes:
+      # 사진이 실제로 쌓이는 폴더. 큰 하드디스크 쪽으로 잡는다.
+      - "${PHOTO_DIR:-./data}:/data"

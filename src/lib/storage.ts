@@ -10,6 +10,8 @@
    끌려 들어온다.
    ========================================================================== */
 
+import { isDeskPath } from "./deskStore";
+
 const TTL_SEC = 60 * 60;
 const RENEW_MS = 2 * 60 * 1000;          // 만료 2분 전이면 새로 받는다
 const CHUNK = 90;                        // 한 번에 서명 요청할 최대 개수
@@ -40,7 +42,8 @@ export function createStorage(client: MinimalStorageClient, bucket: string, opts
 
   async function signPaths(paths: (string | null | undefined)[]): Promise<Record<string, string>> {
     const t = now();
-    const uniq = [...new Set((paths || []).filter((p): p is string => !!p))];
+    // "desk:" 원본은 데스크탑에 있다 — Supabase 에 서명을 청하지 않는다 (deskStore.ts)
+    const uniq = [...new Set((paths || []).filter((p): p is string => !!p && !isDeskPath(p)))];
     const need = uniq.filter((p) => {
       const c = cache.get(p);
       return !c || c.exp < t + RENEW_MS;
@@ -89,7 +92,8 @@ export function createStorage(client: MinimalStorageClient, bucket: string, opts
   }
 
   async function removeFiles(paths: (string | null | undefined)[] | string | null): Promise<void> {
-    const list = (Array.isArray(paths) ? paths : [paths]).filter((p): p is string => !!p);
+    // desk: 원본은 앱이 데스크탑 서버에 따로 지우라고 한다
+    const list = (Array.isArray(paths) ? paths : [paths]).filter((p): p is string => !!p && !isDeskPath(p));
     if (!list.length) return;
     try {
       await client.storage.from(bucket).remove(list);

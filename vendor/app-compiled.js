@@ -205,11 +205,20 @@ const {
   groupByDay,
   monthGrid,
   shiftMonth,
-  WEEKDAYS_KO
+  WEEKDAYS_KO,
+  isDeskPath,
+  deskKey,
+  normalizeDeskUrl,
+  createDeskClient,
+  estimateUsage,
+  fmtBytes,
+  SUPABASE_FREE_BYTES,
+  DESK_PREFIX,
+  isValidDeskKey
 } = window.TotoCore;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v51";
+const APP_VERSION = "v52";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -898,6 +907,47 @@ const useUnits = () => {
     volToMl: v => v === "" || v == null ? null : vol === "oz" ? Math.round(Number(v) * OZ) : Number(v),
     mlToVol: ml => ml == null ? null : vol === "oz" ? +(ml / OZ).toFixed(1) : Math.round(ml),
     fmtVol: ml => ml == null ? "" : vol === "oz" ? +(ml / OZ).toFixed(1) + "oz" : Math.round(ml) + "ml"
+  };
+};
+
+/* ── 데스크탑 저장소 (사진 원본을 집 컴퓨터 하드에) ─────────────────────
+   설정(baby.desk = { url, enabled })에 주소가 있으면 클라이언트를 만든다.
+   enabled 가 꺼져 있어도 클라이언트는 둔다 — 이미 데스크탑에 있는 원본은
+   계속 받을 수 있어야 하니까. 로직은 src/lib/deskStore.ts, 서버는 desktop-store/. */
+const deskToken = async () => {
+  try {
+    const {
+      data
+    } = await sb.auth.getSession();
+    return data && data.session && data.session.access_token || null;
+  } catch (e) {
+    return null;
+  }
+};
+const deskClients = new Map();
+const deskClientFor = url => {
+  const u = normalizeDeskUrl(url);
+  if (!u) return null;
+  if (!deskClients.has(u)) {
+    try {
+      deskClients.set(u, createDeskClient({
+        url: u,
+        getToken: deskToken
+      }));
+    } catch (e) {
+      return null;
+    }
+  }
+  return deskClients.get(u);
+};
+const useDesk = () => {
+  const baby = useBaby();
+  const cfg = baby && baby.desk || {};
+  const client = useMemo(() => deskClientFor(cfg.url), [cfg.url]);
+  return {
+    url: cfg.url || "",
+    enabled: !!(cfg.enabled && client),
+    client
   };
 };
 
@@ -5077,20 +5127,41 @@ const makeVariant = (file, maxSide, quality) => new Promise((resolve, reject) =>
   };
   img.src = url;
 });
-const uploadPhotoFile = async (file, onStep) => {
+
+/* desk: 데스크탑 저장소 (useDesk 결과). enabled 면 원본은 데스크탑으로,
+   미리보기·썸네일은 늘 Supabase 로. 데스크탑이 꺼져 있거나 실패하면 예전처럼
+   Supabase 에 원본을 올리고 fellBack 에 이유를 적어 돌려준다. */
+const uploadPhotoFile = async (file, onStep, desk = null) => {
   const now = new Date();
   // Storage 정책상 경로 첫 칸이 가족 id 여야 한다 (<familyId>/YYYY/MM/xxx)
   if (!store.familyId()) await loadFamily();
   const familyId = store.familyId();
   if (!familyId) throw new Error("가족 정보를 찾을 수 없어요. 다시 로그인해주세요.");
   const base = `${familyId}/${now.getFullYear()}/${pad2(now.getMonth() + 1)}/${(crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now()).replace(/-/g, "").slice(0, 16)}`;
-  const ext = ((file.name || "").split(".").pop() || "jpg").toLowerCase().slice(0, 5);
-  const storagePath = `${base}_o.${ext}`;
+  const ext = (((file.name || "").split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg").slice(0, 5);
+  const key = `${base}_o.${ext}`;
+  let storagePath = key,
+    onDesk = false,
+    fellBack = null;
   if (onStep) onStep(25);
-  const up = await sb.storage.from(BUCKET).upload(storagePath, file, {
-    contentType: file.type || "image/jpeg"
-  });
-  if (up.error) throw up.error;
+  if (desk && desk.enabled && desk.client) {
+    const h = await desk.client.health();
+    if (!h.ok) fellBack = h.error || "데스크탑이 꺼져 있어요";else {
+      try {
+        await desk.client.put(key, file, file.type || "image/jpeg");
+        onDesk = true;
+        storagePath = DESK_PREFIX + key;
+      } catch (e) {
+        fellBack = e && e.message || "데스크탑 저장 실패";
+      }
+    }
+  }
+  if (!onDesk) {
+    const up = await sb.storage.from(BUCKET).upload(key, file, {
+      contentType: file.type || "image/jpeg"
+    });
+    if (up.error) throw up.error;
+  }
   let previewPath = null,
     thumbPath = null,
     width = null,
@@ -5111,6 +5182,20 @@ const uploadPhotoFile = async (file, onStep) => {
       contentType: "image/jpeg"
     })).error) thumbPath = t;
   } catch (e) {/* 원본은 이미 저장됨 — 리사이즈본만 생략 */}
+
+  /* 원본이 데스크탑에만 있고 미리보기도 못 만들었으면(HEIC 등) 화면에 보일 게
+     없다 → Supabase 에도 원본을 올려 예전 방식으로 돌아간다. */
+  if (onDesk && !previewPath) {
+    const up = await sb.storage.from(BUCKET).upload(key, file, {
+      contentType: file.type || "image/jpeg"
+    });
+    if (!up.error) {
+      storagePath = key;
+      onDesk = false;
+      fellBack = "미리보기를 만들 수 없는 형식";
+      desk.client.del(key).catch(() => {});
+    }
+  }
   return {
     storagePath,
     previewPath,
@@ -5118,7 +5203,47 @@ const uploadPhotoFile = async (file, onStep) => {
     width,
     height,
     bytes: file.size,
-    mime: file.type
+    mime: file.type,
+    __onDesk: onDesk,
+    __fellBack: fellBack
+  };
+};
+
+/* 원본 받기 — 데스크탑에 있으면 거기서, 꺼져 있으면 미리보기로 대신.
+   original=false 면 미리보기(1600px)를 준 것이니 호출한 쪽이 알려준다. */
+const fetchOriginalBlob = async (p, desk) => {
+  if (isDeskPath(p.storagePath)) {
+    const client = desk && desk.client || null;
+    if (client) {
+      try {
+        const res = await client.get(deskKey(p.storagePath));
+        return {
+          blob: await res.blob(),
+          original: true
+        };
+      } catch (e) {/* 꺼져 있거나 못 찾음 → 미리보기 */}
+    }
+    if (!p.url) throw new Error("데스크탑이 꺼져 있어 원본을 받을 수 없어요.");
+    const r = await fetch(p.url);
+    if (!r.ok) throw new Error("사진을 불러오지 못했어요.");
+    return {
+      blob: await r.blob(),
+      original: false
+    };
+  }
+  if (p.storagePath) {
+    const res = await fetchSigned(p.storagePath);
+    return {
+      blob: await res.blob(),
+      original: true
+    };
+  }
+  if (!p.url) throw new Error("원본을 찾을 수 없어요.");
+  const r = await fetch(p.url);
+  if (!r.ok) throw new Error("사진을 불러오지 못했어요.");
+  return {
+    blob: await r.blob(),
+    original: false
   };
 };
 
@@ -5204,6 +5329,7 @@ const UploadModal = ({
     profile
   } = useAuth();
   const baby = useBaby();
+  const desk = useDesk();
   const toast = useToast();
   const [files, setFiles] = useState([]);
   const [category, setCategory] = useState(defaultCategory);
@@ -5280,7 +5406,8 @@ const UploadModal = ({
     }
     if (locked.current) return;
     locked.current = true;
-    let completed = 0;
+    let completed = 0,
+      fellBack = null;
     setProgress({
       done: 0,
       total: files.length,
@@ -5299,11 +5426,16 @@ const UploadModal = ({
             type: "image/jpeg"
           });
         }
-        const up = await uploadPhotoFile(payload, pct => setProgress({
+        const {
+          __onDesk,
+          __fellBack,
+          ...up
+        } = await uploadPhotoFile(payload, pct => setProgress({
           done: i,
           total: files.length,
           pct
-        }));
+        }), desk);
+        if (__fellBack) fellBack = __fellBack;
         await COL.photos().add({
           uploadedBy: user.uid,
           uploaderName: profile && profile.name || (user.email || "").split("@")[0],
@@ -5326,6 +5458,7 @@ const UploadModal = ({
         });
       }
       toast(`${files.length}장 업로드 완료!`, "success");
+      if (fellBack) toast(`데스크탑에 못 올려 Supabase 에 원본을 저장했어요 (${fellBack})`, "error");
       onClose();
     } catch (e) {
       setFiles(files.slice(completed));
@@ -6294,6 +6427,7 @@ const Slideshow = ({
   } = useAuth();
   const toast = useToast();
   const baby = useBaby();
+  const desk = useDesk();
   const [sec, setSec] = useState(() => ssGet("toto-ss-sec", 7));
   const [order, setOrder] = useState(() => ssGet("toto-ss-order", "recent"));
   const [fit, setFit] = useState(() => ssGet("toto-ss-fit", "contain"));
@@ -6430,14 +6564,15 @@ const Slideshow = ({
     if (!cur) return;
     setBusy(true);
     try {
-      const orig = cur.storagePath ? await signOne(cur.storagePath) : cur.url;
-      if (!orig) throw new Error("원본을 찾을 수 없어요.");
       const ext = ((cur.storagePath || "x.jpg").split(".").pop() || "jpg").split("?")[0];
       const name = `${baby.name || "photo"}_${dotDate(cur.takenAt || cur.createdAt).replace(/\./g, "")}_${String(cur.id).slice(0, 6)}.${ext}`;
       try {
-        const res = await fetch(orig);
-        if (!res.ok) throw new Error("다운로드 실패");
-        const blob = await res.blob();
+        // 원본 (데스크탑에 있으면 거기서, 꺼져 있으면 미리보기)
+        const {
+          blob,
+          original
+        } = await fetchOriginalBlob(cur, desk);
+        if (!original && isDeskPath(cur.storagePath)) toast("데스크탑이 꺼져 있어 미리보기로 저장했어요.", "error");
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
         a.download = name;
@@ -6447,7 +6582,8 @@ const Slideshow = ({
         setTimeout(() => URL.revokeObjectURL(a.href), 4000);
         toast("원본을 저장했어요 ⬇️", "success");
       } catch (e) {
-        window.open(orig, "_blank");
+        if (!cur.url) throw e;
+        window.open(cur.url, "_blank");
         toast("새 탭에서 사진을 길게 눌러 저장해주세요.");
       }
     } catch (e) {
@@ -6729,7 +6865,9 @@ const PhotoDetail = ({
   if (!p) return null;
   const canEdit = isAdmin || p.uploadedBy === user.uid; // 등록자 또는 관리자
   const baby = useBaby();
+  const desk = useDesk();
   const age = ageTag(baby, p.takenAt || p.createdAt);
+  const onDesk = isDeskPath(p.storagePath);
   const prev = () => setIndex(i => i > 0 ? i - 1 : i);
   const next = () => setIndex(i => i < list.length - 1 ? i + 1 : i);
   const onTouchStart = e => touch.current = e.touches[0].clientX;
@@ -6746,15 +6884,19 @@ const PhotoDetail = ({
   }[p.category] || p.category;
   const download = async () => {
     try {
-      const res = await fetch(p.url);
-      const blob = await res.blob();
+      // 원본을 받는다 (데스크탑에 있으면 거기서). 꺼져 있으면 미리보기로 대신하고 알려준다.
+      const {
+        blob,
+        original
+      } = await fetchOriginalBlob(p, desk);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = `baby_${p.id}.jpg`;
       a.click();
       URL.revokeObjectURL(a.href);
-    } catch {
-      window.open(p.url, "_blank");
+      if (!original && onDesk) toast("데스크탑이 꺼져 있어 미리보기(1600px)로 저장했어요.", "error");
+    } catch (e) {
+      if (p.url) window.open(p.url, "_blank");else toast(errMsg(e), "error");
     }
   };
   /* 날짜 도장 — "2026.12.09 · 생후 1일 · 또또" 를 오른쪽 아래에 찍어 저장.
@@ -6808,9 +6950,18 @@ const PhotoDetail = ({
   const remove = async () => {
     if (!(await confirm("이 사진을 삭제할까요?"))) return;
     try {
-      await removeStorage([p.storagePath, p.previewPath, p.thumbPath]);
+      await removeStorage([p.storagePath, p.previewPath, p.thumbPath]); // desk: 경로는 건너뛴다
+      let deskLeft = false;
+      if (onDesk) {
+        // 데스크탑 원본은 서버에 따로 지우라고 한다. 꺼져 있으면 파일만 남는다(사진은 지워짐).
+        try {
+          if (desk.client) await desk.client.del(deskKey(p.storagePath));else deskLeft = true;
+        } catch (e) {
+          deskLeft = true;
+        }
+      }
       await COL.photos().doc(p.id).delete();
-      toast("삭제되었습니다.", "success");
+      toast(deskLeft ? "삭제됐어요. 데스크탑이 꺼져 있어 그쪽 파일은 남아 있어요." : "삭제되었습니다.", "success");
       onClose();
     } catch (e) {
       toast(errMsg(e), "error");
@@ -6892,7 +7043,9 @@ const PhotoDetail = ({
     className: "text-xs text-slate-400"
   }, p.takenAt && /*#__PURE__*/React.createElement(React.Fragment, null, "\uD83D\uDCC5 \uCD2C\uC601: ", fmtDateTime(p.takenAt)), age && /*#__PURE__*/React.createElement("span", {
     className: "ml-2 text-violet-500 font-medium"
-  }, "\uD83D\uDC76 ", age)), /*#__PURE__*/React.createElement("div", {
+  }, "\uD83D\uDC76 ", age)), onDesk && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uD83D\uDCBE \uC6D0\uBCF8\uC740 \uC9D1 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uC788\uC5B4\uC694 \xB7 \uC5EC\uAE30 \uBCF4\uC774\uB294 \uAC74 \uBBF8\uB9AC\uBCF4\uAE30"), /*#__PURE__*/React.createElement("div", {
     className: "flex gap-2"
   }, /*#__PURE__*/React.createElement(Btn, {
     variant: "ghost",
@@ -7965,6 +8118,270 @@ const DdayWidgetCard = () => {
   }, "\uB2EB\uAE30")));
 };
 
+/* ========================================================================
+   23-b. 저장 공간 — Supabase 용량 추정 · 데스크탑 저장소 · 원본 옮기기
+   ------------------------------------------------------------------------
+   · 용량: media.bytes(원본 크기) 합 + 장당 미리보기·썸네일 추정. 정확한 값은
+     Supabase 대시보드에 있고, 여기는 "얼마나 남았나" 감을 준다.
+   · 데스크탑: 주소(https) 저장 → 연결 확인 → "새 사진 원본을 데스크탑에".
+   · 옮기기: Supabase 원본을 한 장씩 데스크탑으로 복사하고, 같은 크기로
+     저장된 것을 확인한 뒤에만 Supabase 쪽을 지운다. 미리보기가 없는 사진은
+     건너뛴다(옮기면 화면에 보일 게 없어진다). 중간에 멈춰도 안전.
+   ======================================================================== */
+const StorageCards = () => {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const baby = useBaby();
+  const desk = useDesk();
+  const savedUrl = baby.desk && baby.desk.url || "";
+  const savedOn = !!(baby.desk && baby.desk.enabled);
+  const [url, setUrl] = useState(savedUrl);
+  const [health, setHealth] = useState(null); // null=아직, {ok,...}
+  const [checking, setChecking] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [rows, setRows] = useState(null); // 모든 사진 행 (용량 계산)
+  const [tick, setTick] = useState(0);
+  const [mig, setMig] = useState(null); // {done,total,ok,fail,skip,freed,running}
+  const stopRef = useRef(false);
+  useEffect(() => setUrl(savedUrl), [savedUrl]);
+  useEffect(() => {
+    let alive = true;
+    COL.photos().limit(5000).get().then(s => {
+      if (alive) setRows(s.docs.map(d => ({
+        id: d.id,
+        ...d.data()
+      })));
+    }).catch(() => {
+      if (alive) setRows([]);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [tick]);
+  useEffect(() => {
+    let alive = true;
+    if (desk.client) desk.client.health().then(h => alive && setHealth(h));else setHealth(null);
+    return () => {
+      alive = false;
+    };
+  }, [desk.client]);
+  const usage = rows ? estimateUsage(rows, desk.enabled) : null;
+  const pct = usage ? Math.min(100, usage.pct) : 0;
+  const barCls = pct >= 90 ? "bg-rose-500" : pct >= 70 ? "bg-amber-400" : "bg-teal-500";
+  // 옮길 수 있는 것: Supabase 에 원본이 있고 미리보기가 있는 사진
+  const movable = (rows || []).filter(p => p.storagePath && !isDeskPath(p.storagePath) && p.previewPath && isValidDeskKey(p.storagePath));
+  const noPreview = (rows || []).filter(p => p.storagePath && !isDeskPath(p.storagePath) && !p.previewPath).length;
+  const check = async () => {
+    const u = normalizeDeskUrl(url);
+    if (!u) {
+      toast("https:// 로 시작하는 주소를 넣어 주세요.", "error");
+      return;
+    }
+    setChecking(true);
+    try {
+      const h = await deskClientFor(u).health(true);
+      setHealth(h);
+      toast(h.ok ? `데스크탑과 연결됐어요 ✅${h.free != null ? ` · 여유 ${fmtBytes(h.free)}` : ""}` : `연결 실패: ${h.error}`, h.ok ? "success" : "error");
+    } finally {
+      setChecking(false);
+    }
+  };
+  const save = async enabled => {
+    const trimmed = url.trim();
+    const u = trimmed ? normalizeDeskUrl(trimmed) : null;
+    if (trimmed && !u) {
+      toast("https:// 로 시작하는 주소를 넣어 주세요.", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      await COL.settings().set({
+        desk: {
+          url: u || "",
+          enabled: !!(u && enabled)
+        }
+      }, {
+        merge: true
+      });
+      toast(u && enabled ? "이제 새 사진 원본은 데스크탑에 저장돼요 💾" : u ? "주소를 저장했어요. 원본은 아직 Supabase 에 올라가요." : "데스크탑 저장소를 지웠어요.", "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const migrate = async () => {
+    if (!desk.client) return;
+    const h = await desk.client.health(true);
+    setHealth(h);
+    if (!h.ok) {
+      toast(`데스크탑에 연결할 수 없어요 (${h.error})`, "error");
+      return;
+    }
+    const ok = await confirm(`Supabase 에 있는 원본 ${movable.length}장을 데스크탑으로 옮길까요?\n\n한 장씩 복사하고, 데스크탑에 같은 크기로 저장된 것을 확인한 뒤에만 Supabase 쪽 원본을 지워요. 미리보기·썸네일은 그대로 둬서 갤러리는 바뀌지 않아요. 중간에 멈춰도 안전해요.`, {
+      ok: "옮기기",
+      variant: "lavender"
+    });
+    if (!ok) return;
+    stopRef.current = false;
+    const list = [...movable].sort((a, b) => toDate(a.createdAt) - toDate(b.createdAt));
+    const st = {
+      done: 0,
+      total: list.length,
+      ok: 0,
+      fail: 0,
+      freed: 0,
+      running: true
+    };
+    setMig({
+      ...st
+    });
+    for (const p of list) {
+      if (stopRef.current) break;
+      try {
+        const key = p.storagePath;
+        const res = await fetchSigned(key);
+        const blob = await res.blob();
+        if (!blob.size) throw new Error("빈 파일");
+        await desk.client.put(key, blob, blob.type || "image/jpeg");
+        const sz = await desk.client.size(key);
+        if (sz !== blob.size) throw new Error(`크기가 달라요 (${sz} ≠ ${blob.size})`);
+        await COL.photos().doc(p.id).update({
+          storagePath: DESK_PREFIX + key
+        });
+        await removeStorage([key]); // 여기까지 와야 Supabase 쪽을 지운다
+        st.ok++;
+        st.freed += blob.size;
+      } catch (e) {
+        st.fail++;
+        console.warn("원본 옮기기 실패", p.id, e);
+      }
+      st.done++;
+      setMig({
+        ...st
+      });
+    }
+    st.running = false;
+    setMig({
+      ...st
+    });
+    setTick(t => t + 1);
+    toast(`${st.ok}장 옮김${st.fail ? ` · ${st.fail}장 실패(다음에 다시)` : ""} · Supabase ${fmtBytes(st.freed)} 비움`, st.fail ? "error" : "success");
+  };
+  const deskOn = savedOn && desk.client;
+  return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Card, {
+    className: "p-4 space-y-2 storage-usage"
+  }, /*#__PURE__*/React.createElement("h3", {
+    className: "font-bold text-slate-800 dark:text-white"
+  }, "\uD83D\uDCE6 \uC800\uC7A5 \uC6A9\uB7C9"), !usage ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400"
+  }, "\uACC4\uC0B0 \uC911\u2026") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-baseline justify-between"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "text-sm text-slate-600 dark:text-slate-300"
+  }, "Supabase (\uBB34\uB8CC 1 GB)"), /*#__PURE__*/React.createElement("span", {
+    className: `text-sm font-bold tabular-nums ${pct >= 90 ? "text-rose-500" : pct >= 70 ? "text-amber-500" : "text-teal-600 dark:text-teal-400"}`
+  }, "\uC57D ", fmtBytes(usage.supabaseBytes), " \xB7 ", usage.pct, "%")), /*#__PURE__*/React.createElement("div", {
+    className: "h-2.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden",
+    role: "progressbar",
+    "aria-valuenow": Math.round(pct),
+    "aria-valuemin": 0,
+    "aria-valuemax": 100,
+    "aria-label": "Supabase \uC800\uC7A5 \uC6A9\uB7C9"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: `h-full ${barCls} transition-all`,
+    style: {
+      width: `${pct}%`
+    }
+  })), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-500 dark:text-slate-400"
+  }, "\uC0AC\uC9C4 ", usage.photos, "\uC7A5", usage.onDesk ? ` (원본이 데스크탑에 ${usage.onDesk}장 · ${fmtBytes(usage.deskBytes)})` : "", " \xB7 \uC9C0\uAE08 \uBC29\uC2DD\uC774\uBA74 \uC57D ", /*#__PURE__*/React.createElement("b", null, usage.roomPhotos.toLocaleString(), "\uC7A5"), " \uB354 \uC62C\uB9B4 \uC218 \uC788\uC5B4\uC694"), pct >= 80 && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-amber-600 dark:text-amber-400"
+  }, "\uAC70\uC758 \uCC3C\uC5B4\uC694. \uC544\uB798 \uB370\uC2A4\uD06C\uD0D1 \uC800\uC7A5\uC18C\uB97C \uCF1C\uACE0 \uC6D0\uBCF8\uC744 \uC62E\uAE30\uBA74 \uACF5\uAC04\uC774 \uD06C\uAC8C \uBE44\uC5B4\uC694."), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uCD94\uC815\uCE58\uC608\uC694 (\uC6D0\uBCF8 \uD06C\uAE30 + \uC7A5\uB2F9 \uBBF8\uB9AC\uBCF4\uAE30 0.45 MB). \uC815\uD655\uD55C \uAC12\uC740 Supabase \uB300\uC2DC\uBCF4\uB4DC \u2192 Settings \u2192 Usage."))), /*#__PURE__*/React.createElement(Card, {
+    className: "p-4 space-y-3 storage-desk"
+  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h3", {
+    className: "font-bold text-slate-800 dark:text-white"
+  }, "\uD83D\uDCBE \uB370\uC2A4\uD06C\uD0D1 \uC800\uC7A5\uC18C"), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400 mt-0.5"
+  }, "24\uC2DC\uAC04 \uCF1C \uB454 \uC9D1 \uCEF4\uD4E8\uD130 \uD558\uB4DC\uB514\uC2A4\uD06C\uC5D0 \uC0AC\uC9C4 ", /*#__PURE__*/React.createElement("b", null, "\uC6D0\uBCF8"), "\uC744 \uB46C\uC694. \uBBF8\uB9AC\uBCF4\uAE30\uB294 Supabase \uC5D0 \uB0A8\uC544 \uB370\uC2A4\uD06C\uD0D1\uC774 \uAEBC\uC838 \uC788\uC5B4\uB3C4 \uAC24\uB7EC\uB9AC\uB294 \uADF8\uB300\uB85C\uC608\uC694. \uC124\uCE58\uBC95\uC740 \uC800\uC7A5\uC18C\uC758 ", /*#__PURE__*/React.createElement("code", null, "desktop-store/README.md"), ".")), /*#__PURE__*/React.createElement(Field, {
+    label: "\uB370\uC2A4\uD06C\uD0D1 \uC8FC\uC18C (https)"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls,
+    value: url,
+    onChange: e => setUrl(e.target.value),
+    placeholder: "https://toto.tailxxxx.ts.net",
+    inputMode: "url",
+    autoCapitalize: "off",
+    autoCorrect: "off",
+    "aria-label": "\uB370\uC2A4\uD06C\uD0D1 \uC8FC\uC18C"
+  })), health && /*#__PURE__*/React.createElement("p", {
+    className: `text-sm ${health.ok ? "text-teal-600 dark:text-teal-400" : "text-rose-500"}`,
+    role: "status"
+  }, health.ok ? `🟢 연결됨${health.files != null ? ` · 원본 ${health.files}장` : ""}${health.used != null ? ` · ${fmtBytes(health.used)} 사용` : ""}${health.free != null ? ` · 여유 ${fmtBytes(health.free)}` : ""}` : `🔴 연결 안 됨 · ${health.error}`), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-2 gap-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: check,
+    disabled: checking || !url.trim(),
+    className: "text-sm py-2.5"
+  }, checking ? "확인 중…" : "🔌 연결 확인"), deskOn ? /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: () => save(false),
+    disabled: saving,
+    className: "text-sm py-2.5"
+  }, "\u23F8 \uC6D0\uBCF8 \uC800\uC7A5 \uB044\uAE30") : /*#__PURE__*/React.createElement(Btn, {
+    onClick: () => save(true),
+    disabled: saving || !url.trim(),
+    className: "text-sm py-2.5"
+  }, "\uD83D\uDCBE \uCF1C\uAE30 (\uC0C8 \uC6D0\uBCF8\uC744 \uB370\uC2A4\uD06C\uD0D1\uC5D0)")), deskOn && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-teal-600 dark:text-teal-400"
+  }, "\u2705 \uC0C8\uB85C \uC62C\uB9AC\uB294 \uC0AC\uC9C4\uC758 \uC6D0\uBCF8\uC740 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uC800\uC7A5\uB3FC\uC694. \uB370\uC2A4\uD06C\uD0D1\uC774 \uAEBC\uC838 \uC788\uC73C\uBA74 \uADF8\uB54C\uB9CC Supabase \uC5D0 \uC62C\uB77C\uAC00\uC694."), savedUrl && url.trim() !== savedUrl && /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: () => save(savedOn),
+    disabled: saving,
+    className: "w-full text-sm py-2.5"
+  }, "\uC8FC\uC18C\uB9CC \uC800\uC7A5"), savedUrl && !url.trim() && /*#__PURE__*/React.createElement(Btn, {
+    variant: "danger",
+    onClick: () => save(false),
+    disabled: saving,
+    className: "w-full text-sm py-2.5"
+  }, "\uB370\uC2A4\uD06C\uD0D1 \uC800\uC7A5\uC18C \uC9C0\uC6B0\uAE30 (\uC774\uBBF8 \uC62E\uAE34 \uC6D0\uBCF8\uC740 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uADF8\uB300\uB85C)")), desk.client && /*#__PURE__*/React.createElement(Card, {
+    className: "p-4 space-y-3 storage-migrate"
+  }, /*#__PURE__*/React.createElement("h3", {
+    className: "font-bold text-slate-800 dark:text-white"
+  }, "\uD83D\uDE9A Supabase \uC6D0\uBCF8\uC744 \uB370\uC2A4\uD06C\uD0D1\uC73C\uB85C"), !rows ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400"
+  }, "\uC138\uB294 \uC911\u2026") : /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-600 dark:text-slate-300"
+  }, "\uC62E\uAE38 \uC218 \uC788\uB294 \uC6D0\uBCF8 ", /*#__PURE__*/React.createElement("b", null, movable.length, "\uC7A5"), noPreview ? ` (미리보기 없는 ${noPreview}장은 건너뜀)` : ""), mig && /*#__PURE__*/React.createElement("div", {
+    className: "space-y-1"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-xs text-slate-500"
+  }, mig.running ? "옮기는 중" : "끝", " \xB7 ", mig.done, " / ", mig.total, " \xB7 \uC131\uACF5 ", mig.ok, mig.fail ? ` · 실패 ${mig.fail}` : "", " \xB7 ", fmtBytes(mig.freed), " \uBE44\uC6C0"), /*#__PURE__*/React.createElement("div", {
+    className: "h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "h-full bg-teal-500 transition-all",
+    style: {
+      width: `${mig.total ? mig.done / mig.total * 100 : 0}%`
+    }
+  }))), mig && mig.running ? /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: () => {
+      stopRef.current = true;
+    },
+    className: "w-full text-sm py-2.5"
+  }, "\u23F9 \uC5EC\uAE30\uAE4C\uC9C0\uB9CC (\uC548\uC804\uD558\uAC8C \uBA48\uCDA4)") : /*#__PURE__*/React.createElement(Btn, {
+    variant: "lavender",
+    onClick: migrate,
+    disabled: !movable.length || !(health && health.ok),
+    className: "w-full text-sm py-2.5"
+  }, "\uD83D\uDE9A ", movable.length, "\uC7A5 \uC62E\uAE30\uAE30"), !(health && health.ok) && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uB370\uC2A4\uD06C\uD0D1\uC774 \uC5F0\uACB0\uB3FC \uC788\uC5B4\uC57C \uC62E\uAE38 \uC218 \uC788\uC5B4\uC694. \uC704\uC5D0\uC11C \uC5F0\uACB0 \uD655\uC778\uC744 \uB20C\uB7EC \uBCF4\uC138\uC694.")));
+};
+
 /* focus 가 주어지면 그 섹션만 보여준다 (더보기에서 들어온 경우).
    focus 가 없으면 예전처럼 전부 보여준다. */
 const Settings = ({
@@ -8443,7 +8860,7 @@ const Settings = ({
   }, "\uD83D\uDCE5 \uAC00\uC838\uC624\uAE30 \u2014 \uBC31\uC5C5(JSON)\uC744 \uC774\uACF3\uC73C\uB85C \uB418\uC0B4\uB9BD\uB2C8\uB2E4. \uBC31\uC5C5\uC5D0\uB294 \uC0AC\uC9C4 \uC6D0\uBCF8\uC774 \uD568\uAED8 \uB2F4\uAE41\uB2C8\uB2E4.")), /*#__PURE__*/React.createElement(ImportModal, {
     open: importOpen,
     onClose: () => setImportOpen(false)
-  }), isAdmin && show("dbfix") && /*#__PURE__*/React.createElement(DbFixCard, null), show("widget") && /*#__PURE__*/React.createElement(DdayWidgetCard, null), show("settings") && /*#__PURE__*/React.createElement(Card, {
+  }), isAdmin && show("storage") && /*#__PURE__*/React.createElement(StorageCards, null), isAdmin && show("dbfix") && /*#__PURE__*/React.createElement(DbFixCard, null), show("widget") && /*#__PURE__*/React.createElement(DdayWidgetCard, null), show("settings") && /*#__PURE__*/React.createElement(Card, {
     className: "p-4 space-y-2"
   }, /*#__PURE__*/React.createElement("div", {
     className: "flex items-center justify-between"
@@ -8741,6 +9158,12 @@ const MORE_ITEMS = [{
   icon: "💾",
   label: "데이터 백업",
   desc: "내보내기 · 가져오기",
+  adminOnly: true
+}, {
+  id: "storage",
+  icon: "📦",
+  label: "저장 공간",
+  desc: "용량 · 데스크탑 하드에 원본",
   adminOnly: true
 }, {
   id: "dbfix",
@@ -9569,7 +9992,7 @@ const MoreDetail = ({
     className: "text-lg font-bold text-slate-800 dark:text-white"
   }, title)), section === "saved" && /*#__PURE__*/React.createElement(Saved, null), section === "medals" && /*#__PURE__*/React.createElement("div", {
     className: "p-4"
-  }, /*#__PURE__*/React.createElement(MyMedals, null)), (section === "family" || section === "baby" || section === "widget" || section === "backup" || section === "dbfix" || section === "settings") && /*#__PURE__*/React.createElement(Settings, {
+  }, /*#__PURE__*/React.createElement(MyMedals, null)), (section === "family" || section === "baby" || section === "widget" || section === "backup" || section === "dbfix" || section === "settings" || section === "storage") && /*#__PURE__*/React.createElement(Settings, {
     focus: section,
     dark: dark,
     setDark: setDark
