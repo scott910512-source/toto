@@ -13,19 +13,34 @@ type Call = { method: string; path: string; auth: string | null; size: number };
 async function fakeDesk(page: Page, opts: { down?: boolean; free?: number } = {}) {
   const calls: Call[] = [];
   const files = new Map<string, number>();
-  const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD, PUT, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Expose-Headers": "Content-Length" };
+  const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD, PUT, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type, x-body-size", "Access-Control-Expose-Headers": "Content-Length" };
+  await page.addInitScript((desk: string) => {
+    const orig = window.fetch.bind(window);
+    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(input);
+      if (u.startsWith(desk) && init && init.body != null) {
+        const b = init.body as Blob | ArrayBuffer | ArrayBufferView;
+        const size = b instanceof Blob ? b.size : "byteLength" in b ? b.byteLength : 0;
+        init = { ...init, headers: { ...(init.headers as Record<string, string>), "x-body-size": String(size) } };
+      }
+      return orig(input, init);
+    };
+  }, DESK);
   await page.route(`${DESK}/**`, async (route: Route) => {
     const req = route.request();
     const url = new URL(req.url());
     const method = req.method();
     if (method === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    // WebKit 은 Blob 본문을 가로채기에 안 보여준다(postDataBuffer=null). 그래서 페이지의
+    // fetch 를 감싸 본문 크기를 x-body-size 헤더로 같이 보내게 했다 (open 의 addInitScript).
     const body = req.postDataBuffer();
-    calls.push({ method, path: url.pathname, auth: req.headers()["authorization"] || null, size: body ? body.length : 0 });
+    const size = body ? body.length : Number(req.headers()["x-body-size"] || 0);
+    calls.push({ method, path: url.pathname, auth: req.headers()["authorization"] || null, size });
     if (opts.down) return route.fulfill({ status: 503, headers: cors, body: "down" });
     if (url.pathname === "/health") return route.fulfill({ status: 200, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify({ ok: true, used: 12345678, free: opts.free ?? 2 * 1024 ** 4, files: files.size, version: "1.0.0" }) });
     if (!req.headers()["authorization"]) return route.fulfill({ status: 401, headers: cors, body: "{}" });
     const key = url.pathname.replace(/^\/o\//, "");
-    if (method === "PUT") { files.set(key, body ? body.length : 0); return route.fulfill({ status: 201, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify({ ok: true, bytes: body ? body.length : 0 }) }); }
+    if (method === "PUT") { files.set(key, size); return route.fulfill({ status: 201, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify({ ok: true, bytes: size }) }); }
     if (method === "HEAD") { const n = files.get(key); return n == null ? route.fulfill({ status: 404, headers: cors }) : route.fulfill({ status: 200, headers: { ...cors, "Content-Length": String(n) }, body: "" }); }
     if (method === "GET") return route.fulfill({ status: 200, headers: { ...cors, "Content-Type": "image/jpeg" }, body: Buffer.from("ORIGINAL-JPEG-BYTES") });
     if (method === "DELETE") { files.delete(key); return route.fulfill({ status: 200, headers: { ...cors, "Content-Type": "application/json" }, body: "{\"ok\":true}" }); }
