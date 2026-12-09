@@ -74,6 +74,45 @@ test.describe("날짜별 사진", () => {
   });
 });
 
+test.describe("촬영 시각 수정", () => {
+  test("9) 올린 뒤에도 촬영 시각을 고치면 생후 N일과 달력 칸이 따라간다", async ({ page }) => {
+    // 10일 전 출생, 오늘 사진 1장(생후 10일) → 촬영 시각을 7일 전으로 고친다 → 생후 3일
+    await open(page, { role: "admin", birthDate: ymd(daysAgo(10)), photos: 1, privatePhotos: 0 }, "#/gallery");
+    await expect(page.locator(".photo-age").first()).toHaveText("생후 10일");
+    await page.locator(".photo-grid img").first().click();
+    const dlg = page.getByRole("dialog", { name: "사진 상세" });
+    await dlg.getByRole("button", { name: "✏️ 수정" }).click();
+    const edit = page.getByRole("dialog", { name: "✏️ 사진 정보 수정" });
+    const field = edit.getByLabel("촬영 시각");
+    await expect(field).not.toHaveValue("");                      // 기존 값이 채워져 있다
+    const target = daysAgo(7);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    await field.fill(`${ymd(target)}T${pad(target.getHours())}:${pad(target.getMinutes())}`);
+    await expect(edit.getByText("👶 생후 3일", { exact: false })).toBeVisible();   // 저장 전 미리보기
+    await edit.getByRole("button", { name: "저장", exact: true }).click();
+    await expect(edit).not.toBeVisible();
+    // DB 에는 captured_at 으로 간다
+    const patch = await page.evaluate(() => (window as any).__E2E.calls.filter((c: any) => c.op === "update" && c.t === "media").pop()?.patch);
+    expect(typeof patch.captured_at).toBe("string");
+    expect(patch.captured_at.slice(0, 10)).toBe(ymd(target));
+    // 화면 갱신은 Realtime 이 해준다 (목에는 Realtime 이 없어 여기서는 DB 패치까지만 본다)
+    await expect(dlg).toBeVisible();
+  });
+
+  test("10) 미래 시각은 막는다", async ({ page }) => {
+    await open(page, { role: "admin", birthDate: ymd(daysAgo(2)), photos: 1, privatePhotos: 0 }, "#/gallery");
+    await page.locator(".photo-grid img").first().click();
+    await page.getByRole("dialog", { name: "사진 상세" }).getByRole("button", { name: "✏️ 수정" }).click();
+    const edit = page.getByRole("dialog", { name: "✏️ 사진 정보 수정" });
+    const f = daysAgo(-3);
+    await edit.getByLabel("촬영 시각").fill(`${ymd(f)}T10:00`);
+    await edit.getByRole("button", { name: "저장", exact: true }).click();
+    await expect(page.getByText("촬영 시각이 미래예요", { exact: false })).toBeVisible();
+    await expect(edit).toBeVisible();
+    expect(await page.evaluate(() => (window as any).__E2E.calls.some((c: any) => c.op === "update" && c.t === "media"))).toBe(false);
+  });
+});
+
 test.describe("홈 · 오늘의 한 장", () => {
   test("6) 오늘 사진이 있으면 썸네일이, 누르면 그날 달력으로", async ({ page }) => {
     await open(page, { role: "admin", birthDate: ymd(daysAgo(3)), photos: 2, privatePhotos: 0 });

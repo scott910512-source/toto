@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=50"></script>
+  <script src="vendor/toto-core.js?v=51"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=50"></script>
+  <script src="vendor/toto-sql.js?v=51"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=50" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=51" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -504,7 +504,7 @@
   } = window.TotoCore;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v50";
+  const APP_VERSION = "v51";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -4641,7 +4641,9 @@
     const [place, setPlace] = useState("");
     const [vis, setVis] = useState("public");
     const [albumId, setAlbumId] = useState(null);
+    const [takenAt, setTakenAt] = useState("");   // 촬영 시각 — 날짜별 달력·생후 N일이 이걸 본다
     const [busy, setBusy] = useState(false);
+    const baby = useBaby();
 
     useEffect(() => {
       if (!open || !photo) return;
@@ -4649,6 +4651,7 @@
       setPeople(photo.people || []); setPersonInput(""); setPlace(photo.place || "");
       setVis(photo.vis === "private" ? "private" : "public");
       setAlbumId(photo.albumId || null);
+      setTakenAt(toLocalInput(photo.takenAt || photo.createdAt));
     }, [open, photo && photo.id]);
 
     const addPerson = () => {
@@ -4657,10 +4660,15 @@
       setPersonInput("");
     };
     const save = async () => {
+      // 비워 두면 원래 값 유지. 미래 시각은 오타로 보고 막는다.
+      const when = takenAt ? fromLocalInput(takenAt) : null;
+      if (when && isNaN(when.getTime())) { toast("촬영 시각을 확인해 주세요.", "error"); return; }
+      if (when && when.getTime() > Date.now() + 5 * 60000) { toast("촬영 시각이 미래예요. 날짜를 확인해 주세요.", "error"); return; }
       setBusy(true);
       try {
         await COL.photos().doc(photo.id).update({
           caption, category, people, place, placeLower: (place || "").toLowerCase(), vis, albumId,
+          ...(when ? { takenAt: when } : {}),
         });
         toast("사진 정보를 수정했어요.", "success");
         onClose();
@@ -4675,6 +4683,11 @@
           <AlbumPicker value={albumId} onChange={setAlbumId} />
           <ChipGroup label="카테고리" value={category} onChange={setCategory}
             options={[{ value: "ultrasound", label: "초음파" }, { value: "baby", label: "아기사진" }, { value: "milestone", label: "성장기록" }]} />
+          {/* 촬영 시각 — 날짜별 달력과 "생후 N일" 이 이 값으로 정해진다 */}
+          <DateTimeField value={takenAt} onChange={setTakenAt} label="촬영 시각" />
+          {takenAt && ageTag(baby, fromLocalInput(takenAt)) && (
+            <p className="text-[12px] text-violet-500 font-medium -mt-2">👶 {ageTag(baby, fromLocalInput(takenAt))} · 달력에서 이 날짜 칸에 들어가요</p>
+          )}
           <Field label="캡션"><input className={inputCls} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="사진 설명" /></Field>
           <div>
             <span className="block text-sm font-medium text-slate-600 dark:text-slate-300 mb-1.5">함께한 사람</span>
@@ -6777,7 +6790,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=50"></script>
+  <script src="vendor/app-compiled.js?v=51"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

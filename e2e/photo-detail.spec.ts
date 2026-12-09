@@ -50,7 +50,7 @@ test("3) 수정창도 전체화면 위에 열려 바로 입력할 수 있다", a
   await viewer.getByRole("button", { name: /수정/ }).click();
   const edit = page.getByRole("dialog", { name: /수정/ });
   await expect(edit).toBeVisible();
-  const box = edit.getByRole("textbox").first();
+  const box = edit.getByPlaceholder("사진 설명");   // 캡션 칸 (맨 위는 촬영 시각)
   await box.click({ timeout: 5_000 });       // 가려져 있으면 실패
   await box.fill("첫 초음파");
   await expect(box).toHaveValue("첫 초음파");

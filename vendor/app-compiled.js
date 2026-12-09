@@ -209,7 +209,7 @@ const {
 } = window.TotoCore;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v50";
+const APP_VERSION = "v51";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -6937,7 +6937,9 @@ const EditPhotoModal = ({
   const [place, setPlace] = useState("");
   const [vis, setVis] = useState("public");
   const [albumId, setAlbumId] = useState(null);
+  const [takenAt, setTakenAt] = useState(""); // 촬영 시각 — 날짜별 달력·생후 N일이 이걸 본다
   const [busy, setBusy] = useState(false);
+  const baby = useBaby();
   useEffect(() => {
     if (!open || !photo) return;
     setCaption(photo.caption || "");
@@ -6947,6 +6949,7 @@ const EditPhotoModal = ({
     setPlace(photo.place || "");
     setVis(photo.vis === "private" ? "private" : "public");
     setAlbumId(photo.albumId || null);
+    setTakenAt(toLocalInput(photo.takenAt || photo.createdAt));
   }, [open, photo && photo.id]);
   const addPerson = () => {
     const n = personInput.trim();
@@ -6954,6 +6957,16 @@ const EditPhotoModal = ({
     setPersonInput("");
   };
   const save = async () => {
+    // 비워 두면 원래 값 유지. 미래 시각은 오타로 보고 막는다.
+    const when = takenAt ? fromLocalInput(takenAt) : null;
+    if (when && isNaN(when.getTime())) {
+      toast("촬영 시각을 확인해 주세요.", "error");
+      return;
+    }
+    if (when && when.getTime() > Date.now() + 5 * 60000) {
+      toast("촬영 시각이 미래예요. 날짜를 확인해 주세요.", "error");
+      return;
+    }
     setBusy(true);
     try {
       await COL.photos().doc(photo.id).update({
@@ -6963,7 +6976,10 @@ const EditPhotoModal = ({
         place,
         placeLower: (place || "").toLowerCase(),
         vis,
-        albumId
+        albumId,
+        ...(when ? {
+          takenAt: when
+        } : {})
       });
       toast("사진 정보를 수정했어요.", "success");
       onClose();
@@ -7007,7 +7023,13 @@ const EditPhotoModal = ({
       value: "milestone",
       label: "성장기록"
     }]
-  }), /*#__PURE__*/React.createElement(Field, {
+  }), /*#__PURE__*/React.createElement(DateTimeField, {
+    value: takenAt,
+    onChange: setTakenAt,
+    label: "\uCD2C\uC601 \uC2DC\uAC01"
+  }), takenAt && ageTag(baby, fromLocalInput(takenAt)) && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-violet-500 font-medium -mt-2"
+  }, "\uD83D\uDC76 ", ageTag(baby, fromLocalInput(takenAt)), " \xB7 \uB2EC\uB825\uC5D0\uC11C \uC774 \uB0A0\uC9DC \uCE78\uC5D0 \uB4E4\uC5B4\uAC00\uC694"), /*#__PURE__*/React.createElement(Field, {
     label: "\uCEA1\uC158"
   }, /*#__PURE__*/React.createElement("input", {
     className: inputCls,
