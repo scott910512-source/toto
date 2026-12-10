@@ -14,7 +14,9 @@ Supabase 에는 미리보기(0.4 MB)·썸네일·기록만 남아 **무료로 2,
 
 보안: 서버는 또또 앱의 **로그인 토큰**(Supabase JWT)을 Supabase 에 물어 가족인지
 확인합니다. 새 비밀번호도, `service_role` 키도 없습니다. `anon` 키만 씁니다.
-가족이 아니면 올리지도 받지도 못하고, 삭제는 올린 사람 본인과 관리자만 됩니다.
+원본을 올리고 받는 건 **부모(관리자·부모 계정)만**, 그것도 그 사진을 앱에서 볼 수 있을 때만
+(사진의 공개 범위를 Supabase 가 그 사람 토큰으로 판정). 초대한 가족은 앱에서 미리보기로 봅니다.
+삭제는 올린 사람 본인과 관리자만, 같은 이름으로 덮어쓰기는 안 됩니다.
 주소는 **https** 만 허용합니다 (토큰이 평문으로 새지 않게).
 
 ---
@@ -46,7 +48,8 @@ docker compose up -d --build
 
 # 4) 확인
 curl http://localhost:8787/health
-#  → {"ok":true,"version":"1.0.0","used":0,"files":0,"free":1998765432832}
+#  → {"ok":true,"version":"1.1.0"}
+#    (사용량·여유 공간은 앱이 부모 계정 토큰을 붙여 물을 때만 나옵니다)
 ```
 
 Windows 에서 `git` 이 없으면 GitHub 에서 **Code → Download ZIP** 으로 받아
@@ -91,17 +94,79 @@ HA 의 Nginx Proxy Manager / Caddy 애드온에서 `photos.내아이디.duckdns.
    복사하고, 데스크탑에 같은 크기로 저장된 걸 확인한 뒤에만 Supabase 쪽을 지웁니다.
    미리보기는 그대로라 갤러리는 안 바뀝니다. 중간에 멈춰도 안전합니다.
 
-## 5. 꼭 해야 하는 것 — 두 번째 복사본
+## 5. 백업 — 데스크탑에 매일 쌓이게
 
-데스크탑 하드 하나에만 두면 그 디스크가 죽는 날 원본이 사라집니다. 다음 중 하나를 해 두세요.
+`.env` 에 백업 계정을 적어 두면 서버가 **매일 한 번**(기본 새벽 3시 30분) Supabase 에
+로그인해 기록과 사진을 이 컴퓨터로 내려받습니다. 켜 두기만 하면 손댈 일이 없습니다.
+
+### 폴더 모양 (`PHOTO_DIR` = 컨테이너 안의 `/data`)
+
+```
+/data/
+├─ <가족id>/2026/12/…_o.jpg          ← 데스크탑 원본 (앱이 올린 것, 이미 여기 있음)
+│                 …_o.jpg.meta.json   ← 누가 올렸는지 (삭제 권한 확인용)
+├─ mirror/<가족id>/2026/12/…         ← Supabase 파일 사본 (썸네일·미리보기·Supabase 원본)
+│                                       새 것만 받고, 이미 있으면 건너뜀. 절대 안 지움
+└─ backups/
+   ├─ 2026-12-10/
+   │   ├─ records.json  media.json  albums.json  family.json   ← DB 행 그대로
+   │   ├─ backup-2026-12-10.json   ← 앱 📥 가져오기 형식(v3). 사진 데이터는 비어 있음
+   │   └─ manifest.json            ← 개수 · 파일별 sha256 · 시작/끝 시각 · 서버 버전
+   ├─ 2026-12-11/ …
+   └─ last-run.json                ← 마지막 실행 결과 (껐다 켜도 남음)
+```
+
+- 날짜 폴더는 `KEEP_DAYS`(기본 30일)가 지나면 지웁니다. **미러와 원본은 지우지 않습니다**
+  (앱에서 지운 사진도 미러에는 남습니다 — 실수로 지운 사진을 되찾을 수 있게).
+- 파일 하나가 실패해도 백업은 끝까지 가고, 실패 수만 셉니다. 다음 날 다시 시도합니다.
+- 컴퓨터를 켠 지 2분 뒤 오늘 백업이 없으면 한 번 바로 돌립니다 (새벽에 꺼져 있었을 때).
+
+### 켜는 법
+
+1. 앱에서 **백업 전용 가족 계정**을 하나 만들고(초대 코드로 가입) 관리자가 **승인**합니다.
+   역할은 **부모**로 — 그래야 👪 부모만 사진과 원본까지 담깁니다. (🔒 나만보기 사진은
+   올린 사람만 보므로 이 계정 백업에는 안 들어갑니다. 그것까지 원하면 관리자 계정을 쓰세요.)
+2. `.env` 에 적습니다.
+   ```
+   TOTO_BACKUP_EMAIL=backup@우리집.메일
+   TOTO_BACKUP_PASSWORD=그 계정 비밀번호
+   BACKUP_AT=03:30
+   KEEP_DAYS=30
+   BACKUP_TZ=Asia/Seoul
+   ```
+   이 비밀번호는 **이 컴퓨터의 `.env` 에만** 있습니다. 저장소(`.env` 는 커밋 안 됨)에도,
+   앱에도, `/health` 에도 나오지 않습니다. `service_role` 키는 여기서도 안 씁니다.
+3. `docker compose up -d` 로 다시 띄우면 로그에 `백업 켜짐 · 매일 03:30 …` 이 보입니다.
+   비워 두면 `백업 꺼짐` 이고 사진 저장은 그대로 됩니다.
+4. 앱의 저장 공간 화면(또는 `GET /backup/status`)에서 마지막 백업 시각·개수를 확인하고,
+   관리자는 **지금 백업**(`POST /backup/run`)을 누를 수 있습니다.
+
+### 되살리기
+
+- **기록·앨범·아기 정보**: 앱 → 더보기 → 💾 데이터 백업 → **📥 가져오기** 에
+  `backups/날짜/backup-날짜.json` 을 넣습니다. 앱이 손으로 내보낸 백업과 같은 형식(v3)이라
+  그대로 들어갑니다. 이 파일엔 사진 데이터가 없어서 가져오기는 사진을 "원본 없는 N장
+  건너뜀" 으로 넘깁니다.
+- **사진**: 파일은 이미 이 컴퓨터에 있습니다 — 원본은 `/data/<가족id>/…`, Supabase 에 있던
+  미리보기·썸네일·원본은 `/data/mirror/<가족id>/…`. 필요한 사진을 앱의 **사진 올리기**로
+  다시 올리거나, Supabase 프로젝트를 통째로 새로 만들 땐 `mirror/` 를 Storage 의
+  `family-media` 버킷에 같은 경로로 올리고 `media.json` 행을 되넣으면 예전 그대로 연결됩니다.
+- `manifest.json` 의 sha256 으로 파일이 망가지지 않았는지 확인할 수 있습니다
+  (`sha256sum records.json`).
+
+## 6. 꼭 해야 하는 것 — 두 번째 복사본
+
+데스크탑 하드 하나에만 두면 그 디스크가 죽는 날 원본·미러·백업이 함께 사라집니다.
+**`/data` 폴더 전체**(원본 + `mirror/` + `backups/`)를 다른 디스크로 복사해 두세요.
 
 - **외장하드 미러링** (가장 쉬움)
   - Windows 작업 스케줄러에 매주: `robocopy D:\또또사진 E:\또또사진백업 /MIR /R:1 /W:1`
   - 리눅스 cron 에 매주: `rsync -a --delete /mnt/hdd/toto/ /mnt/usb/toto-backup/`
-- Supabase 쪽 미리보기·기록은 지금처럼 GitHub Actions 가 매일 백업합니다 (`docs/백업.md`).
-  데스크탑 원본은 그 백업에 **안 들어갑니다** — 백업 파일에는 미리보기가 대신 담깁니다.
+  - 새벽 백업이 끝난 뒤(예: 05:00)에 돌리면 그날 백업까지 함께 복사됩니다.
+- GitHub Actions 의 암호화 백업(90일, `docs/백업.md`)은 **집 밖 사본**으로 그대로 둡니다.
+  데스크탑 원본은 그 백업에 **안 들어갑니다** — 거기엔 미리보기가 대신 담깁니다.
 
-## 6. 자주 묻는 것
+## 7. 자주 묻는 것
 
 - **얼마나 들어가나?** 하드 여유 공간만큼. 더보기 → 저장 공간에 "여유 N TB" 로 보입니다.
 - **집 인터넷이 느리면?** 업로드는 폰 → 데스크탑으로 원본 3~4 MB 가 올라갑니다. 보통 가정
@@ -113,18 +178,46 @@ HA 의 Nginx Proxy Manager / Caddy 애드온에서 `photos.내아이디.duckdns.
 - **사진을 지우면?** 앱에서 지울 때 데스크탑에도 지우라고 보냅니다. 데스크탑이 꺼져 있었으면
   그 파일만 남는데(사진은 지워짐), 하드 용량만 조금 먹을 뿐 밖에서 보이지는 않습니다.
 
-## 7. 서버 명세 (개발용)
+## 8. 서버 명세 (개발용)
+
+"부모" = `role in (admin, parent)`. 초대 가족(`family`, `gallery_only`)은 `/o/…` 와 백업 API 모두 403.
 
 | 요청 | 인증 | 설명 |
 |---|---|---|
-| `GET /health` | 없음 | `{ok, version, used, files, free}` |
-| `PUT /o/<family>/<yyyy>/<mm>/<file>` | Bearer 토큰 | 본문을 그대로 저장 (임시 파일 → 이름 바꾸기). 201 `{ok,bytes}` |
-| `GET` / `HEAD` 같은 경로 | Bearer | 파일 / 크기만 |
-| `DELETE` 같은 경로 | Bearer | 올린 사람 또는 관리자 |
+| `GET /health` | 없음 / Bearer(선택) | 토큰 없음·부모 아님 → `{ok, version}`. 부모 토큰 → `{ok, version, used, files, free}` (원본만 셈) |
+| `PUT /o/<family>/<yyyy>/<mm>/<file>` | Bearer · 부모 | 임시 파일 → `link` 로 새 이름(덮어쓰기 없음). 201 `{ok,bytes}` · 409 이미 있음 · 415 형식 · 429 동시 업로드 초과(전체 4·한 사람 2) · 507 여유 < `MIN_FREE_MB`. 옆에 `<file>.meta.json` `{uid,at,bytes,mime}` |
+| `GET` / `HEAD` 같은 경로 | Bearer · 부모 | 그 키의 media 행(`storage_path = 'desk:'‖key` 또는 `= key`)이 **그 토큰으로** 보여야 함. 행이 아직 없으면 30분 안에 직접 올린 본인만 |
+| `DELETE` 같은 경로 | Bearer · 부모 | 관리자, 또는 `.meta.json` 의 올린 사람 본인. meta 없는 옛 파일은 관리자만 |
+| `GET /backup/status` | Bearer · 부모 | 아래 |
+| `POST /backup/run` | Bearer · 관리자 | 202 `{ok:true,started:true}` · 409 이미 도는 중 · 503 백업 꺼짐 |
+
+`GET /backup/status` 응답:
+```json
+{ "enabled": true, "running": false, "at": "03:30", "keepDays": 30,
+  "nextRunAt": "2026-12-10T18:30:00.000Z",
+  "lastRun": { "startedAt": "…", "finishedAt": "…", "ok": true, "error": null,
+               "counts": { "records": 5, "media": 3, "albums": 1, "files": 8,
+                           "downloaded": 7, "skipped": 0, "failed": 1 },
+               "bytes": 123456 },
+  "ok": true, "counts": { … }, "bytes": 123456, "error": null }
+```
+`lastRun` 은 한 번도 안 돌았으면 `null`. 끝의 `ok·counts·bytes·error` 는 `lastRun` 과 같은 값
+(설계 문서 §5 의 평평한 모양). 꺼져 있으면 `enabled:false`, `reason`, `nextRunAt:null`.
+`counts.files` = 미러 대상 파일 수, `bytes` = 그 실행에서 쓴 JSON + 새로 받은 파일 바이트.
+파일 몇 개 실패는 `ok:true` + `failed>0`, 로그인·DB 읽기 실패는 `ok:false` + `error`.
 
 토큰 확인: `GET {SUPABASE_URL}/rest/v1/profiles?id=eq.<sub>` 를 **그 토큰으로** 호출 →
 RLS 가 본인 행만 돌려줌 → `approved` 이고 `family_id` 가 키의 첫 칸과 같아야 함. 5분 캐시.
-오류: 400 키 형식 · 401 로그인 · 403 다른 가족/권한 · 404 없음 · 413 `MAX_MB` 초과 · 507 디스크 가득.
+원본 열람: `GET /rest/v1/media?select=id,uploaded_by,vis&or=(storage_path.eq."desk:<key>",storage_path.eq."<key>")`
+를 그 토큰으로 — 결정은 (토큰, 키) 마다 허락 60초 · 거절 10초 캐시.
+경로 안전: 키 형식 검사, `%2f`·`\`·`..` 거절, `mirror/`·`backups/` 키 금지, 실제 경로(realpath)가
+`/data` 밖이면(심볼릭 링크) 거절.
+오류: 400 키 형식 · 401 로그인 · 403 다른 가족/권한 · 404 없음 · 409 이미 있음 · 413 `MAX_MB` 초과 ·
+415 형식 · 429 동시 업로드 · 507 디스크 가득.
+
+환경 변수: `SUPABASE_URL` `SUPABASE_ANON_KEY` `ALLOWED_ORIGINS` `MAX_MB`(100) `MIN_FREE_MB`(1024) `PORT`
+`DATA_DIR`(/data) · 백업 `TOTO_BACKUP_EMAIL` `TOTO_BACKUP_PASSWORD` `BACKUP_AT`(03:30) `KEEP_DAYS`(30)
+`BACKUP_TZ`(compose 기본 Asia/Seoul) `MEDIA_BUCKET`(family-media).
 
 테스트: `npm run test:desk` (가짜 Supabase 를 붙여 진짜 HTTP 로 두드린다).
 앱 쪽 로직은 `src/lib/deskStore.ts`, 화면 흐름은 `e2e/desk-store.spec.ts`.

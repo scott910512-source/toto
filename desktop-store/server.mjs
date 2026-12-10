@@ -2,26 +2,40 @@
    또또 데스크탑 저장소 — 사진 원본을 집 컴퓨터 하드디스크에 받아 두는 작은 서버
    ----------------------------------------------------------------------------
    · 의존성 없음 (Node 20+ 내장 모듈만). Docker 로 돌린다 (README.md).
-   · 누가 올리고 받을 수 있나: 또또 앱에 로그인한 가족뿐.
+   · 누가 올리고 받을 수 있나: 또또 앱에 로그인한 가족 중 부모(admin·parent)뿐.
        앱이 보내는 Supabase 로그인 토큰을 그대로 Supabase 에 물어 확인한다
        (profiles 를 그 토큰으로 조회 → RLS 가 본인 행만 돌려준다 → approved 여야 함).
        여기엔 service_role 키도, 새 비밀번호도 없다. anon 키만 쓴다.
    · 가족 격리: 키는 반드시 "<family_id>/…" 로 시작해야 한다 (Supabase 의
        005_storage_scope 와 같은 규칙).
    · 경로: PUT/GET/HEAD/DELETE /o/<family>/<yyyy>/<mm>/<file>   GET /health
-   · 저장은 임시 파일에 다 받은 뒤 이름을 바꾼다 (끊기면 반쪽짜리가 남지 않음).
-   · 삭제는 올린 사람 또는 관리자만. media 행이 이미 없으면(앱이 먼저 지움) 관리자만.
+           GET /backup/status (부모)   POST /backup/run (관리자)   — backup.mjs
+   · 원본(GET/HEAD)은 부모만, 그리고 그 키의 media 행이 **그 사람의 토큰으로** 보여야
+       한다 (= RLS 가 판정). 행이 아직 없으면(업로드 직후 크기 확인) 30분 안에 직접
+       올린 본인만.
+   · 올리기(PUT)는 부모만, 덮어쓰기 없음(409). 임시 파일에 다 받은 뒤 link 로 새 이름을
+       만든다 (끊기면 반쪽짜리가 남지 않고, 같은 이름이 있으면 실패). 올린 사람은 옆에
+       `<파일>.meta.json` 으로 적어 둔다 — 삭제 권한은 DB 행이 아니라 이 기록으로 판단.
+   · 삭제는 관리자, 또는 meta 의 올린 사람 본인. meta 없는 옛 파일은 관리자만.
+   · 심볼릭 링크로 /data 밖을 가리켜도 못 나가게 실제 경로(realpath)를 확인한다.
    ========================================================================== */
 import http from "node:http";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
+import { createBackup } from "./backup.mjs";
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*(\/[A-Za-z0-9][A-Za-z0-9_-]*)*\.[a-z0-9]{1,5}$/;
+const RESERVED_TOP = new Set(["mirror", "backups"]);   // /data 안의 백업 폴더 — 키로 못 쓴다
+const PARENT_ROLES = new Set(["admin", "parent"]);
+const isParent = (u) => !!u && PARENT_ROLES.has(u.role);
+const OWN_PUT_TTL = 30 * 60 * 1000;
+const META_SUFFIX = ".meta.json";
 const MIME = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", heic: "image/heic", heif: "image/heif", webp: "image/webp", gif: "image/gif", mp4: "video/mp4", mov: "video/quicktime" };
+const PUT_TYPES = new Set([...Object.values(MIME), "application/octet-stream"]);
 
 export function createServer(cfg) {
   const dataDir = path.resolve(cfg.dataDir);
@@ -29,17 +43,27 @@ export function createServer(cfg) {
   const anonKey = cfg.anonKey;
   const origins = new Set((cfg.allowedOrigins || []).map((s) => s.trim()).filter(Boolean));
   const maxBytes = Math.max(1, Number(cfg.maxMb || 100)) * 1024 * 1024;
+  const minFree = Math.max(0, Number(cfg.minFreeMb ?? 1024)) * 1024 * 1024;
+  const maxPuts = Math.max(1, Number(cfg.maxPuts || 4));
+  const maxPutsPerUser = Math.max(1, Number(cfg.maxPutsPerUser || 2));
   const doFetch = cfg.fetchFn || ((...a) => fetch(...a));
   const log = cfg.log || ((...a) => console.log(new Date().toISOString(), ...a));
+  const statfs = cfg.statfsFn || ((p) => fsp.statfs(p));
   if (!supabaseUrl || !anonKey) throw new Error("SUPABASE_URL 과 SUPABASE_ANON_KEY 가 필요해요");
   fs.mkdirSync(dataDir, { recursive: true });
+  const realDataDir = fs.realpathSync(dataDir);
+  const backup = createBackup({
+    dataDir, supabaseUrl, anonKey, fetchFn: doFetch, log, appVersion: `toto-desktop-store ${VERSION}`,
+    ...(cfg.backup || {}),
+  });
+  const tokenHash = (t) => crypto.createHash("sha256").update(t).digest("hex");
 
   /* ── 토큰 → 가족 확인 (5분 캐시) ─────────────────────────────────── */
   const who = new Map(); // tokenHash → { at, user }
   const WHO_TTL = 5 * 60 * 1000;
   async function identify(token) {
     if (!token) return null;
-    const h = crypto.createHash("sha256").update(token).digest("hex");
+    const h = tokenHash(token);
     const c = who.get(h);
     if (c && Date.now() - c.at < WHO_TTL) return c.user;
     let uid = null;
@@ -57,25 +81,72 @@ export function createServer(cfg) {
     const rows = await res.json().catch(() => []);
     const row = Array.isArray(rows) ? rows.find((r) => r && r.id === uid) : null;
     if (!row || !row.approved || row.disabled || !row.family_id) return null;
-    const user = { uid, familyId: String(row.family_id), role: String(row.role || ""), token };
+    const user = { uid, familyId: String(row.family_id), role: String(row.role || ""), token, th: h };
     who.set(h, { at: Date.now(), user });
     if (who.size > 500) { const k = who.keys().next().value; who.delete(k); }
     return user;
   }
 
-  /** 이 사진을 지워도 되나 — media 행의 uploaded_by 가 본인이거나 관리자 */
-  async function canDelete(user, key) {
-    if (user.role === "admin") return true;
-    const sp = encodeURIComponent("desk:" + key);
-    const res = await doFetch(`${supabaseUrl}/rest/v1/media?select=uploaded_by&storage_path=eq.${sp}`, {
-      headers: { apikey: anonKey, Authorization: `Bearer ${user.token}`, Accept: "application/json" },
-    });
-    if (!res.ok) return false;
-    const rows = await res.json().catch(() => []);
-    return Array.isArray(rows) && rows.length > 0 && rows.every((r) => r.uploaded_by === user.uid);
+  /* ── 올린 사람 기록 (<file>.meta.json) ──────────────────────────── */
+  const metaOf = (file) => file + META_SUFFIX;
+  async function readMeta(file) {
+    try {
+      const m = JSON.parse(await fsp.readFile(metaOf(file), "utf8"));
+      return m && typeof m.uid === "string" ? m : null;
+    } catch { return null; }
   }
 
-  /* ── 디스크 사용량 (60초 캐시) ───────────────────────────────────── */
+  /* ── 원본 열람 권한 ─────────────────────────────────────────────────
+     media 행을 사용자 토큰으로 조회 → 보이면 허락 (RLS 가 vis·가족·승인을 판정).
+     결정은 (토큰 해시, 키) 로 잠깐 캐시: 허락 60초, 거절 10초.
+     행이 없어도 30분 안에 본인이 PUT 한 키면 허락 (PUT → HEAD 크기 확인 → DB 기록). */
+  const ownPuts = new Map();   // uid\nkey → 시각
+  const decisions = new Map(); // th\nkey → { at, ok, ttl }
+  const dropDecisions = (key) => { for (const k of decisions.keys()) if (k.endsWith(`\n${key}`)) decisions.delete(k); };
+  const notePut = (user, key) => {
+    const t = Date.now();
+    ownPuts.set(`${user.uid}\n${key}`, t);
+    for (const [k, at] of ownPuts) { if (t - at > OWN_PUT_TTL || ownPuts.size > 5000) ownPuts.delete(k); else break; }
+    dropDecisions(key);
+  };
+  const forgetKey = (key) => {
+    dropDecisions(key);
+    for (const k of ownPuts.keys()) if (k.endsWith(`\n${key}`)) ownPuts.delete(k);
+  };
+  /** PostgREST or=() 안의 값은 큰따옴표로 감싼다 (: , . ( ) 가 예약 문자). 키는 KEY_RE 를 통과한 것뿐. */
+  const mediaFilter = (key) => encodeURIComponent(`(storage_path.eq."desk:${key}",storage_path.eq."${key}")`);
+  async function canReadOriginal(user, key, file) {
+    if (!isParent(user)) return false;
+    const at = ownPuts.get(`${user.uid}\n${key}`);
+    if (at && Date.now() - at < OWN_PUT_TTL) return true;
+    const ck = `${user.th}\n${key}`;
+    const c = decisions.get(ck);
+    if (c && Date.now() - c.at < c.ttl) return c.ok;
+    const res = await doFetch(`${supabaseUrl}/rest/v1/media?select=id,uploaded_by,vis&or=${mediaFilter(key)}`, {
+      headers: { apikey: anonKey, Authorization: `Bearer ${user.token}`, Accept: "application/json" },
+    });
+    if (!res.ok) return false;   // Supabase 오류는 캐시하지 않는다
+    const rows = await res.json().catch(() => null);
+    let ok = Array.isArray(rows) && rows.length > 0;
+    if (!ok) {
+      // 서버가 재시작돼 메모리 기록이 사라졌어도, 30분 안에 본인이 올린 파일이면 허락
+      const m = await readMeta(file);
+      if (m && m.uid === user.uid && Date.now() - Date.parse(m.at) < OWN_PUT_TTL) return true;
+    }
+    decisions.set(ck, { at: Date.now(), ok, ttl: ok ? 60_000 : 10_000 });
+    if (decisions.size > 2000) decisions.delete(decisions.keys().next().value);
+    return ok;
+  }
+
+  /** 지워도 되나 — 관리자, 또는 meta 에 적힌 올린 사람 본인. (DB 행은 위조될 수 있어 안 본다) */
+  async function canDelete(user, file) {
+    if (!isParent(user)) return false;
+    if (user.role === "admin") return true;
+    const m = await readMeta(file);
+    return !!m && m.uid === user.uid;
+  }
+
+  /* ── 디스크 사용량 (60초 캐시) — 원본만 센다 (meta·임시·백업·미러 제외) ── */
   let usage = { at: 0, used: 0, files: 0 };
   async function du(dir) {
     let used = 0, files = 0;
@@ -86,19 +157,27 @@ export function createServer(cfg) {
       try { ents = await fsp.readdir(d, { withFileTypes: true }); } catch { continue; }
       for (const e of ents) {
         const p = path.join(d, e.name);
-        if (e.isDirectory()) stack.push(p);
-        else if (e.isFile() && !e.name.endsWith(".part")) { try { used += (await fsp.stat(p)).size; files++; } catch { /* 지워진 파일 */ } }
+        if (e.isDirectory()) { if (!(d === dir && RESERVED_TOP.has(e.name))) stack.push(p); }
+        else if (e.isFile() && !e.name.endsWith(".part") && !e.name.endsWith(META_SUFFIX)) {
+          try { used += (await fsp.stat(p)).size; files++; } catch { /* 지워진 파일 */ }
+        }
       }
     }
     return { used, files };
   }
-  async function health() {
+  async function freeBytes() {
+    try { const s = await statfs(dataDir); return Number(s.bavail) * Number(s.bsize); } catch { return null; }
+  }
+  async function health(full) {
+    if (!full) return { ok: true, version: VERSION };
     if (Date.now() - usage.at > 60_000) { const r = await du(dataDir); usage = { at: Date.now(), ...r }; }
-    let free = null;
-    try { const s = await fsp.statfs(dataDir); free = Number(s.bavail) * Number(s.bsize); } catch { /* 지원 안 하면 생략 */ }
-    return { ok: true, version: VERSION, used: usage.used, files: usage.files, free };
+    return { ok: true, version: VERSION, used: usage.used, files: usage.files, free: await freeBytes() };
   }
   const bumpUsage = (delta, nfiles) => { usage.used = Math.max(0, usage.used + delta); usage.files = Math.max(0, usage.files + nfiles); };
+
+  /* ── 동시 업로드 제한 ─────────────────────────────────────────────── */
+  let putsAll = 0;
+  const putsBy = new Map();
 
   /* ── 요청 처리 ───────────────────────────────────────────────────── */
   const send = (res, status, body, headers = {}) => {
@@ -111,7 +190,7 @@ export function createServer(cfg) {
     if (o && (origins.has("*") || origins.has(o))) {
       res.setHeader("Access-Control-Allow-Origin", o);
       res.setHeader("Vary", "Origin");
-      res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, PUT, DELETE, OPTIONS");
+      res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, PUT, POST, DELETE, OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
       res.setHeader("Access-Control-Expose-Headers", "Content-Length");
       res.setHeader("Access-Control-Max-Age", "600");
@@ -120,11 +199,79 @@ export function createServer(cfg) {
     return !o; // Origin 없는 요청(curl, 백업 스크립트)은 통과
   };
   const safePath = (key) => {
-    if (!KEY_RE.test(key) || key.length > 200) return null;
+    if (typeof key !== "string" || key.length > 200 || !KEY_RE.test(key)) return null;
+    if (/%2f|%5c|\\|\.\./i.test(key) || key.endsWith(META_SUFFIX)) return null;   // 정규식이 막지만 한 번 더
+    if (RESERVED_TOP.has(key.split("/")[0])) return null;
     const p = path.resolve(dataDir, key);
     return p.startsWith(dataDir + path.sep) ? p : null;
   };
+  const insideData = (real) => real === realDataDir || real.startsWith(realDataDir + path.sep);
+  /** 이미 있는 가장 깊은 조상 폴더의 실제 경로가 /data 안인가 (심볼릭 링크 탈출 방지) */
+  async function realParentOk(file) {
+    let d = path.dirname(file);
+    for (;;) {
+      try { return insideData(await fsp.realpath(d)); }
+      catch (e) {
+        if (!e || e.code !== "ENOENT") return false;
+        const up = path.dirname(d);
+        if (up === d || !(up === dataDir || up.startsWith(dataDir + path.sep))) return false;
+        d = up;
+      }
+    }
+  }
   const bearer = (req) => { const a = req.headers.authorization || ""; return a.startsWith("Bearer ") ? a.slice(7).trim() : null; };
+
+  async function handlePut(req, res, user, key, file) {
+    const ext = key.split(".").pop();
+    const ctype = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (!MIME[ext] || (ctype && !PUT_TYPES.has(ctype) && !/^image\/[a-z0-9.+-]+$/.test(ctype))) return send(res, 415, { error: "unsupported type" });
+    const declared = Number(req.headers["content-length"] || 0);
+    if (declared > maxBytes) return send(res, 413, { error: "too large" });
+    if (minFree > 0) {
+      const free = await freeBytes();
+      if (free != null && free - declared < minFree) return send(res, 507, { error: "disk almost full" });
+    }
+    if (fs.existsSync(file)) return send(res, 409, { error: "exists" });
+    const mine = putsBy.get(user.uid) || 0;
+    if (putsAll >= maxPuts || mine >= maxPutsPerUser) return send(res, 429, { error: "too many uploads" }, { "Retry-After": "5" });
+    putsAll++; putsBy.set(user.uid, mine + 1);
+    const tmp = `${file}.${crypto.randomBytes(4).toString("hex")}.part`;
+    let n = 0, over = false, linked = false;
+    try {
+      await fsp.mkdir(path.dirname(file), { recursive: true });
+      if (!(await realParentOk(file))) return send(res, 400, { error: "bad key" });
+      await new Promise((ok, no) => {
+        const ws = fs.createWriteStream(tmp, { flags: "wx" });
+        req.on("data", (c) => { n += c.length; if (n > maxBytes && !over) { over = true; req.destroy(); } });
+        req.on("error", no); ws.on("error", no); ws.on("finish", ok);
+        req.pipe(ws);
+      });
+      if (over) throw Object.assign(new Error("too large"), { status: 413 });
+      await fsp.link(tmp, file);   // 같은 이름이 있으면 EEXIST — 덮어쓰지 않는다
+      linked = true;
+      await fsp.rm(tmp, { force: true });
+      const meta = { uid: user.uid, at: new Date().toISOString(), bytes: n, mime: MIME[ext] };
+      const mtmp = `${metaOf(file)}.${crypto.randomBytes(4).toString("hex")}.part`;
+      await fsp.writeFile(mtmp, JSON.stringify(meta));
+      await fsp.rename(mtmp, metaOf(file));
+      bumpUsage(n, 1);
+      notePut(user, key);
+      log("PUT", key, n, user.uid.slice(0, 8));
+      return send(res, 201, { ok: true, bytes: n });
+    } catch (e) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      if (linked) { bumpUsage(n, 1); notePut(user, key); log("PUT meta 실패", key, e && e.message); return send(res, 201, { ok: true, bytes: n }); }
+      if (e && e.code === "EEXIST") return send(res, 409, { error: "exists" });
+      if (e && e.code === "ENOSPC") return send(res, 507, { error: "disk full" });
+      if (e && e.status === 413) return send(res, 413, { error: "too large" });
+      log("PUT 실패", key, e && e.message);
+      return send(res, 500, { error: "write failed" });
+    } finally {
+      putsAll--;
+      const m = (putsBy.get(user.uid) || 1) - 1;
+      if (m > 0) putsBy.set(user.uid, m); else putsBy.delete(user.uid);
+    }
+  }
 
   async function handle(req, res) {
     const allowed = cors(req, res);
@@ -133,50 +280,48 @@ export function createServer(cfg) {
     const url = new URL(req.url, "http://x");
 
     if (url.pathname === "/health" && (req.method === "GET" || req.method === "HEAD")) {
-      return send(res, 200, await health());
+      // 토큰 없이는 살아 있는지만. 사용량·여유 공간은 부모 토큰이 있을 때만. 백업 계정 정보는 절대 안 넣는다.
+      const t = bearer(req);
+      const u = t ? await identify(t).catch(() => null) : null;
+      return send(res, 200, await health(isParent(u)));
     }
+
+    if (url.pathname === "/backup/status" || url.pathname === "/backup/run") {
+      const isRun = url.pathname === "/backup/run";
+      if (req.method !== (isRun ? "POST" : "GET")) return send(res, 405, { error: "method not allowed" });
+      const user = await identify(bearer(req));
+      if (!user) return send(res, 401, { error: "login required" });
+      if (isRun ? user.role !== "admin" : !isParent(user)) return send(res, 403, { error: "not allowed" });
+      if (!isRun) return send(res, 200, backup.status());
+      if (!backup.enabled) return send(res, 503, { error: "backup disabled" });
+      const r = backup.run();
+      if (!r.started) return send(res, 409, { error: "already running" });
+      log("백업 요청", user.uid.slice(0, 8));
+      return send(res, 202, { ok: true, started: true });
+    }
+
     if (!url.pathname.startsWith("/o/")) return send(res, 404, { error: "not found" });
 
-    const key = decodeURIComponent(url.pathname.slice(3));
+    let key;
+    try { key = decodeURIComponent(url.pathname.slice(3)); } catch { return send(res, 400, { error: "bad key" }); }
     const file = safePath(key);
     if (!file) return send(res, 400, { error: "bad key" });
 
     const user = await identify(bearer(req));
     if (!user) return send(res, 401, { error: "login required" });
     if (!key.startsWith(user.familyId + "/")) return send(res, 403, { error: "not your family" });
+    if (!isParent(user)) return send(res, 403, { error: "parents only" });
+    if (!(await realParentOk(file))) return send(res, 400, { error: "bad key" });
 
-    if (req.method === "PUT") {
-      const declared = Number(req.headers["content-length"] || 0);
-      if (declared > maxBytes) return send(res, 413, { error: "too large" });
-      await fsp.mkdir(path.dirname(file), { recursive: true });
-      const tmp = `${file}.${crypto.randomBytes(4).toString("hex")}.part`;
-      let n = 0, over = false;
-      try {
-        await new Promise((ok, no) => {
-          const ws = fs.createWriteStream(tmp, { flags: "wx" });
-          req.on("data", (c) => { n += c.length; if (n > maxBytes && !over) { over = true; req.destroy(); } });
-          req.on("error", no); ws.on("error", no); ws.on("finish", ok);
-          req.pipe(ws);
-        });
-        if (over) throw Object.assign(new Error("too large"), { status: 413 });
-        let before = 0;
-        try { before = (await fsp.stat(file)).size; } catch { /* 새 파일 */ }
-        await fsp.rename(tmp, file);
-        bumpUsage(n - before, before ? 0 : 1);
-        log("PUT", key, n, user.uid.slice(0, 8));
-        return send(res, 201, { ok: true, bytes: n });
-      } catch (e) {
-        await fsp.rm(tmp, { force: true }).catch(() => {});
-        if (e && e.code === "ENOSPC") return send(res, 507, { error: "disk full" });
-        if (e && e.status === 413) return send(res, 413, { error: "too large" });
-        log("PUT 실패", key, e && e.message);
-        return send(res, 500, { error: "write failed" });
-      }
-    }
+    if (req.method === "PUT") return handlePut(req, res, user, key, file);
 
     if (req.method === "GET" || req.method === "HEAD") {
+      if (!(await canReadOriginal(user, key, file))) return send(res, 403, { error: "not visible" });
       let st;
-      try { st = await fsp.stat(file); } catch { return send(res, 404, { error: "no such photo" }); }
+      try {
+        if (!insideData(await fsp.realpath(file))) return send(res, 404, { error: "no such photo" });
+        st = await fsp.stat(file);
+      } catch { return send(res, 404, { error: "no such photo" }); }
       if (!st.isFile()) return send(res, 404, { error: "no such photo" });
       const ext = key.split(".").pop();
       res.writeHead(200, {
@@ -189,11 +334,14 @@ export function createServer(cfg) {
     }
 
     if (req.method === "DELETE") {
-      if (!(await canDelete(user, key))) return send(res, 403, { error: "not yours" });
+      if (!(await canDelete(user, file))) return send(res, 403, { error: "not yours" });
       let st = null;
-      try { st = await fsp.stat(file); } catch { return send(res, 404, { error: "no such photo" }); }
+      try { st = await fsp.lstat(file); } catch { return send(res, 404, { error: "no such photo" }); }
+      if (!st.isFile()) return send(res, 404, { error: "no such photo" });
       await fsp.unlink(file);
+      await fsp.rm(metaOf(file), { force: true }).catch(() => {});
       bumpUsage(-st.size, -1);
+      forgetKey(key);
       log("DELETE", key, user.uid.slice(0, 8));
       return send(res, 200, { ok: true });
     }
@@ -205,6 +353,8 @@ export function createServer(cfg) {
     handle(req, res).catch((e) => { log("오류", e && e.message); if (!res.headersSent) send(res, 500, { error: "server error" }); else res.destroy(); });
   });
   server.requestTimeout = 10 * 60 * 1000;   // 큰 원본을 느린 회선으로 올릴 수 있게
+  server.backup = backup;
+  server.on("close", () => backup.stop());
   return server;
 }
 
@@ -217,9 +367,20 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
     anonKey: env.SUPABASE_ANON_KEY,
     allowedOrigins: (env.ALLOWED_ORIGINS || "https://scott910512-source.github.io").split(","),
     maxMb: env.MAX_MB || 100,
+    minFreeMb: env.MIN_FREE_MB ?? 1024,
+    backup: {
+      email: env.TOTO_BACKUP_EMAIL, password: env.TOTO_BACKUP_PASSWORD,
+      at: env.BACKUP_AT || "03:30", keepDays: env.KEEP_DAYS || 30, tz: env.BACKUP_TZ || undefined,
+      bucket: env.MEDIA_BUCKET || "family-media",
+    },
   });
   const port = Number(env.PORT || 8787);
-  server.listen(port, () => console.log(`또또 데스크탑 저장소 v${VERSION} · 포트 ${port} · 폴더 ${env.DATA_DIR || "/data"}`));
+  server.listen(port, () => {
+    console.log(`또또 데스크탑 저장소 v${VERSION} · 포트 ${port} · 폴더 ${env.DATA_DIR || "/data"}`);
+    const b = server.backup.status();
+    console.log(b.enabled ? `백업 켜짐 · 매일 ${b.at} · ${b.keepDays}일 보관 · 다음 ${b.nextRunAt}` : "백업 꺼짐 (TOTO_BACKUP_EMAIL/PASSWORD 없음)");
+    server.backup.start();
+  });
   const stop = () => server.close(() => process.exit(0));
   process.on("SIGTERM", stop); process.on("SIGINT", stop);
 }
