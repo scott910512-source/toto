@@ -34,8 +34,13 @@ import { canSeePhoto, canSeeLetter, likeCountOf, likedByMe } from "@/lib/visibil
 import { MEDALS, medalStats, earnedMedals, medalProgress } from "@/lib/medals";
 import { tempStage, fhrCheck, crlGuide, roleLabel, ROLE_LABEL } from "@/lib/guides";
 import { createDbHealth, isAuthExpired } from "@/lib/dbHealth";
-import { daysOld, ageTag, stampText, photoDay, groupByDay, monthGrid, shiftMonth, WEEKDAYS_KO } from "@/lib/photoCalendar";
-import { isDeskPath, deskKey, normalizeDeskUrl, createDeskClient, estimateUsage, fmtBytes, SUPABASE_FREE_BYTES, DESK_PREFIX, isValidDeskKey } from "@/lib/deskStore";
+import { daysOld, ageTag, stampText, photoDay, groupByDay, monthGrid, shiftMonth, WEEKDAYS_KO, dayTitle, daySections } from "@/lib/photoCalendar";
+import {
+  isDeskPath, deskKey, normalizeDeskUrl, createDeskClient, estimateUsage, fmtBytes, SUPABASE_FREE_BYTES, DESK_PREFIX, isValidDeskKey,
+  fmtBackupCounts, DESK_TRUST_KEY, deskOrigin, isTrustedDesk, deskHost,
+} from "@/lib/deskStore";
+import * as Album from "@/lib/album";
+import { escapeHtml, safeImgSrc, maskEmail } from "@/lib/html";
 
 export const TotoCore = {
   // 날짜·시간
@@ -65,9 +70,14 @@ export const TotoCore = {
   // DB 연결 상태 ("불러오지 못함" 을 "없음" 으로 보이지 않게)
   createDbHealth, isAuthExpired,
   // 날짜별 사진 · 생후 N일 · 달력
-  daysOld, ageTag, stampText, photoDay, groupByDay, monthGrid, shiftMonth, WEEKDAYS_KO,
+  daysOld, ageTag, stampText, photoDay, groupByDay, monthGrid, shiftMonth, WEEKDAYS_KO, dayTitle, daySections,
   // 데스크탑 저장소 (사진 원본을 집 컴퓨터 하드에)
   isDeskPath, deskKey, normalizeDeskUrl, createDeskClient, estimateUsage, fmtBytes, SUPABASE_FREE_BYTES, DESK_PREFIX, isValidDeskKey,
+  fmtBackupCounts, DESK_TRUST_KEY, deskOrigin, isTrustedDesk, deskHost,
+  // 앨범 1차 — 역할·공개범위·크기 제한·태그·초대 (docs/앨범-설계.md §4)
+  Album,
+  // 인쇄 창처럼 HTML 을 직접 만드는 자리의 이스케이프
+  escapeHtml, safeImgSrc, maskEmail,
 } as const;
 
 declare global {

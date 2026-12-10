@@ -214,8 +214,20 @@ const {
   fmtBytes,
   SUPABASE_FREE_BYTES,
   DESK_PREFIX,
-  isValidDeskKey
+  isValidDeskKey,
+  fmtBackupCounts,
+  DESK_TRUST_KEY,
+  deskOrigin,
+  isTrustedDesk,
+  deskHost,
+  dayTitle,
+  daySections,
+  escapeHtml,
+  safeImgSrc,
+  maskEmail
 } = window.TotoCore;
+/* 앨범 1차 규칙 (역할·공개범위·크기 제한·태그·초대) — src/lib/album.ts */
+const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
 const APP_VERSION = "v52";
@@ -373,6 +385,19 @@ const recoveryFromUrl = (() => {
 })();
 if (recoveryFromUrl) history.replaceState(null, "", location.pathname + location.search + "#/more");
 
+/* 초대 링크(앱 주소?invite=CODE)로 들어왔으면 코드를 기억하고 주소에서 지운다.
+   모양(영문 대문자·숫자 4~12자)이 맞을 때만 쓴다. 가입 화면이 이 값을 채운다. */
+const inviteFromUrl = (() => {
+  try {
+    if (!/[?&]invite=/.test(location.search)) return null;
+    const code = AL.inviteFromSearch(location.search);
+    history.replaceState(null, "", location.pathname + AL.stripInvite(location.search) + location.hash);
+    return code;
+  } catch (e) {
+    return null;
+  }
+})();
+
 /* 예전 버전이 localStorage 에 평문으로 남긴 비밀번호를 제거한다.
    (앱을 열 때마다 확인해서, 구버전을 쓰다 온 기기도 즉시 정리되게 한다) */
 const purgeLegacyCredentials = () => {
@@ -437,6 +462,54 @@ const useOnline = () => {
     };
   }, []);
   return on;
+};
+
+/* ── 앨범 1차가 DB 에 있나 (album_features RPC = 006 마이그레이션) ─────────
+   있을 때만 새 공개 범위(👪 부모만)·태그·영상 길이·초대 만료를 쓴다. 없으면
+   예전과 똑같이 동작한다 — 운영 DB 는 사람이 SQL 을 붙여넣을 때만 바뀐다.
+   한 번 묻고 기억한다. DB 수정 카드는 refresh 로 다시 묻는다. */
+const albumFeat = (() => {
+  let ready = false,
+    asked = null;
+  const subs = new Set();
+  const set = v => {
+    if (v !== ready) {
+      ready = v;
+      subs.forEach(f => f());
+    }
+  };
+  const probe = (refresh = false) => {
+    if (!sb) return Promise.resolve(false);
+    if (asked && !refresh) return asked;
+    asked = Promise.resolve().then(() => sb.rpc("album_features")).then(res => AL.albumReadyFrom(res), () => false).then(v => {
+      set(v);
+      return v;
+    });
+    return asked;
+  };
+  return {
+    probe,
+    get: () => ready,
+    subscribe: f => {
+      subs.add(f);
+      return () => subs.delete(f);
+    }
+  };
+})();
+const useAlbumReady = () => {
+  const v = React.useSyncExternalStore(albumFeat.subscribe, albumFeat.get);
+  useEffect(() => {
+    albumFeat.probe();
+  }, []);
+  return v;
+};
+/* 부모(엄마·아빠 = admin·parent)인가. 화면은 예전 등급 이름을 쓰므로 판단은 src 한 벌 */
+const useIsParent = () => {
+  const {
+    profile,
+    isAdmin
+  } = useAuth();
+  return AL.isParent(profile, isAdmin);
 };
 const signOutApp = async () => {
   purgeLegacyCredentials();
@@ -774,6 +847,11 @@ const AuthProvider = ({
   const toast = useToast();
   // 재설정 링크로 들어왔으면 로그인되는 대로 "새 비밀번호" 창을 띄운다
   const [recovery, setRecovery] = useState(!!(recoveryFromUrl && recoveryFromUrl.kind === "token"));
+  const [recoveryEmail, setRecoveryEmail] = useState(null); // 재설정 링크가 가리키는 계정 (창 제목에 가려서 보여준다)
+  /* 링크의 세션으로 바꾼 뒤에만 창을 연다 — 다른 계정이 로그인된 기기에서 확인을
+     기다리는 동안 그 창이 지금 계정의 비밀번호를 바꾸게 열려 있으면 안 된다 */
+  const [recoveryArmed, setRecoveryArmed] = useState(false);
+  const confirm = useConfirm();
   useEffect(() => {
     if (!recoveryFromUrl) return;
     if (recoveryFromUrl.kind === "error") {
@@ -782,24 +860,64 @@ const AuthProvider = ({
       });
       return;
     }
-    sb.auth.setSession({
-      access_token: recoveryFromUrl.access_token,
-      refresh_token: recoveryFromUrl.refresh_token
-    }).then(({
-      error
-    }) => {
-      if (error) throw error;
-    }).catch(e => {
-      setRecovery(false);
-      toast("재설정 링크로 로그인하지 못했어요: " + errMsg(e), "error", {
-        ms: 8000
-      });
-    });
+    /* 링크 위조 방지: 이 기기에 다른 사람이 로그인해 있으면, 링크가 어느 계정의
+       것인지 먼저 보여주고 묻는다. 남이 만든 링크로 내 기기가 그 사람 계정에
+       조용히 로그인되면 내가 올린 사진이 그 사람 가족으로 갈 수 있다.
+       계정 확인(getUser)은 세션을 바꾸기 전에 토큰만으로 한다. */
+    (async () => {
+      try {
+        let who = null;
+        try {
+          const {
+            data: gu,
+            error: guErr
+          } = await sb.auth.getUser(recoveryFromUrl.access_token);
+          if (!guErr && gu && gu.user) who = gu.user;
+        } catch (e) {
+          who = null;
+        }
+        const {
+          data: cur
+        } = await sb.auth.getSession();
+        const curUser = cur && cur.session && cur.session.user;
+        if (curUser && (!who || who.id !== curUser.id)) {
+          const ok = await confirm(`이 기기에는 ${curUser.email || "다른 계정"} 으로 로그인돼 있어요.\n재설정 링크는 ${who && who.email ? who.email : "알 수 없는"} 계정의 것이에요.\n\n그 계정으로 바꿔 새 비밀번호를 정할까요? 내가 보낸 재설정 메일이 아니면 '취소' 를 누르세요.`, {
+            title: "다른 계정의 재설정 링크",
+            ok: "그 계정으로 바꾸기",
+            variant: "primary"
+          });
+          if (!ok) {
+            setRecovery(false);
+            toast("재설정 링크를 쓰지 않았어요. 지금 계정 그대로예요.", "info", {
+              ms: 6000
+            });
+            return;
+          }
+        }
+        setRecoveryEmail(who && who.email || null);
+        const {
+          error
+        } = await sb.auth.setSession({
+          access_token: recoveryFromUrl.access_token,
+          refresh_token: recoveryFromUrl.refresh_token
+        });
+        if (error) throw error;
+        setRecoveryArmed(true);
+      } catch (e) {
+        setRecovery(false);
+        toast("재설정 링크로 로그인하지 못했어요: " + errMsg(e), "error", {
+          ms: 8000
+        });
+      }
+    })();
     // 자동 감지를 켠 환경(다른 흐름)에서도 같은 창이 뜨게 이벤트도 듣는다
     const {
       data: sub
     } = sb.auth.onAuthStateChange(ev => {
-      if (ev === "PASSWORD_RECOVERY") setRecovery(true);
+      if (ev === "PASSWORD_RECOVERY") {
+        setRecovery(true);
+        setRecoveryArmed(true);
+      }
     });
     return () => {
       try {
@@ -854,9 +972,10 @@ const AuthProvider = ({
       adminMismatch
     }
   }, children, /*#__PURE__*/React.createElement(PasswordModal, {
-    open: recovery && !!user,
+    open: recovery && recoveryArmed && !!user,
     onClose: () => setRecovery(false),
-    recovery: true
+    recovery: true,
+    recoveryEmail: recoveryEmail
   }));
 };
 
@@ -940,15 +1059,98 @@ const deskClientFor = url => {
   }
   return deskClients.get(u);
 };
+/* 이 기기가 확인한 데스크탑 주소(출처)만 믿는다.
+   데스크탑 주소는 가족 설정(families.baby)에 있어서, 누가 그 값을 바꾸면(가져오기
+   파일·DB) 앱이 로그인 토큰을 엉뚱한 서버로 보낼 수 있다. 그래서 주소가 이 기기에서
+   확인한 것과 다르면 한 번 묻고, 확인 전에는 데스크탑을 끈 것처럼 동작한다
+   (업로드는 Supabase 로, 다운로드는 미리보기로). 관리자가 저장 공간 화면에서
+   주소를 넣은 것은 확인한 것으로 본다. 판단은 src/lib/deskStore.ts. */
+const deskTrust = (() => {
+  const read = () => {
+    try {
+      return localStorage.getItem(DESK_TRUST_KEY) || null;
+    } catch (e) {
+      return null;
+    }
+  };
+  let cur = read();
+  const subs = new Set();
+  let declined = null; // 이번에 "아니요" 한 출처 — 다시 묻지 않는다
+  return {
+    get: () => cur,
+    /* 다시 그리기용 — 믿는 출처나 "아니요" 가 바뀌면 값이 바뀐다 */
+    snap: () => `${cur || ""}|${declined || ""}`,
+    subscribe: f => {
+      subs.add(f);
+      return () => subs.delete(f);
+    },
+    trust: url => {
+      const o = deskOrigin(url);
+      if (!o) return;
+      try {
+        localStorage.setItem(DESK_TRUST_KEY, o);
+      } catch (e) {/* 저장 못 해도 이번엔 믿는다 */}
+      cur = o;
+      declined = null;
+      subs.forEach(f => f());
+    },
+    decline: url => {
+      declined = deskOrigin(url);
+      subs.forEach(f => f());
+    },
+    declined: url => !!declined && declined === deskOrigin(url)
+  };
+})();
+const useDeskTrusted = () => {
+  React.useSyncExternalStore(deskTrust.subscribe, deskTrust.snap);
+  return deskTrust.get();
+};
 const useDesk = () => {
   const baby = useBaby();
   const cfg = baby && baby.desk || {};
-  const client = useMemo(() => deskClientFor(cfg.url), [cfg.url]);
+  const trustedOrigin = useDeskTrusted();
+  const trusted = isTrustedDesk(cfg.url, trustedOrigin);
+  // 초대 가족(family·gallery_only)은 원본·백업을 못 받는다(서버가 403) — 아예 부르지 않는다
+  const parent = useIsParent();
+  const client = useMemo(() => trusted && parent ? deskClientFor(cfg.url) : null, [cfg.url, trusted, parent]);
   return {
     url: cfg.url || "",
     enabled: !!(cfg.enabled && client),
-    client
+    client,
+    trusted,
+    untrusted: !!(cfg.url && deskOrigin(cfg.url) && !trusted)
   };
+};
+
+/* 주소가 바뀌었으면 한 번 묻는다 — 확인하기 전에는 토큰을 보내지 않는다 */
+const DeskTrustPrompt = () => {
+  const baby = useBaby();
+  const url = baby && baby.desk && baby.desk.url || "";
+  const trustedOrigin = useDeskTrusted();
+  const parent = useIsParent();
+  const need = parent && !!deskOrigin(url) && !isTrustedDesk(url, trustedOrigin) && !deskTrust.declined(url);
+  return /*#__PURE__*/React.createElement(Modal, {
+    open: need,
+    onClose: () => deskTrust.decline(url),
+    title: "\uD83D\uDCBE \uB370\uC2A4\uD06C\uD0D1 \uC800\uC7A5\uC18C \uD655\uC778"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "space-y-4"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-700 dark:text-slate-200 leading-relaxed"
+  }, "\uB370\uC2A4\uD06C\uD0D1 \uC800\uC7A5\uC18C \uC8FC\uC18C\uAC00 ", /*#__PURE__*/React.createElement("b", {
+    className: "break-all"
+  }, deskHost(url)), " \uB85C \uBC14\uB00C\uC5C8\uC5B4\uC694. \uC774 \uC8FC\uC18C\uB85C \uB85C\uADF8\uC778 \uC815\uBCF4\uB97C \uBCF4\uB0BC\uAE4C\uC694?"), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400 leading-relaxed"
+  }, "\uC6B0\uB9AC \uC9D1 \uB370\uC2A4\uD06C\uD0D1 \uC8FC\uC18C\uAC00 \uB9DE\uC744 \uB54C\uB9CC \uB20C\uB7EC \uC8FC\uC138\uC694. \uC544\uB2C8\uBA74 \uB370\uC2A4\uD06C\uD0D1\uC744 \uC4F0\uC9C0 \uC54A\uACE0 \uC0AC\uC9C4\uC740 Supabase \uC5D0 \uC62C\uB77C\uAC00\uC694."), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "flex-1",
+    onClick: () => deskTrust.decline(url)
+  }, "\uC544\uB2C8\uC694"), /*#__PURE__*/React.createElement(Btn, {
+    className: "flex-1",
+    onClick: () => deskTrust.trust(url)
+  }, "\uB124, \uC6B0\uB9AC \uC9D1\uC774\uC5D0\uC694"))));
 };
 
 /* 나이·주수 계산은 vendor/toto-core.js 한 벌만 쓴다.
@@ -1035,11 +1237,12 @@ const updateRecordAt = (id, date) => COL.records().doc(id).update({
    ======================================================================== */
 const Login = () => {
   const toast = useToast();
-  const [mode, setMode] = useState("login"); // login | signup
+  // 초대 링크로 왔으면 가입 화면에 코드를 채워 연다
+  const [mode, setMode] = useState(inviteFromUrl ? "signup" : "login"); // login | signup
   const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
   const [name, setName] = useState("");
-  const [invite, setInvite] = useState("");
+  const [invite, setInvite] = useState(inviteFromUrl || "");
   const [remember, setRemember] = useState(localStorage.getItem("baby-remember") !== "0");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1157,14 +1360,15 @@ const Login = () => {
   }, /*#__PURE__*/React.createElement("input", {
     className: inputCls + " tracking-[0.3em] uppercase text-center font-bold",
     value: invite,
-    onChange: e => setInvite(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6)),
+    onChange: e => setInvite(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12)),
     placeholder: "______",
-    maxLength: 6,
+    maxLength: 12,
     autoCapitalize: "characters",
-    autoCorrect: "off"
+    autoCorrect: "off",
+    "aria-label": "\uCD08\uB300\uCF54\uB4DC"
   })), /*#__PURE__*/React.createElement("div", {
     className: "text-[12px] leading-relaxed bg-teal-50 dark:bg-teal-900/20 rounded-xl p-3 text-slate-600 dark:text-slate-300 -mt-1"
-  }, invite.length === 6 ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("b", {
+  }, invite.length >= 4 ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("b", {
     className: "text-teal-600 dark:text-teal-400"
   }, "\uAC00\uC871\uC73C\uB85C \uD569\uB958\uD569\uB2C8\uB2E4."), /*#__PURE__*/React.createElement("br", null), "\uCD08\uB300\uD55C \uBD84\uC774 \uC2B9\uC778\uD558\uBA74 \uC0AC\uC9C4\uACFC \uAE30\uB85D\uC744 \uBCFC \uC218 \uC788\uC5B4\uC694.") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("b", {
     className: "text-teal-600 dark:text-teal-400"
@@ -1205,7 +1409,7 @@ const Login = () => {
     type: "submit",
     disabled: busy,
     className: "w-full"
-  }, busy ? "처리 중..." : mode === "signup" ? invite.length === 6 ? "가족으로 합류하기" : "내 아기 수첩 만들기" : "로그인"), mode === "login" && /*#__PURE__*/React.createElement("button", {
+  }, busy ? "처리 중..." : mode === "signup" ? invite.length >= 4 ? "가족으로 합류하기" : "내 아기 수첩 만들기" : "로그인"), mode === "login" && /*#__PURE__*/React.createElement("button", {
     type: "button",
     onClick: resetPw,
     className: "w-full min-h-[44px] text-sm text-slate-400 hover:text-teal-500"
@@ -1295,7 +1499,8 @@ const NicknameModal = ({
 const PasswordModal = ({
   open,
   onClose,
-  recovery = false
+  recovery = false,
+  recoveryEmail = null
 }) => {
   const toast = useToast();
   const [pw, setPw] = useState("");
@@ -1347,7 +1552,7 @@ const PasswordModal = ({
   return /*#__PURE__*/React.createElement(Modal, {
     open: open,
     onClose: close,
-    title: recovery ? "🔑 새 비밀번호 설정" : "🔑 비밀번호 변경"
+    title: recovery ? recoveryEmail ? `🔑 ${maskEmail(recoveryEmail)} 계정의 새 비밀번호 설정` : "🔑 새 비밀번호 설정" : "🔑 비밀번호 변경"
   }, /*#__PURE__*/React.createElement("div", {
     className: "space-y-4"
   }, /*#__PURE__*/React.createElement("p", {
@@ -1965,7 +2170,8 @@ const BornModal = ({
    이제 시기만 고르고, 각 화면이 제 것만 구독한다. */
 const Dashboard = ({
   go,
-  onCapture
+  onCapture,
+  openUpload
 }) => {
   const ageInfo = useBabyAge();
   const ready = useBabyReady();
@@ -1975,7 +2181,8 @@ const Dashboard = ({
   });
   return ageInfo.mode === "born" ? /*#__PURE__*/React.createElement(BornHome, {
     go: go,
-    onCapture: onCapture
+    onCapture: onCapture,
+    openUpload: openUpload
   }) : /*#__PURE__*/React.createElement(PregnantHome, {
     go: go,
     onCapture: onCapture
@@ -2094,12 +2301,14 @@ const PregnantHome = ({
 };
 const BornHome = ({
   go,
-  onCapture
+  onCapture,
+  openUpload
 }) => {
   const {
     user,
     profile
   } = useAuth();
+  const parent = useIsParent();
   const toast = useToast();
   const units = useUnits();
   const [statsOpen, setStatsOpen] = useState(false);
@@ -2110,7 +2319,7 @@ const BornHome = ({
   const solids = useRecords("solid", 50);
   const meds = useRecords("med", 50);
   const growths = useRecords("growth", 50);
-  // 오늘의 한 장 — 최근 12장만 받아 오늘 찍은 것을 고른다
+  // 최근 사진 — 최근 12장만 받아 볼 수 있는 것 3장을 고른다
   const recentPhotos = usePhotos(12);
   const ageInfo = useBabyAge();
   const baby = useBaby();
@@ -2238,9 +2447,8 @@ const BornHome = ({
   }
   const avg = k => weekly.reduce((s, d) => s + d[k], 0) / 7;
 
-  // 오늘 찍은(또는 올린) 사진 — 초음파 제외, 내가 볼 수 있는 것만
-  const todayKey = ymd(today);
-  const todayPhotos = (recentPhotos || []).filter(p => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin) && photoDay(p) === todayKey);
+  // 최근 사진 3장 — 초음파 제외, 내가 볼 수 있는 것만, 촬영일 최신순
+  const recent = (recentPhotos || []).filter(p => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin, parent)).sort((a, b) => (toDate(b.takenAt || b.createdAt) || 0) - (toDate(a.takenAt || a.createdAt) || 0)).slice(0, 3);
 
   /* ── 출산 후 홈 ───────────────────────────────────────────────── */
   return /*#__PURE__*/React.createElement("div", {
@@ -2397,43 +2605,42 @@ const BornHome = ({
       className: lbl
     }, "\uC804\uCCB4\uAE30\uB85D")));
   })()), /*#__PURE__*/React.createElement(Card, {
-    className: "today-photo p-4"
+    className: "recent-photos p-4"
   }, /*#__PURE__*/React.createElement("div", {
     className: "flex items-center justify-between mb-2"
   }, /*#__PURE__*/React.createElement("h3", {
     className: "font-bold text-slate-800 dark:text-white"
-  }, "\uD83D\uDCF8 \uC624\uB298\uC758 \uD55C \uC7A5 ", /*#__PURE__*/React.createElement("span", {
+  }, "\uD83D\uDCF8 \uCD5C\uADFC \uC0AC\uC9C4 ", /*#__PURE__*/React.createElement("span", {
     className: "text-sm font-medium text-violet-500 ml-1"
   }, ageTag(baby, today))), /*#__PURE__*/React.createElement("button", {
-    onClick: () => go("gallery", "calendar"),
+    onClick: () => go("gallery"),
     className: "text-xs text-teal-600 dark:text-teal-400 min-h-[44px] px-2 -mr-2"
-  }, "\uD83D\uDCC5 \uB0A0\uC9DC\uBCC4 \uBCF4\uAE30 \u203A")), !recentPhotos ? /*#__PURE__*/React.createElement("p", {
+  }, "\uC568\uBC94 \uBCF4\uAE30 \u203A")), !recentPhotos ? /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-400"
-  }, "\uBD88\uB7EC\uC624\uB294 \uC911\u2026") : todayPhotos.length === 0 ? /*#__PURE__*/React.createElement("div", {
-    className: "flex items-center gap-3"
-  }, /*#__PURE__*/React.createElement("p", {
-    className: "flex-1 text-sm text-slate-500 dark:text-slate-400 leading-relaxed"
-  }, "\uC624\uB298 \uC0AC\uC9C4\uC774 \uC544\uC9C1 \uC5C6\uC5B4\uC694.", /*#__PURE__*/React.createElement("br", null), "\uD558\uB8E8 \uD55C \uC7A5, \uC465\uC465 \uC790\uB77C\uB294 \uBAA8\uC2B5\uC744 \uB0A8\uACA8\uC694."), /*#__PURE__*/React.createElement("button", {
-    onClick: onCapture,
-    className: "shrink-0 min-h-[44px] px-4 rounded-xl bg-teal-500 text-white text-sm font-semibold active:scale-95 transition"
-  }, "\uD83D\uDCF7 \uC9C0\uAE08 \uCC0D\uAE30")) : /*#__PURE__*/React.createElement("button", {
-    onClick: () => go("gallery", todayKey),
-    className: "w-full text-left",
-    "aria-label": `오늘 사진 ${todayPhotos.length}장 보기`
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "grid grid-cols-4 gap-1.5"
-  }, todayPhotos.slice(0, 4).map((p, i) => /*#__PURE__*/React.createElement("div", {
+  }, "\uBD88\uB7EC\uC624\uB294 \uC911\u2026") : recent.length === 0 ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-500 dark:text-slate-400 leading-relaxed mb-3"
+  }, "\uC544\uC9C1 \uC0AC\uC9C4\uC774 \uC5C6\uC5B4\uC694.", /*#__PURE__*/React.createElement("br", null), "\uD558\uB8E8 \uD55C \uC7A5, \uC465\uC465 \uC790\uB77C\uB294 \uBAA8\uC2B5\uC744 \uB0A8\uACA8\uC694.") : /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-3 gap-1.5 mb-3"
+  }, recent.map(p => /*#__PURE__*/React.createElement("button", {
     key: p.id,
-    className: "relative aspect-square rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700"
-  }, /*#__PURE__*/React.createElement("img", {
+    onClick: () => go("gallery", photoDay(p) || "calendar"),
+    className: "relative aspect-square rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700",
+    "aria-label": `${photoDay(p)} ${AL.isVideo(p) ? "영상" : "사진"} 보기`
+  }, p.thumbUrl || p.url ? /*#__PURE__*/React.createElement("img", {
     src: p.thumbUrl || p.url,
-    alt: p.caption || "오늘 사진",
+    alt: p.caption || "최근 사진",
     className: "w-full h-full object-cover"
-  }), i === 3 && todayPhotos.length > 4 && /*#__PURE__*/React.createElement("span", {
-    className: "absolute inset-0 bg-black/50 text-white text-sm font-bold flex items-center justify-center"
-  }, "+", todayPhotos.length - 3)))), /*#__PURE__*/React.createElement("p", {
-    className: "text-xs text-slate-400 mt-1.5"
-  }, "\uC624\uB298 ", todayPhotos.length, "\uC7A5 \xB7 \uB20C\uB7EC\uC11C \uBCF4\uAE30"))), /*#__PURE__*/React.createElement("div", {
+  }) : /*#__PURE__*/React.createElement("span", {
+    className: "absolute inset-0 flex items-center justify-center text-2xl",
+    "aria-hidden": "true"
+  }, AL.isVideo(p) ? "🎬" : "🖼️"), AL.isVideo(p) && /*#__PURE__*/React.createElement("span", {
+    className: "absolute bottom-1 right-1 text-[12px] bg-black/60 text-white rounded-full px-1.5"
+  }, "\u25B6 ", AL.fmtDuration(p.durationSec)), ageTag(baby, p.takenAt || p.createdAt) && /*#__PURE__*/React.createElement("span", {
+    className: "absolute top-1 left-1 text-[12px] bg-black/50 text-white rounded-full px-1.5"
+  }, ageTag(baby, p.takenAt || p.createdAt))))), parent ? /*#__PURE__*/React.createElement("button", {
+    onClick: () => openUpload && openUpload(),
+    className: "w-full min-h-[44px] rounded-xl bg-teal-500 text-white text-sm font-semibold active:scale-95 transition"
+  }, "\uD83D\uDCF7 \uC0AC\uC9C4 \uC62C\uB9AC\uAE30") : null), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-3 gap-3"
   }, [{
     icon: "🍼",
@@ -3329,6 +3536,151 @@ const estPercentile = (rows, m, v) => {
   if (v <= p3) pct = 3 * (v / p3);else if (v <= p50) pct = 3 + (50 - 3) * (v - p3) / (p50 - p3);else if (v <= p97) pct = 50 + (97 - 50) * (v - p50) / (p97 - p50);else pct = 97 + (v - p97) / p97 * 100;
   return Math.max(0, Math.min(100, Math.round(pct)));
 };
+
+/* ── 성장 기록 ↔ 앨범 사진 (records.data.mediaIds) ─────────────────────
+   파일을 복사하지 않고 media id 만 적는다. 보여줄 때는 media 를 id 로 다시
+   조회한다 — RLS 가 못 보게 하는 사진(부모만·나만보기)은 조회되지 않아 그냥
+   빠진다. 연결이 공개 범위를 넓히지 않는다. */
+const useMediaByIds = ids => {
+  const key = AL.cleanMediaIds(ids).join(",");
+  const {
+    user,
+    isAdmin
+  } = useAuth();
+  const parent = useIsParent();
+  const [rows, setRows] = useState(null);
+  useEffect(() => {
+    const list = key ? key.split(",") : [];
+    if (!list.length) {
+      setRows([]);
+      return;
+    }
+    let alive = true;
+    COL.photos().where("id", "in", list).get().then(async snap => {
+      const got = snap.docs.map(d => ({
+        id: d.id,
+        ...d.data()
+      })).filter(p => canSeePhoto(p, user.uid, isAdmin, parent));
+      const map = await signPaths(got.flatMap(p => [p.thumbPath, p.previewPath]));
+      if (alive) setRows(AL.pickLinked(list, got.map(p => ({
+        ...p,
+        thumbUrl: map[p.thumbPath] || map[p.previewPath] || null
+      }))));
+    }).catch(() => {
+      if (alive) setRows([]);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [key, parent]);
+  return rows;
+};
+const LinkedThumbs = ({
+  ids,
+  size = "w-12 h-12"
+}) => {
+  const rows = useMediaByIds(ids);
+  if (!rows || !rows.length) return null;
+  return /*#__PURE__*/React.createElement("div", {
+    className: "linked-photos flex flex-wrap gap-1.5 mt-1",
+    "aria-label": `연결한 사진 ${rows.length}장`
+  }, rows.map(p => /*#__PURE__*/React.createElement("span", {
+    key: p.id,
+    className: `linked-thumb relative ${size} rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700 inline-block`
+  }, p.thumbUrl ? /*#__PURE__*/React.createElement("img", {
+    src: p.thumbUrl,
+    alt: p.caption || "연결한 사진",
+    className: "w-full h-full object-cover"
+  }) : /*#__PURE__*/React.createElement("span", {
+    className: "absolute inset-0 flex items-center justify-center",
+    "aria-hidden": "true"
+  }, AL.isVideo(p) ? "🎬" : "🖼️"))));
+};
+const MediaPickerList = ({
+  value,
+  onDone,
+  onCancel
+}) => {
+  const {
+    user,
+    isAdmin
+  } = useAuth();
+  const parent = useIsParent();
+  const photos = usePhotos(120);
+  const [sel, setSel] = useState(AL.cleanMediaIds(value));
+  const list = (photos || []).filter(p => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin, parent));
+  const toggle = id => setSel(s => s.includes(id) ? s.filter(x => x !== id) : AL.cleanMediaIds([...s, id]));
+  return /*#__PURE__*/React.createElement("div", {
+    className: "space-y-3"
+  }, !photos ? /*#__PURE__*/React.createElement(Spinner, null) : list.length === 0 ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400 text-center py-6"
+  }, "\uC568\uBC94\uC5D0 \uC0AC\uC9C4\uC774 \uC544\uC9C1 \uC5C6\uC5B4\uC694.") : /*#__PURE__*/React.createElement("div", {
+    className: "media-picker grid grid-cols-3 gap-1.5 max-h-[50vh] overflow-y-auto"
+  }, list.map(p => {
+    const on = sel.includes(p.id);
+    return /*#__PURE__*/React.createElement("button", {
+      key: p.id,
+      type: "button",
+      onClick: () => toggle(p.id),
+      "aria-pressed": on,
+      "aria-label": `${photoDay(p)} ${p.caption || (AL.isVideo(p) ? "영상" : "사진")}`,
+      className: `relative aspect-square rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700 ${on ? "ring-4 ring-teal-400" : ""}`
+    }, (p.thumbUrl || p.url) && /*#__PURE__*/React.createElement("img", {
+      src: p.thumbUrl || p.url,
+      alt: "",
+      className: "w-full h-full object-cover"
+    }), on && /*#__PURE__*/React.createElement("span", {
+      className: "absolute top-1 right-1 w-6 h-6 rounded-full bg-teal-500 text-white text-sm flex items-center justify-center",
+      "aria-hidden": "true"
+    }, "\u2713"));
+  })), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uD30C\uC77C\uC744 \uBCF5\uC0AC\uD558\uC9C0 \uC54A\uACE0 \uC5F0\uACB0\uB9CC \uD574\uC694. \uC0AC\uC9C4\uC744 \uBABB \uBCF4\uB294 \uAC00\uC871\uC5D0\uAC8C\uB294 \uAE30\uB85D\uB9CC \uBCF4\uC774\uACE0 \uC0AC\uC9C4\uC740 \uC548 \uBCF4\uC5EC\uC694."), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "flex-1",
+    onClick: onCancel
+  }, "\uCDE8\uC18C"), /*#__PURE__*/React.createElement(Btn, {
+    className: "flex-1",
+    onClick: () => onDone(sel)
+  }, "\uC5F0\uACB0 (", sel.length, ")")));
+};
+
+/* 성장 기록 입력·수정 칸에 붙는 "📷 사진 연결" */
+const PhotoLinkField = ({
+  value,
+  onChange
+}) => {
+  const [open, setOpen] = useState(false);
+  const ids = AL.cleanMediaIds(value);
+  return /*#__PURE__*/React.createElement("div", {
+    className: "photo-link"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center gap-2"
+  }, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => setOpen(true),
+    className: "min-h-[44px] px-3 rounded-xl bg-violet-50 dark:bg-violet-900/30 text-violet-600 dark:text-violet-300 text-sm font-medium"
+  }, "\uD83D\uDCF7 \uC0AC\uC9C4 \uC5F0\uACB0", ids.length ? ` (${ids.length})` : ""), ids.length > 0 && /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => onChange([]),
+    className: "min-h-[44px] px-2 text-[12px] text-slate-400"
+  }, "\uC5F0\uACB0 \uC9C0\uC6B0\uAE30")), /*#__PURE__*/React.createElement(LinkedThumbs, {
+    ids: ids
+  }), /*#__PURE__*/React.createElement(Modal, {
+    open: open,
+    onClose: () => setOpen(false),
+    title: "\uD83D\uDCF7 \uC0AC\uC9C4 \uC5F0\uACB0"
+  }, open && /*#__PURE__*/React.createElement(MediaPickerList, {
+    value: ids,
+    onCancel: () => setOpen(false),
+    onDone: v => {
+      onChange(v);
+      setOpen(false);
+    }
+  })));
+};
 const GrowthTracker = () => {
   const {
     user,
@@ -3342,6 +3694,7 @@ const GrowthTracker = () => {
   const [head, setHead] = useState("");
   const [at, setAt] = useState(toLocalInput(new Date()));
   const [busy, setBusy] = useState(false);
+  const [mediaIds, setMediaIds] = useState([]); // 연결한 앨범 사진
   const [metric, setMetric] = useState("weight"); // weight | height
 
   const save = async () => {
@@ -3355,12 +3708,16 @@ const GrowthTracker = () => {
         height: height ? Number(height) : null,
         weight: weight ? Number(weight) : null,
         head: head ? Number(head) : null,
-        at: fromLocalInput(at)
+        at: fromLocalInput(at),
+        ...(mediaIds.length ? {
+          mediaIds: AL.cleanMediaIds(mediaIds)
+        } : {})
       }, user, profile);
       setHeight("");
       setWeight("");
       setHead("");
       setAt(toLocalInput(new Date()));
+      setMediaIds([]);
       toast("성장 기록을 추가했어요.", "success");
     } catch (e) {
       toast(errMsg(e), "error");
@@ -3446,6 +3803,9 @@ const GrowthTracker = () => {
     value: at,
     onChange: setAt,
     label: "\uCE21\uC815 \uC2DC\uAC04"
+  }), /*#__PURE__*/React.createElement(PhotoLinkField, {
+    value: mediaIds,
+    onChange: setMediaIds
   }), /*#__PURE__*/React.createElement(Btn, {
     onClick: save,
     disabled: busy,
@@ -3593,7 +3953,10 @@ const GrowthTracker = () => {
     connectNulls: true
   }))))), /*#__PURE__*/React.createElement(RecordList, {
     items: items,
-    render: r => /*#__PURE__*/React.createElement(React.Fragment, null, r.height ? `키 ${r.height}cm ` : "", r.weight ? `몸무게 ${r.weight}kg ` : "", r.head ? `머리 ${r.head}cm` : "")
+    render: r => /*#__PURE__*/React.createElement(React.Fragment, null, r.height ? `키 ${r.height}cm ` : "", r.weight ? `몸무게 ${r.weight}kg ` : "", r.head ? `머리 ${r.head}cm` : ""),
+    extra: r => r.mediaIds && r.mediaIds.length ? /*#__PURE__*/React.createElement(LinkedThumbs, {
+      ids: r.mediaIds
+    }) : null
   }));
 };
 
@@ -4306,18 +4669,17 @@ const DiaryTracker = () => {
       toast("먼저 다이어리를 채워주세요 📖", "error");
       return;
     }
-    const esc = s => String(s || "").replace(/[<>&]/g, c => ({
-      "<": "&lt;",
-      ">": "&gt;",
-      "&": "&amp;"
-    })[c]);
+    /* 이 창은 앱과 같은 출처라 로그인 세션을 읽을 수 있다. 끼워 넣는 값은 전부
+       이스케이프하고, 그림 주소는 https: / data:image/ 만 받는다 (src/lib/html.ts). */
+    const esc = escapeHtml;
     const pages = filled.map(({
       sl,
       r
     }) => {
       const age = ageAt(r.at);
-      const media = r.image ? `<img src="${r.image}" style="width:100%;height:55vh;object-fit:cover;border-radius:18px"/>` : `<div style="font-size:130px;padding:80px 0">${sl.icon}</div>`;
-      return `<div class="page">${media}<h2>${sl.icon} ${esc(sl.title)}</h2><p class="q">${esc(sl.quote)}</p><p class="d">${r.at ? fmtDate(r.at) : ""}${age != null ? ` · 생후 ${age}일` : ""}</p>${r.note ? `<p class="n">${esc(r.note)}</p>` : ""}</div>`;
+      const src = safeImgSrc(r.image);
+      const media = src ? `<img src="${src}" style="width:100%;height:55vh;object-fit:cover;border-radius:18px"/>` : `<div style="font-size:130px;padding:80px 0">${esc(sl.icon)}</div>`;
+      return `<div class="page">${media}<h2>${esc(sl.icon)} ${esc(sl.title)}</h2><p class="q">${esc(sl.quote)}</p><p class="d">${r.at ? esc(fmtDate(r.at)) : ""}${age != null ? ` · 생후 ${esc(age)}일` : ""}</p>${r.note ? `<p class="n">${esc(r.note)}</p>` : ""}</div>`;
     }).join("");
     const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(baby.name)} 첫돌 다이어리</title><style>@page{margin:0}body{font-family:'Noto Sans KR',sans-serif;margin:0;background:#fdfbf7;color:#334155}.cover{height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:linear-gradient(135deg,#7dd3c0,#a78bfa);color:#fff;page-break-after:always}.cover h1{font-size:44px;margin:8px}.page{min-height:100vh;box-sizing:border-box;padding:32px;text-align:center;page-break-after:always;display:flex;flex-direction:column;justify-content:center}.page h2{font-size:26px;margin:18px 0 6px}.q{color:#7c3aed;font-size:16px;margin:0}.d{color:#64748b;font-size:14px;margin-top:8px}.n{margin-top:14px;font-size:15px;white-space:pre-wrap}</style></head><body><div class="cover"><div style="font-size:90px">🍼</div><h1>${esc(baby.name)}</h1><p style="font-size:22px">첫돌 다이어리</p></div>${pages}<script>window.onload=function(){setTimeout(function(){window.print()},400)}<\/script></body></html>`;
     const w = window.open("", "_blank");
@@ -4412,7 +4774,8 @@ const PrenatalTracker = ({
   const confirm = useConfirm();
   const items = useRecords("prenatal", 100);
   const photos = usePhotos(200);
-  const usPhotos = (photos || []).filter(p => p.category === "ultrasound" && canSeePhoto(p, user.uid, isAdmin)).sort((a, b) => toDate(b.takenAt || b.createdAt) - toDate(a.takenAt || a.createdAt));
+  const parent = useIsParent();
+  const usPhotos = (photos || []).filter(p => p.category === "ultrasound" && canSeePhoto(p, user.uid, isAdmin, parent)).sort((a, b) => toDate(b.takenAt || b.createdAt) - toDate(a.takenAt || a.createdAt));
   const [detail, setDetail] = useState(null);
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({
@@ -4728,7 +5091,7 @@ const renderEditFields = (e, upd) => {
         onChange: set("color")
       })));
     case "growth":
-      return /*#__PURE__*/React.createElement("div", {
+      return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
         className: "grid grid-cols-3 gap-2"
       }, /*#__PURE__*/React.createElement(Field, {
         label: "\uD0A4 (cm)"
@@ -4751,7 +5114,13 @@ const renderEditFields = (e, upd) => {
         type: "number",
         value: e.head ?? "",
         onChange: set("head")
-      })));
+      }))), /*#__PURE__*/React.createElement(PhotoLinkField, {
+        value: e.mediaIds || [],
+        onChange: v => upd({
+          ...e,
+          mediaIds: v
+        })
+      }));
     case "health":
       return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
         label: "\uCCB4\uC628 (\u2103)"
@@ -4830,7 +5199,8 @@ const buildEditUpdate = e => {
         at,
         height: numOrNull(e.height),
         weight: numOrNull(e.weight),
-        head: numOrNull(e.head)
+        head: numOrNull(e.head),
+        mediaIds: AL.cleanMediaIds(e.mediaIds)
       };
     case "health":
       return {
@@ -4860,7 +5230,8 @@ const buildEditUpdate = e => {
 };
 const RecordList = ({
   items,
-  render
+  render,
+  extra
 }) => {
   const {
     user,
@@ -4897,7 +5268,7 @@ const RecordList = ({
       className: "text-sm text-slate-700 dark:text-slate-200 truncate"
     }, render(r)), /*#__PURE__*/React.createElement("p", {
       className: "text-[12px] text-slate-400"
-    }, fmtDateTime(r.at), " \xB7 ", r.creatorName)), mine && /*#__PURE__*/React.createElement("button", {
+    }, fmtDateTime(r.at), " \xB7 ", r.creatorName), extra && extra(r)), mine && /*#__PURE__*/React.createElement("button", {
       onClick: () => setEditing({
         ...r,
         at: toLocalInput(r.at),
@@ -5314,7 +5685,7 @@ const ALL_CATS = [{
   value: "milestone",
   label: "성장기록"
 }];
-const UploadModal = ({
+const LegacyUploadModal = ({
   open,
   onClose,
   captured = null,
@@ -5625,6 +5996,583 @@ const UploadModal = ({
 };
 
 /* ========================================================================
+   18-b. 앨범 1차 올리기 (006 이 있을 때만) — 사진·영상, 장마다 촬영일·생후 N일,
+         메모 · 태그 · 공개 범위, 파일별 진행률, 실패한 것만 다시
+   ------------------------------------------------------------------------
+   · 행 id 를 고를 때 정한다(crypto.randomUUID). 같은 id 로 두 번 들어가면 DB 가
+     23505 로 막고 우리는 "이미 올라감" 으로 본다 → 다시 올려도 한 번만 등록.
+   · 크기·길이 제한은 올리기 전에 안내한다(사진 20MB, 영상 100MB·60초).
+     규칙은 src/lib/album.ts, DB 도 같은 제한을 건다(006).
+   · 영상은 0.1초 지점 한 장면을 jpg 로 떠서 미리보기(1600)·썸네일(400)로 쓴다.
+   ======================================================================== */
+const grabFrame = (video, maxSide, quality) => new Promise(resolve => {
+  const w = video.videoWidth,
+    h = video.videoHeight;
+  if (!w || !h) {
+    resolve(null);
+    return;
+  }
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(w * scale));
+  c.height = Math.max(1, Math.round(h * scale));
+  try {
+    c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+  } catch (e) {
+    resolve(null);
+    return;
+  }
+  try {
+    c.toBlob(b => resolve(b || null), "image/jpeg", quality);
+  } catch (e) {
+    resolve(null);
+  }
+});
+/* 영상 길이와 첫 장면. 못 읽으면(코덱 등) duration/frame 이 null — 그래도 올릴 수는 있다 */
+const readVideoMeta = file => new Promise(resolve => {
+  const url = URL.createObjectURL(file);
+  const v = document.createElement("video");
+  v.muted = true;
+  v.playsInline = true;
+  v.preload = "auto";
+  let done = false,
+    duration = null,
+    width = null,
+    height = null;
+  const finish = frame => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    try {
+      URL.revokeObjectURL(url);
+    } catch (e) {/* 무시 */}
+    resolve({
+      duration,
+      width,
+      height,
+      frame
+    });
+  };
+  const timer = setTimeout(() => finish(null), 10000);
+  v.addEventListener("loadedmetadata", () => {
+    duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : null;
+    width = v.videoWidth || null;
+    height = v.videoHeight || null;
+    v.addEventListener("seeked", async () => {
+      const preview = await grabFrame(v, 1600, 0.86);
+      const thumb = preview ? await grabFrame(v, 400, 0.8) : null;
+      finish(preview ? {
+        preview,
+        thumb
+      } : null);
+    }, {
+      once: true
+    });
+    try {
+      v.currentTime = Math.min(0.1, duration ? duration / 2 : 0.1);
+    } catch (e) {
+      finish(null);
+    }
+  }, {
+    once: true
+  });
+  v.addEventListener("error", () => finish(null), {
+    once: true
+  });
+  v.src = url;
+});
+
+/* 영상 올리기 — 원본은 데스크탑(켜져 있으면) 또는 Storage, 첫 장면 jpg 는 Supabase */
+const uploadVideoFile = async (file, frame, onStep, desk = null) => {
+  const now = new Date();
+  if (!store.familyId()) await loadFamily();
+  const familyId = store.familyId();
+  if (!familyId) throw new Error("가족 정보를 찾을 수 없어요. 다시 로그인해주세요.");
+  const base = `${familyId}/${now.getFullYear()}/${pad2(now.getMonth() + 1)}/${AL.newMediaId().replace(/-/g, "").slice(0, 16)}`;
+  const mime = file.type || "video/mp4";
+  const ext = mime === "video/quicktime" ? "mov" : "mp4";
+  const key = `${base}_o.${ext}`;
+  let storagePath = key,
+    onDesk = false,
+    fellBack = null;
+  if (onStep) onStep(20);
+  if (desk && desk.enabled && desk.client) {
+    const h = await desk.client.health();
+    if (!h.ok) fellBack = h.error || "데스크탑이 꺼져 있어요";else {
+      try {
+        await desk.client.put(key, file, mime);
+        onDesk = true;
+        storagePath = DESK_PREFIX + key;
+      } catch (e) {
+        fellBack = e && e.message || "데스크탑 저장 실패";
+      }
+    }
+  }
+  if (!onDesk) {
+    const up = await sb.storage.from(BUCKET).upload(key, file, {
+      contentType: mime
+    });
+    if (up.error) throw up.error;
+  }
+  let previewPath = null,
+    thumbPath = null;
+  if (onStep) onStep(70);
+  if (frame && frame.preview) {
+    const p = `${base}_p.jpg`;
+    if (!(await sb.storage.from(BUCKET).upload(p, frame.preview, {
+      contentType: "image/jpeg"
+    })).error) previewPath = p;
+    if (frame.thumb) {
+      const t = `${base}_t.jpg`;
+      if (!(await sb.storage.from(BUCKET).upload(t, frame.thumb, {
+        contentType: "image/jpeg"
+      })).error) thumbPath = t;
+    }
+  }
+  return {
+    storagePath,
+    previewPath,
+    thumbPath,
+    width: frame && frame.width || null,
+    height: frame && frame.height || null,
+    bytes: file.size,
+    mime,
+    __onDesk: onDesk,
+    __fellBack: fellBack
+  };
+};
+
+/* 태그 칩 — 정해진 것 + 직접 입력 */
+const TagPicker = ({
+  value,
+  onChange
+}) => {
+  const [input, setInput] = useState("");
+  const tags = value || [];
+  const toggle = t => onChange(tags.includes(t) ? tags.filter(x => x !== t) : AL.cleanTags([...tags, t]));
+  const add = () => {
+    const n = AL.normalizeTag(input);
+    if (n) onChange(AL.cleanTags([...tags, n]));
+    setInput("");
+  };
+  const custom = tags.filter(t => !AL.PRESET_TAGS.includes(t));
+  return /*#__PURE__*/React.createElement("div", {
+    role: "group",
+    "aria-label": "\uD0DC\uADF8"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "block text-sm font-medium text-slate-600 dark:text-slate-300 mb-1.5"
+  }, "\uD0DC\uADF8"), /*#__PURE__*/React.createElement("div", {
+    className: "flex flex-wrap gap-2 mb-2"
+  }, AL.PRESET_TAGS.map(t => /*#__PURE__*/React.createElement("button", {
+    key: t,
+    type: "button",
+    onClick: () => toggle(t),
+    "aria-pressed": tags.includes(t),
+    className: `px-3 min-h-[44px] rounded-full text-sm border ${tags.includes(t) ? "bg-violet-400 border-violet-400 text-white" : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`
+  }, tags.includes(t) ? "✓ " : "", t)), custom.map(t => /*#__PURE__*/React.createElement("span", {
+    key: t,
+    className: "px-3 min-h-[44px] rounded-full text-sm bg-violet-400 text-white inline-flex items-center gap-1"
+  }, "#", t, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => toggle(t),
+    "aria-label": `${t} 태그 빼기`,
+    className: "w-11 h-11 -mr-3 flex items-center justify-center text-base"
+  }, "\xD7")))), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls,
+    value: input,
+    onChange: e => setInput(e.target.value),
+    maxLength: 20,
+    onKeyDown: e => e.key === "Enter" && (e.preventDefault(), add()),
+    placeholder: "\uC9C1\uC811 \uC785\uB825 (\uC608: \uCCAB \uB4A4\uC9D1\uAE30)",
+    "aria-label": "\uD0DC\uADF8 \uC9C1\uC811 \uC785\uB825"
+  }), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: add,
+    className: "whitespace-nowrap px-3 min-h-[44px] rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-sm"
+  }, "\uCD94\uAC00")));
+};
+const MAX_ALBUM_FILES = 10;
+const AlbumUploadModal = ({
+  open,
+  onClose,
+  captured = null,
+  defaultCategory = "baby"
+}) => {
+  const catOptions = defaultCategory === "ultrasound" ? ALL_CATS.filter(c => c.value === "ultrasound") : ALL_CATS.filter(c => c.value !== "ultrasound");
+  const {
+    user,
+    profile
+  } = useAuth();
+  const baby = useBaby();
+  const desk = useDesk();
+  const toast = useToast();
+  const [items, setItems] = useState([]); // [{id, file, kind, preview, frame, takenAt, dur, gps, err, status, pct, failMsg}]
+  const [category, setCategory] = useState(defaultCategory);
+  const [caption, setCaption] = useState(""); // 한 줄 메모
+  const [tags, setTags] = useState([]);
+  const [vis, setVis] = useState(AL.defaultVis(true));
+  const [albumId, setAlbumId] = useState(null);
+  const [place, setPlace] = useState("");
+  const [shareOriginal, setShareOriginal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(false);
+  const locked = useRef(false);
+  const selection = useRef(0);
+  const inputRef = useRef();
+  const camRef = useRef();
+  const urlsRef = useRef([]);
+  const dropUrls = () => {
+    urlsRef.current.forEach(u => {
+      try {
+        URL.revokeObjectURL(u);
+      } catch (e) {}
+    });
+    urlsRef.current = [];
+  };
+  useEffect(() => () => dropUrls(), []);
+  const patch = (id, o) => setItems(arr => arr.map(it => it.id === id ? {
+    ...it,
+    ...o
+  } : it));
+  const intake = async list => {
+    const token = ++selection.current;
+    dropUrls();
+    setReading(true);
+    const out = [];
+    for (const file of list.slice(0, MAX_ALBUM_FILES)) {
+      const kind = AL.mediaKindOf(file);
+      const it = {
+        id: AL.newMediaId(),
+        file,
+        kind,
+        preview: null,
+        frame: null,
+        dur: null,
+        gps: null,
+        status: "ready",
+        pct: 0,
+        failMsg: null,
+        takenAt: toLocalInput(file.lastModified ? new Date(file.lastModified) : new Date())
+      };
+      if (kind === "image") {
+        try {
+          const u = URL.createObjectURL(file);
+          urlsRef.current.push(u);
+          it.preview = u;
+        } catch (e) {/* 미리보기 없이 */}
+        const m = await readPhotoMeta(file);
+        if (m.takenAt) it.takenAt = toLocalInput(m.takenAt);
+        it.gps = m.gps || null;
+      } else if (kind === "video") {
+        const m = await readVideoMeta(file);
+        it.dur = m.duration;
+        if (m.frame) {
+          it.frame = {
+            ...m.frame,
+            width: m.width,
+            height: m.height
+          };
+          try {
+            const u = URL.createObjectURL(m.frame.thumb || m.frame.preview);
+            urlsRef.current.push(u);
+            it.preview = u;
+          } catch (e) {}
+        }
+      }
+      it.err = AL.checkMediaLimits({
+        kind,
+        bytes: file.size || 0,
+        durationSec: it.dur
+      });
+      out.push(it);
+    }
+    if (selection.current !== token) return;
+    setItems(out);
+    setReading(false);
+    const bad = out.filter(x => x.err);
+    if (bad.length) toast(bad[0].err + (bad.length > 1 ? ` 외 ${bad.length - 1}개` : ""), "error", {
+      ms: 6000
+    });
+    if (list.length > MAX_ALBUM_FILES) toast(`한 번에 ${MAX_ALBUM_FILES}개까지 올릴 수 있어요.`, "info");
+  };
+  useEffect(() => {
+    if (!open) return;
+    setItems([]);
+    setCategory(defaultCategory);
+    setCaption("");
+    setTags([]);
+    setVis(AL.defaultVis(true));
+    setAlbumId(null);
+    setPlace("");
+    setShareOriginal(false);
+    setBusy(false);
+    if (captured) intake([captured]);
+  }, [open]);
+  const pick = e => {
+    const list = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (list.length) intake(list);
+  };
+  const uploadOne = async it => {
+    const onStep = pct => patch(it.id, {
+      pct
+    });
+    let up;
+    if (it.kind === "video") {
+      up = await uploadVideoFile(it.file, it.frame, onStep, desk);
+    } else {
+      let payload = it.file;
+      if (!shareOriginal) {
+        const clean = await makeVariant(it.file, 4096, 0.94);
+        payload = new File([clean.blob], "family-photo.jpg", {
+          type: "image/jpeg"
+        });
+      }
+      up = await uploadPhotoFile(payload, onStep, desk);
+    }
+    const {
+      __onDesk,
+      __fellBack,
+      ...cols
+    } = up;
+    const when = fromLocalInput(it.takenAt);
+    const row = {
+      uploadedBy: user.uid,
+      uploaderName: profile && profile.name || (user.email || "").split("@")[0],
+      caption: caption.trim(),
+      category,
+      albumId,
+      people: [],
+      place: place || "",
+      gps: shareOriginal && it.kind === "image" ? it.gps || null : null,
+      takenAt: isNaN(when.getTime()) ? new Date() : when,
+      vis: AL.visForDb(vis, true),
+      tags: AL.cleanTags(tags),
+      type: it.kind,
+      ...(it.kind === "video" ? {
+        durationSec: AL.durationForDb(it.dur)
+      } : {}),
+      createdAt: TS(),
+      ...cols
+    };
+    try {
+      await COL.photos().add(row, {
+        id: it.id
+      });
+    } catch (e) {
+      if (!AL.isDuplicateKey(e)) throw e; /* 같은 id 가 이미 있다 = 지난번에 올라갔다 */
+    }
+    return __fellBack;
+  };
+  const upload = async () => {
+    const todo = items.filter(it => !it.err && it.status !== "done");
+    if (!todo.length) {
+      toast(items.length ? "올릴 수 있는 파일이 없어요." : "사진이나 영상을 골라 주세요.", "error");
+      return;
+    }
+    if (locked.current) return;
+    locked.current = true;
+    setBusy(true);
+    let ok = 0,
+      fail = 0,
+      fellBack = null;
+    for (const it of todo) {
+      patch(it.id, {
+        status: "up",
+        pct: 5,
+        failMsg: null
+      });
+      try {
+        const fb = await uploadOne(it);
+        if (fb) fellBack = fb;
+        patch(it.id, {
+          status: "done",
+          pct: 100
+        });
+        ok++;
+      } catch (e) {
+        patch(it.id, {
+          status: "fail",
+          failMsg: errMsg(e)
+        });
+        fail++;
+      }
+    }
+    locked.current = false;
+    setBusy(false);
+    if (fellBack) toast(`데스크탑에 못 올려 Supabase 에 원본을 저장했어요 (${fellBack})`, "error");
+    if (!fail) {
+      toast(`${ok}개 올렸어요!`, "success");
+      onClose();
+    } else toast(`${ok}개 저장 · ${fail}개 실패 — 실패한 것만 다시 올릴 수 있어요`, "error", {
+      ms: 6000
+    });
+  };
+  const failed = items.filter(it => it.status === "fail").length;
+  const pending = items.filter(it => !it.err && it.status !== "done").length;
+  return /*#__PURE__*/React.createElement(Modal, {
+    open: open,
+    onClose: () => {
+      if (!locked.current) onClose();
+    },
+    title: "\uD83D\uDCF7 \uC0AC\uC9C4 \uC5C5\uB85C\uB4DC"
+  }, /*#__PURE__*/React.createElement("fieldset", {
+    disabled: busy,
+    className: "photo-upload-fields album-upload space-y-4"
+  }, /*#__PURE__*/React.createElement("input", {
+    ref: inputRef,
+    type: "file",
+    accept: AL.ALBUM_ACCEPT,
+    multiple: true,
+    onChange: pick,
+    className: "hidden",
+    "aria-label": "\uC0AC\uC9C4\xB7\uC601\uC0C1 \uACE0\uB974\uAE30"
+  }), /*#__PURE__*/React.createElement("input", {
+    ref: camRef,
+    type: "file",
+    accept: "image/*",
+    capture: "environment",
+    onChange: pick,
+    className: "hidden"
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-2 gap-3"
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: () => inputRef.current.click(),
+    className: "border-2 border-dashed border-slate-300 dark:border-slate-600 rounded-2xl py-6 text-center text-slate-400 hover:border-teal-400 hover:text-teal-500 transition"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "text-3xl mb-1",
+    "aria-hidden": "true"
+  }, "\uD83D\uDDBC\uFE0F"), /*#__PURE__*/React.createElement("p", {
+    className: "text-sm"
+  }, "\uC0AC\uC9C4\xB7\uC601\uC0C1 \uC120\uD0DD")), /*#__PURE__*/React.createElement("button", {
+    onClick: () => camRef.current.click(),
+    className: "border-2 border-dashed border-slate-300 dark:border-slate-600 rounded-2xl py-6 text-center text-slate-400 hover:border-teal-400 hover:text-teal-500 transition"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "text-3xl mb-1",
+    "aria-hidden": "true"
+  }, "\uD83D\uDCF7"), /*#__PURE__*/React.createElement("p", {
+    className: "text-sm"
+  }, "\uC0AC\uC9C4 \uCD2C\uC601"))), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400 text-center"
+  }, "\uD55C \uBC88\uC5D0 ", MAX_ALBUM_FILES, "\uAC1C \xB7 \uC0AC\uC9C4 20MB \xB7 \uC601\uC0C1(mp4\xB7mov) 100MB\xB71\uBD84\uAE4C\uC9C0"), reading && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400 text-center",
+    role: "status"
+  }, "\uD30C\uC77C\uC744 \uC77D\uB294 \uC911\u2026"), items.length > 0 && /*#__PURE__*/React.createElement("ul", {
+    className: "upload-items space-y-2"
+  }, items.map((it, i) => {
+    const when = it.takenAt ? fromLocalInput(it.takenAt) : null;
+    const age = when ? ageTag(baby, when) : "";
+    return /*#__PURE__*/React.createElement("li", {
+      key: it.id,
+      className: `upload-item flex gap-3 rounded-xl border p-2 ${it.err || it.status === "fail" ? "border-rose-200 bg-rose-50/60 dark:bg-rose-900/20" : "border-slate-100 dark:border-slate-700"}`,
+      "data-status": it.err ? "rejected" : it.status,
+      "aria-label": `${i + 1}번째 ${it.kind === "video" ? "영상" : "사진"}`
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "relative w-20 h-20 shrink-0 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700"
+    }, it.preview ? /*#__PURE__*/React.createElement("img", {
+      src: it.preview,
+      alt: `선택한 ${it.kind === "video" ? "영상" : "사진"} ${i + 1}`,
+      className: "w-full h-full object-cover"
+    }) : /*#__PURE__*/React.createElement("span", {
+      className: "absolute inset-0 flex items-center justify-center text-2xl",
+      "aria-hidden": "true"
+    }, it.kind === "video" ? "🎬" : "🖼️"), it.kind === "video" && /*#__PURE__*/React.createElement("span", {
+      className: "absolute bottom-0.5 right-0.5 text-[12px] bg-black/60 text-white rounded-full px-1"
+    }, "\u25B6 ", AL.fmtDuration(it.dur))), /*#__PURE__*/React.createElement("div", {
+      className: "flex-1 min-w-0 space-y-1"
+    }, it.err ? /*#__PURE__*/React.createElement("p", {
+      className: "text-[12px] text-rose-600 dark:text-rose-300",
+      role: "alert"
+    }, it.err) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("input", {
+      className: inputCls + " py-2 text-sm",
+      type: "datetime-local",
+      value: it.takenAt,
+      onChange: e => patch(it.id, {
+        takenAt: e.target.value
+      }),
+      "aria-label": `${i + 1}번째 촬영 시각`,
+      disabled: it.status === "done"
+    }), /*#__PURE__*/React.createElement("p", {
+      className: "text-[12px] text-violet-500 font-medium"
+    }, age ? `👶 ${age}` : " ")), it.status === "up" && /*#__PURE__*/React.createElement("div", {
+      className: "h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "h-full bg-teal-500 transition-all",
+      style: {
+        width: `${it.pct}%`
+      },
+      role: "progressbar",
+      "aria-valuenow": it.pct,
+      "aria-valuemin": "0",
+      "aria-valuemax": "100",
+      "aria-label": `${i + 1}번째 올리는 중`
+    })), it.status === "done" && /*#__PURE__*/React.createElement("p", {
+      className: "text-[12px] text-teal-600 dark:text-teal-400"
+    }, "\u2705 \uC62C\uB9BC"), it.status === "fail" && /*#__PURE__*/React.createElement("p", {
+      className: "text-[12px] text-rose-600 dark:text-rose-300"
+    }, "\u26A0\uFE0F \uC2E4\uD328 \xB7 ", it.failMsg)), it.status !== "done" && it.status !== "up" && /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      onClick: () => setItems(arr => arr.filter(x => x.id !== it.id)),
+      "aria-label": `${i + 1}번째 빼기`,
+      className: "w-11 h-11 shrink-0 flex items-center justify-center text-lg text-slate-400"
+    }, "\xD7"));
+  })), /*#__PURE__*/React.createElement(Field, {
+    label: "\uD55C \uC904 \uBA54\uBAA8"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls,
+    value: caption,
+    onChange: e => setCaption(e.target.value),
+    maxLength: 120,
+    placeholder: "\uC608: \uCC98\uC74C\uC73C\uB85C \uB208\uC744 \uB9DE\uCD98 \uB0A0"
+  })), /*#__PURE__*/React.createElement(TagPicker, {
+    value: tags,
+    onChange: setTags
+  }), /*#__PURE__*/React.createElement(ChipGroup, {
+    label: "\uACF5\uAC1C \uBC94\uC704",
+    value: vis,
+    onChange: setVis,
+    options: AL.visOptions(true)
+  }), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400 -mt-2 leading-relaxed"
+  }, "\uD83D\uDC6A \uBD80\uBAA8\uB9CC: \uC5C4\uB9C8\xB7\uC544\uBE60\uB9CC \uBD10\uC694 \xB7 \uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67 \uCD08\uB300\uD55C \uAC00\uC871: \uC2B9\uC778\uD55C \uAC00\uC871 \uBAA8\uB450 \xB7 \uC6D0\uBCF8 \uD30C\uC77C\uC740 \uB298 \uC5C4\uB9C8\xB7\uC544\uBE60\uB9CC \uBC1B\uC744 \uC218 \uC788\uC5B4\uC694."), catOptions.length > 1 ? /*#__PURE__*/React.createElement(ChipGroup, {
+    label: "\uCE74\uD14C\uACE0\uB9AC",
+    value: category,
+    onChange: setCategory,
+    options: catOptions
+  }) : /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-500 dark:text-slate-400"
+  }, "\uD83D\uDCC1 \uCE74\uD14C\uACE0\uB9AC: ", /*#__PURE__*/React.createElement("b", null, "\uCD08\uC74C\uD30C"), " (\uC784\uC2E0 \uAE30\uB85D \uC804\uC6A9)"), /*#__PURE__*/React.createElement(AlbumPicker, {
+    value: albumId,
+    onChange: setAlbumId
+  }), /*#__PURE__*/React.createElement(Field, {
+    label: "\uC7A5\uC18C / \uC9C0\uC5ED"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls,
+    value: place,
+    onChange: e => setPlace(e.target.value),
+    placeholder: "\uC608: \uC11C\uC6B8 \uD560\uBA38\uB2C8\uB301"
+  })), /*#__PURE__*/React.createElement("label", {
+    className: "flex items-center gap-2 text-sm min-h-[44px]"
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "checkbox",
+    checked: shareOriginal,
+    onChange: e => setShareOriginal(e.target.checked)
+  }), "\uC0AC\uC9C4 \uC704\uCE58 \uC815\uBCF4 \uD3EC\uD568 \uC6D0\uBCF8 \uC800\uC7A5"), /*#__PURE__*/React.createElement(Btn, {
+    onClick: upload,
+    disabled: busy || reading || !pending,
+    className: "w-full"
+  }, busy ? "올리는 중..." : failed ? `실패한 ${failed}개 다시 올리기` : "업로드")));
+};
+
+/* 006 이 있으면 새 올리기 창, 없으면 예전 창 그대로 */
+const UploadModal = props => {
+  const ready = useAlbumReady();
+  return ready ? /*#__PURE__*/React.createElement(AlbumUploadModal, props) : /*#__PURE__*/React.createElement(LegacyUploadModal, props);
+};
+
+/* ========================================================================
    19. 좋아요 / 저장 훅 (트랜잭션, 계정별) — 시니어 검토 #2
    ======================================================================== */
 // 좋아요는 사진 문서의 likedBy 배열로 관리 (색인/추가 규칙 불필요, 동시성 안전)
@@ -5691,6 +6639,7 @@ const PhotoCard = ({
   const baby = useBaby();
   // 쑥쑥찰칵처럼 사진마다 그날 나이가 붙는다 — "생후 12일"
   const age = ageTag(baby, photo.takenAt || photo.createdAt);
+  const video = AL.isVideo(photo);
   return /*#__PURE__*/React.createElement("div", {
     className: "relative group"
   }, isPrivate(photo) && /*#__PURE__*/React.createElement("span", {
@@ -5698,16 +6647,29 @@ const PhotoCard = ({
     title: "\uB098\uB9CC\uBCF4\uAE30"
   }, "\uD83D\uDD12"), age && /*#__PURE__*/React.createElement("span", {
     className: "photo-age absolute top-1 right-1 z-10 text-[12px] bg-black/50 text-white rounded-full px-1.5 py-0.5 pointer-events-none"
-  }, age), /*#__PURE__*/React.createElement("button", {
+  }, age), photo.vis === "parents" && /*#__PURE__*/React.createElement("span", {
+    className: "absolute top-1 left-1 z-10 text-[12px] bg-black/55 text-white rounded-full px-1.5 py-0.5",
+    title: "\uBD80\uBAA8\uB9CC"
+  }, "\uD83D\uDC6A"), /*#__PURE__*/React.createElement("button", {
     onClick: onOpen,
-    className: "block w-full",
-    "aria-label": `${photo.uploaderName}님의 사진 열기`
-  }, /*#__PURE__*/React.createElement("img", {
-    src: photo.url,
-    alt: photo.caption || `${photo.uploaderName}님이 올린 사진`,
+    className: "block w-full relative",
+    "aria-label": `${photo.uploaderName}님의 ${video ? "영상" : "사진"} 열기`
+  }, photo.thumbUrl || photo.url ? /*#__PURE__*/React.createElement("img", {
+    src: photo.thumbUrl || photo.url,
+    alt: photo.caption || `${photo.uploaderName}님이 올린 ${video ? "영상" : "사진"}`,
     loading: "lazy",
     className: "w-full aspect-square object-cover rounded-xl bg-slate-100 dark:bg-slate-700"
-  })), /*#__PURE__*/React.createElement("div", {
+  }) : /*#__PURE__*/React.createElement("span", {
+    className: "w-full aspect-square rounded-xl bg-slate-100 dark:bg-slate-700 flex items-center justify-center text-3xl",
+    "aria-hidden": "true"
+  }, video ? "🎬" : "🖼️"), video && /*#__PURE__*/React.createElement("span", {
+    className: "video-badge absolute inset-0 flex items-center justify-center pointer-events-none",
+    "aria-hidden": "true"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "w-11 h-11 rounded-full bg-black/45 text-white text-lg flex items-center justify-center"
+  }, "\u25B6")), video && photo.durationSec != null && /*#__PURE__*/React.createElement("span", {
+    className: "video-len absolute bottom-9 right-1 text-[12px] bg-black/60 text-white rounded-full px-1.5 tabular-nums"
+  }, AL.fmtDuration(photo.durationSec))), /*#__PURE__*/React.createElement("div", {
     className: "absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/60 to-transparent rounded-b-xl p-2 flex items-end justify-between"
   }, /*#__PURE__*/React.createElement("span", {
     className: "text-[12px] text-white/90 truncate"
@@ -5777,13 +6739,18 @@ const usePhotos = (max = 300) => {
         ...d.data()
       }));
       // 비공개 버킷이라 표시용 서명 URL 을 따로 발급받아 붙인다
-      const map = await signPaths(rows.flatMap(p => [p.thumbPath, p.previewPath, p.storagePath]));
+      // 영상 원본은 <img> 로 못 그린다 — 표시용 주소는 미리보기(첫 프레임)만 쓴다
+      const map = await signPaths(rows.flatMap(p => AL.isVideo(p) ? [p.thumbPath, p.previewPath] : [p.thumbPath, p.previewPath, p.storagePath]));
       if (!alive) return;
-      setPhotos(rows.map(p => ({
+      setPhotos(rows.map(p => AL.isVideo(p) ? {
+        ...p,
+        url: map[p.previewPath] || map[p.thumbPath] || null,
+        thumbUrl: map[p.thumbPath] || map[p.previewPath] || null
+      } : {
         ...p,
         url: map[p.previewPath] || map[p.storagePath] || map[p.thumbPath] || null,
         thumbUrl: map[p.thumbPath] || map[p.previewPath] || map[p.storagePath] || null
-      })));
+      }));
     }, e => {
       w.fail(e);
       if (alive) setPhotos([]);
@@ -6112,6 +7079,10 @@ const Gallery = ({
     user,
     isAdmin
   } = useAuth();
+  const parent = useIsParent();
+  const ready = useAlbumReady();
+  const baby = useBaby();
+  const [kind, setKind] = useState("all"); // 전체 | 사진 | 영상 (앨범 1차)
   const [lim, setLim] = useState(60); // 무한스크롤: 60장씩 늘려가며 로딩
   const photos = usePhotos(lim);
   /* 주소로도 연다 — #/gallery/calendar 또는 #/gallery/2026-12-09 (홈 '오늘의 한 장' 에서) */
@@ -6160,13 +7131,14 @@ const Gallery = ({
   const list = useMemo(() => {
     if (!photos) return [];
     // 초음파는 임신 페이지에서 별도 관리 → 갤러리에서 제외 + 공개범위 필터
-    let l = photos.filter(p => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin));
+    let l = photos.filter(p => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin, parent));
     if (cat !== "all") l = l.filter(p => p.category === cat);
+    l = AL.filterByKind(l, kind);
     if (isAdmin && uploader !== "all") l = l.filter(p => p.uploadedBy === uploader);
     if (album !== undefined) l = l.filter(p => album ? p.albumId === album.id : !p.albumId);
     const kw = q.trim().toLowerCase();
     if (kw) {
-      l = l.filter(p => (p.caption || "").toLowerCase().includes(kw) || (p.place || "").toLowerCase().includes(kw) || (p.uploaderName || "").toLowerCase().includes(kw) || (p.people || []).some(n => (n || "").toLowerCase().includes(kw)));
+      l = l.filter(p => (p.caption || "").toLowerCase().includes(kw) || (p.place || "").toLowerCase().includes(kw) || (p.uploaderName || "").toLowerCase().includes(kw) || (p.people || []).some(n => (n || "").toLowerCase().includes(kw)) || (p.tags || []).some(t => (t || "").toLowerCase().includes(kw)));
     }
     const dayOf = p => toDate(p.takenAt || p.createdAt);
     if (from) l = l.filter(p => {
@@ -6179,7 +7151,7 @@ const Gallery = ({
     });
     if (sort === "likes") l = [...l].sort((a, b) => likeCountOf(b) - likeCountOf(a));else l = [...l].sort((a, b) => toDate(b.takenAt || b.createdAt) - toDate(a.takenAt || a.createdAt));
     return l;
-  }, [photos, cat, sort, q, from, to, uploader, isAdmin, user.uid, album]);
+  }, [photos, cat, sort, q, from, to, uploader, isAdmin, parent, user.uid, album, kind]);
   const cats = [{
     v: "all",
     l: "전체"
@@ -6254,7 +7226,26 @@ const Gallery = ({
     onClick: () => setShowSlide(true),
     "aria-label": "\uC2AC\uB77C\uC774\uB4DC\uC1FC \uC2DC\uC791",
     className: "flex-1 min-h-[44px] rounded-xl bg-violet-400 text-white text-sm font-medium"
-  }, "\u25B6 \uC2AC\uB77C\uC774\uB4DC\uC1FC")), calView && photos && /*#__PURE__*/React.createElement(PhotoCalendar, {
+  }, "\u25B6 \uC2AC\uB77C\uC774\uB4DC\uC1FC")), ready && /*#__PURE__*/React.createElement("div", {
+    className: "kind-filter grid grid-cols-3 gap-1 bg-slate-100 dark:bg-slate-700 rounded-xl p-1",
+    role: "tablist",
+    "aria-label": "\uC0AC\uC9C4\xB7\uC601\uC0C1 \uBCF4\uAE30"
+  }, [{
+    v: "all",
+    l: "전체"
+  }, {
+    v: "image",
+    l: "사진"
+  }, {
+    v: "video",
+    l: "영상"
+  }].map(o => /*#__PURE__*/React.createElement("button", {
+    key: o.v,
+    role: "tab",
+    "aria-selected": kind === o.v,
+    onClick: () => setKind(o.v),
+    className: `min-h-[44px] rounded-lg text-sm font-medium ${kind === o.v ? "bg-white dark:bg-slate-800 text-teal-600 shadow-sm" : "text-slate-500 dark:text-slate-300"}`
+  }, o.l))), calView && photos && /*#__PURE__*/React.createElement(PhotoCalendar, {
     photos: list,
     uid: user.uid,
     saved: saved,
@@ -6354,7 +7345,7 @@ const Gallery = ({
       saved: saved.has(p.id),
       onOpen: () => setDetail(i)
     })))));
-  })() : /*#__PURE__*/React.createElement("div", {
+  })() : sort === "likes" ? /*#__PURE__*/React.createElement("div", {
     className: "photo-grid grid grid-cols-3 gap-2"
   }, list.map((p, i) => /*#__PURE__*/React.createElement(PhotoCard, {
     key: p.id,
@@ -6362,7 +7353,27 @@ const Gallery = ({
     uid: user.uid,
     saved: saved.has(p.id),
     onOpen: () => setDetail(i)
-  }))), /*#__PURE__*/React.createElement("div", {
+  }))) : (/* 기본: 촬영일별 묶음 — "12월 9일 (수) · 생후 1일" */
+  daySections(list).map(sec => /*#__PURE__*/React.createElement("section", {
+    key: sec.key || "none",
+    className: "day-section mb-3",
+    "aria-label": dayTitle(baby, sec.key)
+  }, /*#__PURE__*/React.createElement("h2", {
+    className: "day-head text-sm font-bold text-slate-600 dark:text-slate-300 mb-1.5 px-1"
+  }, dayTitle(baby, sec.key), " ", /*#__PURE__*/React.createElement("span", {
+    className: "text-xs font-normal text-slate-400"
+  }, sec.items.length)), /*#__PURE__*/React.createElement("div", {
+    className: "photo-grid grid grid-cols-3 gap-2"
+  }, sec.items.map(({
+    p,
+    i
+  }) => /*#__PURE__*/React.createElement(PhotoCard, {
+    key: p.id,
+    photo: p,
+    uid: user.uid,
+    saved: saved.has(p.id),
+    onOpen: () => setDetail(i)
+  })))))), /*#__PURE__*/React.createElement("div", {
     ref: sentinel,
     className: "h-8 flex items-center justify-center"
   }, canMore && /*#__PURE__*/React.createElement("span", {
@@ -6862,10 +7873,57 @@ const PhotoDetail = ({
   const [editOpen, setEditOpen] = useState(false);
   const p = list[index];
   const touch = useRef(null);
-  if (!p) return null;
-  const canEdit = isAdmin || p.uploadedBy === user.uid; // 등록자 또는 관리자
+  const parent = useIsParent();
+  const ready = useAlbumReady();
+  const deskForVideo = useDesk();
+  /* 영상 재생 — 원본은 부모만 받는다(§2). Storage 면 서명 URL, 데스크탑이면
+     받아서 blob 주소로. 초대 가족은 첫 프레임 미리보기만 본다. */
+  const [videoSrc, setVideoSrc] = useState(null);
+  const [videoErr, setVideoErr] = useState(null);
+  const isVid = !!p && AL.isVideo(p);
+  useEffect(() => {
+    setVideoSrc(null);
+    setVideoErr(null);
+    if (!p || !isVid || !parent || !p.storagePath) return;
+    let alive = true,
+      objUrl = null;
+    (async () => {
+      try {
+        if (isDeskPath(p.storagePath)) {
+          const {
+            blob,
+            original
+          } = await fetchOriginalBlob(p, deskForVideo);
+          if (!original) throw new Error("데스크탑이 꺼져 있어 영상을 열 수 없어요.");
+          objUrl = URL.createObjectURL(blob);
+          if (alive) setVideoSrc(objUrl);
+        } else {
+          const u = await signOne(p.storagePath);
+          if (!u) throw new Error("영상 주소를 받지 못했어요.");
+          if (alive) setVideoSrc(u);
+        }
+      } catch (e) {
+        if (alive) setVideoErr(errMsg(e));
+      }
+    })();
+    return () => {
+      alive = false;
+      if (objUrl) {
+        try {
+          URL.revokeObjectURL(objUrl);
+        } catch (e) {}
+      }
+    };
+  }, [p && p.id, isVid, parent, deskForVideo.client]);
+  // 훅은 모두 이른 return 위에 (사진이 지워져 p 가 사라져도 훅 순서가 같게)
   const baby = useBaby();
   const desk = useDesk();
+  const [stamping, setStamping] = useState(false);
+  if (!p) return null;
+  /* 앨범 1차(006)가 있으면: 편집·삭제·공개범위·원본·날짜 도장은 부모만.
+     나만보기는 올린 사람·관리자만 고친다. 없으면 예전처럼 올린 사람 또는 관리자. */
+  const canEdit = ready ? parent && (p.vis !== "private" || isAdmin || p.uploadedBy === user.uid) : isAdmin || p.uploadedBy === user.uid;
+  const canOriginal = ready ? parent : true;
   const age = ageTag(baby, p.takenAt || p.createdAt);
   const onDesk = isDeskPath(p.storagePath);
   const prev = () => setIndex(i => i > 0 ? i - 1 : i);
@@ -6891,7 +7949,7 @@ const PhotoDetail = ({
       } = await fetchOriginalBlob(p, desk);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = `baby_${p.id}.jpg`;
+      a.download = `baby_${p.id}.${isVid ? ((p.storagePath || "").split(".").pop() || "mp4").slice(0, 5) : "jpg"}`;
       a.click();
       URL.revokeObjectURL(a.href);
       if (!original && onDesk) toast("데스크탑이 꺼져 있어 미리보기(1600px)로 저장했어요.", "error");
@@ -6903,7 +7961,6 @@ const PhotoDetail = ({
      쑥쑥찰칵의 핵심 기능. 원본은 그대로 두고 내려받는 사본에만 찍는다.
      서명 URL 은 다른 출처라 <img> 를 바로 그리면 캔버스가 오염되므로
      blob 으로 받아 그린다. */
-  const [stamping, setStamping] = useState(false);
   const downloadStamped = async () => {
     if (stamping) return;
     setStamping(true);
@@ -6992,11 +8049,23 @@ const PhotoDetail = ({
     "aria-label": "\uC774\uC804 \uC0AC\uC9C4",
     disabled: index === 0,
     className: "absolute left-2 text-white text-4xl w-12 h-12 disabled:opacity-20 z-10"
-  }, "\u2039"), /*#__PURE__*/React.createElement("img", {
+  }, "\u2039"), isVid && videoSrc ? /*#__PURE__*/React.createElement("video", {
+    key: p.id,
+    src: videoSrc,
+    poster: p.url || undefined,
+    controls: true,
+    playsInline: true,
+    preload: "metadata",
+    className: "max-h-full max-w-full",
+    "aria-label": p.caption || "영상"
+  }) : p.url ? /*#__PURE__*/React.createElement("img", {
     src: p.url,
-    alt: p.caption || "사진",
+    alt: p.caption || (isVid ? "영상 미리보기" : "사진"),
     className: "max-h-full max-w-full object-contain"
-  }), /*#__PURE__*/React.createElement("button", {
+  }) : /*#__PURE__*/React.createElement("span", {
+    className: "text-5xl",
+    "aria-hidden": "true"
+  }, isVid ? "🎬" : "🖼️"), /*#__PURE__*/React.createElement("button", {
     onClick: next,
     "aria-label": "\uB2E4\uC74C \uC0AC\uC9C4",
     disabled: index === list.length - 1,
@@ -7029,8 +8098,19 @@ const PhotoDetail = ({
     className: "text-lg",
     "aria-hidden": "true"
   }, saved.has(p.id) ? "🔖" : "🏷️"))), p.caption && /*#__PURE__*/React.createElement("p", {
-    className: "text-sm text-slate-600 dark:text-slate-300"
-  }, p.caption), p.people && p.people.length > 0 && /*#__PURE__*/React.createElement("p", {
+    className: "photo-memo text-sm text-slate-600 dark:text-slate-300"
+  }, p.caption), p.tags && p.tags.length > 0 && /*#__PURE__*/React.createElement("div", {
+    className: "photo-tags flex flex-wrap gap-1.5"
+  }, p.tags.map(t => /*#__PURE__*/React.createElement("span", {
+    key: t,
+    className: "text-[12px] px-2 py-1 rounded-full bg-violet-50 dark:bg-violet-900/30 text-violet-600 dark:text-violet-300"
+  }, "#", t))), isVid && !parent && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uD83C\uDFAC \uC601\uC0C1\uC740 \uC5C4\uB9C8\xB7\uC544\uBE60\uB9CC \uC7AC\uC0DD\uD560 \uC218 \uC788\uC5B4\uC694. \uC5EC\uAE30 \uBCF4\uC774\uB294 \uAC74 \uCCAB \uC7A5\uBA74\uC774\uC5D0\uC694."), isVid && parent && videoErr && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-rose-500"
+  }, "\uD83C\uDFAC ", videoErr), ready && p.vis && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uACF5\uAC1C \uBC94\uC704: ", AL.VIS_LABEL[p.vis] || p.vis), p.people && p.people.length > 0 && /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 dark:text-slate-400"
   }, "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67 \uD568\uAED8: ", p.people.join(", ")), p.place && /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 dark:text-slate-400"
@@ -7045,13 +8125,13 @@ const PhotoDetail = ({
     className: "ml-2 text-violet-500 font-medium"
   }, "\uD83D\uDC76 ", age)), onDesk && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400"
-  }, "\uD83D\uDCBE \uC6D0\uBCF8\uC740 \uC9D1 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uC788\uC5B4\uC694 \xB7 \uC5EC\uAE30 \uBCF4\uC774\uB294 \uAC74 \uBBF8\uB9AC\uBCF4\uAE30"), /*#__PURE__*/React.createElement("div", {
+  }, "\uD83D\uDCBE \uC6D0\uBCF8\uC740 \uC9D1 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uC788\uC5B4\uC694 \xB7 \uC5EC\uAE30 \uBCF4\uC774\uB294 \uAC74 \uBBF8\uB9AC\uBCF4\uAE30"), (canOriginal || canEdit) && /*#__PURE__*/React.createElement("div", {
     className: "flex gap-2"
-  }, /*#__PURE__*/React.createElement(Btn, {
+  }, canOriginal && /*#__PURE__*/React.createElement(Btn, {
     variant: "ghost",
     onClick: download,
     className: "flex-1 text-sm py-2.5"
-  }, "\u2B07\uFE0F \uB2E4\uC6B4\uB85C\uB4DC"), /*#__PURE__*/React.createElement(Btn, {
+  }, "\u2B07\uFE0F \uB2E4\uC6B4\uB85C\uB4DC"), canOriginal && !isVid && /*#__PURE__*/React.createElement(Btn, {
     variant: "ghost",
     onClick: downloadStamped,
     disabled: stamping,
@@ -7067,7 +8147,7 @@ const PhotoDetail = ({
     className: "flex-1 text-sm py-2.5"
   }, "\uD83D\uDDD1\uFE0F \uC0AD\uC81C")), !canEdit && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400 text-center"
-  }, "\uC218\uC815\xB7\uC0AD\uC81C\uB294 \uC0AC\uC9C4\uC744 \uC62C\uB9B0 \uC0AC\uB78C \uB610\uB294 \uAD00\uB9AC\uC790\uB9CC \uD560 \uC218 \uC788\uC5B4\uC694.")), /*#__PURE__*/React.createElement(EditPhotoModal, {
+  }, ready ? "수정·삭제·원본 받기는 엄마·아빠만 할 수 있어요." : "수정·삭제는 사진을 올린 사람 또는 관리자만 할 수 있어요.")), canEdit && /*#__PURE__*/React.createElement(EditPhotoModal, {
     open: editOpen,
     onClose: () => setEditOpen(false),
     photo: p
@@ -7093,6 +8173,8 @@ const EditPhotoModal = ({
   const [takenAt, setTakenAt] = useState(""); // 촬영 시각 — 날짜별 달력·생후 N일이 이걸 본다
   const [busy, setBusy] = useState(false);
   const baby = useBaby();
+  const ready = useAlbumReady();
+  const [tags, setTags] = useState([]);
   useEffect(() => {
     if (!open || !photo) return;
     setCaption(photo.caption || "");
@@ -7100,7 +8182,8 @@ const EditPhotoModal = ({
     setPeople(photo.people || []);
     setPersonInput("");
     setPlace(photo.place || "");
-    setVis(photo.vis === "private" ? "private" : "public");
+    setVis(photo.vis === "private" ? "private" : ready && photo.vis === "parents" ? "parents" : "public");
+    setTags(photo.tags || []);
     setAlbumId(photo.albumId || null);
     setTakenAt(toLocalInput(photo.takenAt || photo.createdAt));
   }, [open, photo && photo.id]);
@@ -7128,10 +8211,13 @@ const EditPhotoModal = ({
         people,
         place,
         placeLower: (place || "").toLowerCase(),
-        vis,
+        vis: AL.visForDb(vis, ready),
         albumId,
         ...(when ? {
           takenAt: when
+        } : {}),
+        ...(ready ? {
+          tags: AL.cleanTags(tags)
         } : {})
       });
       toast("사진 정보를 수정했어요.", "success");
@@ -7152,13 +8238,10 @@ const EditPhotoModal = ({
     label: "\uACF5\uAC1C \uBC94\uC704",
     value: vis,
     onChange: setVis,
-    options: [{
-      value: "public",
-      label: "🌐 전체공개"
-    }, {
-      value: "private",
-      label: "🔒 나만보기"
-    }]
+    options: AL.visOptions(ready)
+  }), ready && /*#__PURE__*/React.createElement(TagPicker, {
+    value: tags,
+    onChange: setTags
   }), /*#__PURE__*/React.createElement(AlbumPicker, {
     value: albumId,
     onChange: setAlbumId
@@ -7235,6 +8318,7 @@ const Saved = () => {
     user,
     isAdmin
   } = useAuth();
+  const parent = useIsParent();
   const {
     docs
   } = useMySaved(user.uid);
@@ -7269,7 +8353,7 @@ const Saved = () => {
       active = false;
     };
   }, [docs.map(d => d.id).join(",")]);
-  const list = docs.map(d => photos[d.photoRef || d.id]).filter(Boolean).filter(p => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin)); // 초음파는 임신 페이지에서만
+  const list = docs.map(d => photos[d.photoRef || d.id]).filter(Boolean).filter(p => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin, parent)); // 초음파는 임신 페이지에서만
   const savedSet = new Set(docs.map(d => d.id));
   return /*#__PURE__*/React.createElement("div", {
     className: "p-4 space-y-3 pb-safe"
@@ -7932,7 +9016,8 @@ const DbFixCard = () => {
      한다. 그래서 그 함수가 DB 에 있는지 직접 불러본다. */
   const [applied, setApplied] = useState({
     s004: null,
-    s005: null
+    s005: null,
+    s006: null
   });
   useEffect(() => {
     let alive = true;
@@ -7951,14 +9036,17 @@ const DbFixCard = () => {
       }
     };
     (async () => {
-      const [s004, s005] = await Promise.all([probe("invite_code_exists", {
+      const [s004, s005, s006] = await Promise.all([probe("invite_code_exists", {
         p_code: ""
       }), probe("can_read_media_path", {
         p: ""
-      })]);
+      }), probe("album_features", undefined)]);
+      // 006 이 막 적용됐으면 앱 전체가 새 기능을 쓰도록 다시 묻는다
+      if (s006 === true) albumFeat.probe(true);
       if (alive) setApplied({
         s004,
-        s005
+        s005,
+        s006
       });
     })();
     return () => {
@@ -7966,6 +9054,29 @@ const DbFixCard = () => {
     };
   }, []);
   if (!pack || !pack.chunks || !pack.chunks.length) return null;
+
+  /* 조각 묶기: label 이 없는 옛 조각 = 004·005, pack.album(또는 label 에 006) = 앨범 단계.
+     모르는 label 의 조각이 오면 그 이름 그대로 따로 보여준다 (src/lib/album.ts). */
+  const groups = AL.groupSqlChunks(pack.chunks);
+  const baseChunks = (groups.find(g => g.label === "004·005 보안 수정") || {
+    chunks: []
+  }).chunks;
+  const albumPack = pack.album && Array.isArray(pack.album.chunks) && pack.album.chunks.length ? {
+    label: pack.album.label || "006 앨범",
+    chunks: pack.album.chunks.map(c => ({
+      ...c,
+      label: c.label || pack.album.label || "006 앨범"
+    })),
+    all: pack.album.all || null
+  } : (() => {
+    const g = groups.find(x => x.is006);
+    return g ? {
+      label: g.label,
+      chunks: g.chunks,
+      all: null
+    } : null;
+  })();
+  const otherGroups = groups.filter(g => g.label !== "004·005 보안 수정" && !(g.is006 && albumPack));
   const mark = n => {
     setDone(prev => {
       const next = prev.includes(n) ? prev : [...prev, n];
@@ -7978,7 +9089,7 @@ const DbFixCard = () => {
   const copy = async chunk => {
     try {
       await navigator.clipboard.writeText(chunk.sql);
-      mark(chunk.n);
+      mark(AL.sqlDoneKey(chunk));
       toast(chunk.title + " 복사했어요. Supabase 에 붙여넣고 RUN 하세요.", "success");
     } catch (e) {
       setShow(chunk);
@@ -8009,7 +9120,7 @@ const DbFixCard = () => {
     className: "block text-center py-3 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium"
   }, "Supabase SQL \uD3B8\uC9D1\uAE30 \uC5F4\uAE30 \u2197"), /*#__PURE__*/React.createElement("div", {
     className: bothApplied ? "hidden" : "grid grid-cols-5 gap-1.5"
-  }, pack.chunks.map(c => {
+  }, baseChunks.map(c => {
     const ok = done.includes(c.n);
     return /*#__PURE__*/React.createElement("button", {
       key: c.n,
@@ -8051,11 +9162,52 @@ const DbFixCard = () => {
     className: "w-full h-40 text-[12px] font-mono p-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200"
   }), /*#__PURE__*/React.createElement("button", {
     onClick: () => {
-      mark(show.n);
+      mark(AL.sqlDoneKey(show));
       setShow(null);
     },
     className: "w-full py-2.5 text-[12px] text-slate-500 dark:text-slate-300"
-  }, "\uBCF5\uC0AC\uD588\uC5B4\uC694")));
+  }, "\uBCF5\uC0AC\uD588\uC5B4\uC694")), /*#__PURE__*/React.createElement("div", {
+    className: "dbfix-006 border-t border-slate-100 dark:border-slate-700 pt-3 space-y-2"
+  }, /*#__PURE__*/React.createElement("h4", {
+    className: "text-sm font-bold text-slate-700 dark:text-slate-200"
+  }, "\uD83D\uDCF8 ", albumPack ? albumPack.label : "006 앨범"), /*#__PURE__*/React.createElement("p", {
+    className: "dbfix-006-status text-[12px] leading-relaxed text-slate-500 dark:text-slate-300",
+    role: "status"
+  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료를 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없어요. 붙여넣으면 영상 · 👪 부모만 공개 · 태그 · 초대 만료가 켜져요. 그 전에는 앱이 예전처럼 동작해요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-amber-700 dark:text-amber-300"
+  }, "\uC704\uC758 004\xB7005 \uB97C \uBA3C\uC800 \uC801\uC6A9\uD55C \uB4A4\uC5D0 \uD558\uC138\uC694."), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-5 gap-1.5"
+  }, albumPack.chunks.map(c => {
+    const ok = done.includes(AL.sqlDoneKey(c));
+    return /*#__PURE__*/React.createElement("button", {
+      key: AL.sqlDoneKey(c),
+      onClick: () => copy(c),
+      "aria-label": `${albumPack.label} ${c.title || c.n} SQL 복사${ok ? " (복사했음)" : ""}`,
+      className: `py-3 rounded-xl text-sm font-bold ${ok ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200"}`
+    }, ok ? "✓" : c.n);
+  })), albumPack.all && /*#__PURE__*/React.createElement("button", {
+    onClick: () => copy({
+      n: "006-all",
+      title: albumPack.label + " 전체",
+      sql: albumPack.all
+    }),
+    className: "w-full py-3 rounded-xl bg-violet-400 text-white text-sm font-medium"
+  }, albumPack.label, " \uC804\uCCB4 \uD55C \uBC88\uC5D0 \uBCF5\uC0AC"))), otherGroups.map(g => /*#__PURE__*/React.createElement("div", {
+    key: g.label,
+    className: "dbfix-other border-t border-slate-100 dark:border-slate-700 pt-3 space-y-2"
+  }, /*#__PURE__*/React.createElement("h4", {
+    className: "text-sm font-bold text-slate-700 dark:text-slate-200"
+  }, g.label), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-5 gap-1.5"
+  }, g.chunks.map(c => {
+    const ok = done.includes(AL.sqlDoneKey(c));
+    return /*#__PURE__*/React.createElement("button", {
+      key: AL.sqlDoneKey(c),
+      onClick: () => copy(c),
+      "aria-label": `${g.label} ${c.title || c.n} SQL 복사${ok ? " (복사했음)" : ""}`,
+      className: `py-3 rounded-xl text-sm font-bold ${ok ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200"}`
+    }, ok ? "✓" : c.n);
+  })))));
 };
 const DdayWidgetCard = () => {
   const baby = useBaby();
@@ -8128,6 +9280,75 @@ const DdayWidgetCard = () => {
      저장된 것을 확인한 뒤에만 Supabase 쪽을 지운다. 미리보기가 없는 사진은
      건너뛴다(옮기면 화면에 보일 게 없어진다). 중간에 멈춰도 안전.
    ======================================================================== */
+/* 🗄️ 데스크탑 백업 상태 — GET /backup/status, 지금 백업 POST /backup/run (admin) */
+const DeskBackupCard = ({
+  client
+}) => {
+  const toast = useToast();
+  const {
+    isAdmin
+  } = useAuth();
+  const [st, setSt] = useState(null); // null=확인 중, {…}=상태, {failed:msg}
+  const [tick, setTick] = useState(0);
+  const [running, setRunning] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    client.backupStatus().then(r => {
+      if (alive) setSt(r);
+    }).catch(e => {
+      if (alive) setSt({
+        failed: errMsg(e)
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [client, tick]);
+  if (st && st.available === false) return null; // 옛 서버 (404)
+  const run = async () => {
+    setRunning(true);
+    try {
+      const r = await client.backupRun();
+      toast(r.started ? "데스크탑 백업을 시작했어요. 몇 분 걸릴 수 있어요." : "이미 백업하고 있어요. 끝나면 여기에 보여요.", r.started ? "success" : "info");
+      setTimeout(() => setTick(t => t + 1), 1500);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setRunning(false);
+    }
+  };
+  const counts = st && !st.failed ? fmtBackupCounts(st.counts) : "";
+  return /*#__PURE__*/React.createElement(Card, {
+    className: "p-4 space-y-2 storage-backup"
+  }, /*#__PURE__*/React.createElement("h3", {
+    className: "font-bold text-slate-800 dark:text-white"
+  }, "\uD83D\uDDC4\uFE0F \uB370\uC2A4\uD06C\uD0D1 \uBC31\uC5C5"), !st ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400"
+  }, "\uD655\uC778 \uC911\u2026") : st.failed ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-rose-500",
+    role: "status"
+  }, "\uBC31\uC5C5 \uC0C1\uD0DC\uB97C \uBC1B\uC9C0 \uBABB\uD588\uC5B4\uC694 \xB7 ", st.failed) : /*#__PURE__*/React.createElement("div", {
+    className: "space-y-1",
+    role: "status"
+  }, !st.enabled && /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-amber-600 dark:text-amber-400"
+  }, "\uBC31\uC5C5\uC774 \uAEBC\uC838 \uC788\uC5B4\uC694", st.reason ? ` · ${st.reason}` : ""), st.running && /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-teal-600 dark:text-teal-400"
+  }, "\uC9C0\uAE08 \uBC31\uC5C5\uD558\uB294 \uC911\u2026"), st.lastRun ? /*#__PURE__*/React.createElement("p", {
+    className: `text-sm ${st.ok === false ? "text-rose-500" : "text-slate-600 dark:text-slate-300"}`
+  }, st.ok === false ? "⚠️ 실패" : "✅ 완료", " \xB7 \uB9C8\uC9C0\uB9C9 ", ago(st.lastRun), counts ? ` · ${counts}` : "", st.bytes != null ? ` · ${fmtBytes(st.bytes)}` : "") : /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-500 dark:text-slate-400"
+  }, "\uC544\uC9C1 \uD55C \uBC88\uB3C4 \uBC31\uC5C5\uD558\uC9C0 \uC54A\uC558\uC5B4\uC694."), st.error && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-rose-500"
+  }, st.error), st.at && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uB9E4\uC77C ", st.at, "\uC5D0 \uC790\uB3D9\uC73C\uB85C \uD574\uC694", st.keepDays ? ` · 날짜별 묶음은 ${st.keepDays}일 보관` : "", " \xB7 \uC0AC\uC9C4 \uD30C\uC77C\uC740 \uC9C0\uC6B0\uC9C0 \uC54A\uC544\uC694.")), isAdmin && st && !st.failed && st.enabled && /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: run,
+    disabled: running || st.running,
+    className: "w-full text-sm py-2.5"
+  }, running ? "요청 중…" : "🗄️ 지금 백업"));
+};
 const StorageCards = () => {
   const toast = useToast();
   const confirm = useConfirm();
@@ -8179,6 +9400,7 @@ const StorageCards = () => {
     }
     setChecking(true);
     try {
+      deskTrust.trust(u); // 관리자가 직접 넣은 주소 = 이 기기에서 확인한 주소
       const h = await deskClientFor(u).health(true);
       setHealth(h);
       toast(h.ok ? `데스크탑과 연결됐어요 ✅${h.free != null ? ` · 여유 ${fmtBytes(h.free)}` : ""}` : `연결 실패: ${h.error}`, h.ok ? "success" : "error");
@@ -8195,6 +9417,7 @@ const StorageCards = () => {
     }
     setSaving(true);
     try {
+      if (u) deskTrust.trust(u);
       await COL.settings().set({
         desk: {
           url: u || "",
@@ -8347,7 +9570,9 @@ const StorageCards = () => {
     onClick: () => save(false),
     disabled: saving,
     className: "w-full text-sm py-2.5"
-  }, "\uB370\uC2A4\uD06C\uD0D1 \uC800\uC7A5\uC18C \uC9C0\uC6B0\uAE30 (\uC774\uBBF8 \uC62E\uAE34 \uC6D0\uBCF8\uC740 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uADF8\uB300\uB85C)")), desk.client && /*#__PURE__*/React.createElement(Card, {
+  }, "\uB370\uC2A4\uD06C\uD0D1 \uC800\uC7A5\uC18C \uC9C0\uC6B0\uAE30 (\uC774\uBBF8 \uC62E\uAE34 \uC6D0\uBCF8\uC740 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uADF8\uB300\uB85C)")), desk.client && /*#__PURE__*/React.createElement(DeskBackupCard, {
+    client: desk.client
+  }), desk.client && /*#__PURE__*/React.createElement(Card, {
     className: "p-4 space-y-3 storage-migrate"
   }, /*#__PURE__*/React.createElement("h3", {
     className: "font-bold text-slate-800 dark:text-white"
@@ -8394,6 +9619,7 @@ const Settings = ({
     profile,
     isAdmin
   } = useAuth();
+  const albumReady = useAlbumReady();
   const show = name => !focus || focus === name;
   const toast = useToast();
   const confirm = useConfirm();
@@ -8693,11 +9919,15 @@ const Settings = ({
   const printSummary = async () => {
     try {
       const recs = await fetchAllRecords();
+      /* 이 창은 앱과 같은 출처라 로그인 세션을 읽을 수 있다 — 가족 누구나 쓰는
+         메모·이름이 그대로 HTML 로 들어가면 관리자가 인쇄할 때 스크립트가 돈다.
+         끼워 넣는 값은 전부 escapeHtml (src/lib/html.ts). */
+      const e = escapeHtml;
       const rowsHtml = recs.slice(-500).reverse().map(r => {
         const d = toDate(r.at);
-        return `<tr><td>${REC_LABEL[r.type] || r.type}</td><td>${d ? ymd(d) + " " + fmtTime(d) : ""}</td><td>${r.creatorName || ""}</td><td>${detailOf(r)}</td></tr>`;
+        return `<tr><td>${e(REC_LABEL[r.type] || r.type)}</td><td>${d ? e(ymd(d) + " " + fmtTime(d)) : ""}</td><td>${e(r.creatorName || "")}</td><td>${e(detailOf(r))}</td></tr>`;
       }).join("");
-      const html = `<!doctype html><html><head><meta charset="utf-8"><title>아기수첩 기록</title><style>body{font-family:sans-serif;padding:16px}h1{font-size:18px}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #ccc;padding:4px 6px;text-align:left}th{background:#f1f5f9}</style></head><body><h1>🍼 ${baby.name} 육아 기록 (${ymd(new Date())})</h1><table><thead><tr><th>종류</th><th>일시</th><th>입력자</th><th>상세</th></tr></thead><tbody>${rowsHtml}</tbody></table><script>window.onload=function(){window.print()}<\/script></body></html>`;
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>아기수첩 기록</title><style>body{font-family:sans-serif;padding:16px}h1{font-size:18px}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #ccc;padding:4px 6px;text-align:left}th{background:#f1f5f9}</style></head><body><h1>🍼 ${e(baby.name)} 육아 기록 (${e(ymd(new Date()))})</h1><table><thead><tr><th>종류</th><th>일시</th><th>입력자</th><th>상세</th></tr></thead><tbody>${rowsHtml}</tbody></table><script>window.onload=function(){window.print()}<\/script></body></html>`;
       const w = window.open("", "_blank");
       if (w) {
         w.document.write(html);
@@ -8897,7 +10127,7 @@ const Settings = ({
   }, "(\uCD1D\uAD00\uB9AC\uC790=\uC5C4\uB9C8\xB7\uC544\uBE60)")), /*#__PURE__*/React.createElement(Btn, {
     onClick: () => setAddOpen(true),
     className: "text-sm py-2 px-3"
-  }, "\uD83D\uDC8C \uAC00\uC871 \uCD08\uB300")), !users ? /*#__PURE__*/React.createElement(Spinner, null) : /*#__PURE__*/React.createElement("ul", {
+  }, "\uD83D\uDC8C \uAC00\uC871 \uCD08\uB300")), albumReady && /*#__PURE__*/React.createElement(InviteManager, null), !users ? /*#__PURE__*/React.createElement(Spinner, null) : /*#__PURE__*/React.createElement("ul", {
     className: "space-y-2"
   }, [...users].sort((a, b) => (a.approved === false ? -1 : 1) - (b.approved === false ? -1 : 1)).map(u => {
     const pending = u.approved === false && u.role !== "admin";
@@ -8975,6 +10205,133 @@ const Settings = ({
     onClose: () => setStatusUser(null),
     u: statusUser
   }));
+};
+
+/* 초대 코드 관리 (006 이 있을 때) — 만료일 · 새 코드(7일) · 초대 취소 · 링크 공유.
+   링크는 앱 주소 + ?invite=코드 (사진 링크가 아니다). 가입 화면이 코드를 채운다.
+   회수는 계정 관리의 차단·등급 변경으로 한다. */
+const InviteManager = () => {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [info, setInfo] = useState(null); // {code, expiresAt} · null=불러오는 중
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    try {
+      const {
+        data,
+        error
+      } = await sb.rpc("invite_info");
+      if (error) throw error;
+      setInfo(AL.parseInviteInfo(data));
+    } catch (e) {
+      setInfo({
+        code: null,
+        expiresAt: null,
+        failed: errMsg(e)
+      });
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+  const reset = async () => {
+    if (!(await confirm("새 초대 코드를 만들까요? (7일 동안 쓸 수 있어요)\n예전 코드는 더 이상 쓸 수 없게 됩니다.", {
+      ok: "새 코드",
+      variant: "primary"
+    }))) return;
+    setBusy(true);
+    try {
+      const {
+        error
+      } = await sb.rpc("reset_invite_code", {
+        p_days: 7
+      });
+      if (error) throw error;
+      await load();
+      toast("새 초대 코드를 만들었어요 (7일).", "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const revoke = async () => {
+    if (!(await confirm("초대를 취소할까요?\n지금 코드로는 더 가입할 수 없어요. 이미 가입한 가족은 그대로예요.", {
+      ok: "초대 취소"
+    }))) return;
+    setBusy(true);
+    try {
+      const {
+        error
+      } = await sb.rpc("revoke_invite");
+      if (error) throw error;
+      await load();
+      toast("초대를 취소했어요.", "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const code = info && info.code;
+  const link = code ? AL.inviteLink(location.origin, location.pathname, code) : "";
+  const share = async () => {
+    if (!link) return;
+    const text = `또또 가족 앱에 초대합니다 👶\n아래 링크를 열고 가입하면 초대 코드가 채워져 있어요.\n${link}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: "또또 가족 앱",
+          text,
+          url: link
+        });
+        return;
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(link);
+      toast("초대 링크를 복사했어요. 붙여넣어 보내세요!", "success");
+    } catch (e) {
+      toast("복사가 안 되면 링크를 길게 눌러 복사해 주세요.", "error");
+    }
+  };
+  return /*#__PURE__*/React.createElement("div", {
+    className: "invite-card bg-slate-50 dark:bg-slate-900/40 rounded-2xl p-3 space-y-2"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center justify-between gap-2"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "min-w-0"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uCD08\uB300 \uCF54\uB4DC"), /*#__PURE__*/React.createElement("p", {
+    className: "invite-code text-xl font-bold tracking-[0.25em] text-teal-600 dark:text-teal-300"
+  }, !info ? "…" : code || "없음")), /*#__PURE__*/React.createElement("p", {
+    className: "invite-expiry text-[12px] text-slate-500 dark:text-slate-300 text-right"
+  }, !info ? "" : info.failed ? "불러오지 못했어요" : code ? AL.inviteExpiryText(info.expiresAt) : "초대 취소됨 · 새 코드를 만들면 다시 초대할 수 있어요")), link && /*#__PURE__*/React.createElement("input", {
+    className: inputCls + " text-xs",
+    value: link,
+    readOnly: true,
+    onFocus: e => e.target.select(),
+    "aria-label": "\uCD08\uB300 \uB9C1\uD06C"
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-3 gap-1.5"
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: share,
+    disabled: !code || busy,
+    className: "text-xs px-2 min-h-[44px] rounded-lg bg-teal-500 text-white font-medium disabled:opacity-40"
+  }, "\uD83D\uDC8C \uCD08\uB300 \uB9C1\uD06C \uACF5\uC720"), /*#__PURE__*/React.createElement("button", {
+    onClick: reset,
+    disabled: busy,
+    className: "text-xs px-2 min-h-[44px] rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200"
+  }, "\uC0C8 \uCF54\uB4DC (7\uC77C)"), /*#__PURE__*/React.createElement("button", {
+    onClick: revoke,
+    disabled: !code || busy,
+    className: "text-xs px-2 min-h-[44px] rounded-lg bg-rose-100 text-rose-600 disabled:opacity-40"
+  }, "\uCD08\uB300 \uCDE8\uC18C")), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400 leading-relaxed"
+  }, "\uAC00\uC785\uD55C \uAC00\uC871\uC740 ", /*#__PURE__*/React.createElement("b", null, "\uC2B9\uC778"), "\uD574\uC57C \uC0AC\uC9C4\uC744 \uBCFC \uC218 \uC788\uC5B4\uC694. \uACF5\uC720\uD558\uB294 \uAC74 \uC571 \uC8FC\uC18C\uC640 \uCF54\uB4DC\uBFD0\uC774\uC5D0\uC694(\uC0AC\uC9C4 \uB9C1\uD06C \uC544\uB2D8)."));
 };
 
 // 가족 초대 모달
@@ -9379,6 +10736,8 @@ const ImportModal = ({
             ...data.baby
           };
           delete bb.units;
+          // 데스크탑 주소는 가져오지 않는다 — 파일 하나로 로그인 토큰이 남의 서버로 가게 할 수 있다
+          delete bb.desk;
           await COL.settings().set(bb, {
             merge: true
           });
@@ -10072,11 +11431,12 @@ const MainApp = () => {
   }, /*#__PURE__*/React.createElement(Header, {
     dark: dark,
     setDark: setDark
-  }), /*#__PURE__*/React.createElement(MedalWatcher, null), /*#__PURE__*/React.createElement(InstallBanner, null), /*#__PURE__*/React.createElement(DbHealthBanner, null), /*#__PURE__*/React.createElement("main", {
+  }), /*#__PURE__*/React.createElement(MedalWatcher, null), /*#__PURE__*/React.createElement(InstallBanner, null), /*#__PURE__*/React.createElement(DbHealthBanner, null), /*#__PURE__*/React.createElement(DeskTrustPrompt, null), /*#__PURE__*/React.createElement("main", {
     className: "app-main"
   }, tab === "dashboard" && /*#__PURE__*/React.createElement(Dashboard, {
     go: go,
-    onCapture: () => homeCamera.current?.click()
+    onCapture: () => homeCamera.current?.click(),
+    openUpload: () => openUpload("baby")
   }), tab === "records" && /*#__PURE__*/React.createElement(Records, {
     sub: recSub,
     setSub: setRecSub,

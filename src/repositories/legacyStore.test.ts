@@ -48,6 +48,7 @@ function fakeClient(seed: Record<string, Row[]> = {}) {
         return api;
       },
       limit: (n) => { rows = rows.slice(0, n); return api; },
+      in: (col, vals) => { log.push({ op: "in", table, payload: col, opts: vals }); rows = rows.filter((r) => (vals as unknown[]).includes(r[col])); return api; },
       maybeSingle: () => Promise.resolve({ data: rows[0] ?? null, error: null }),
       single: () => Promise.resolve({ data: rows[0] ?? null, error: null }),
       insert: (o) => {
@@ -136,6 +137,22 @@ describe("기록 저장", () => {
     const f = fakeClient({ records: [] });
     await createStore(f.client).COL.records().add({ type: "memo", at: SV.serverTimestamp() });
     expect(String(f.db.records![0]!.at)).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+});
+
+describe("앨범: 앱이 정한 id · where in", () => {
+  it("add(obj, {id}) 는 그 id 로 넣는다 (다시 올려도 한 번만)", async () => {
+    const f = fakeClient({ media: [] });
+    const { id } = await createStore(f.client).COL.photos().add({ caption: "첫 목욕", type: "video", tags: ["첫 목욕"], durationSec: 12.5 }, { id: "uuid-1" });
+    expect(id).toBe("uuid-1");
+    const row = f.db.media![0]!;
+    expect(row).toMatchObject({ id: "uuid-1", caption: "첫 목욕", type: "video", tags: ["첫 목욕"], duration_sec: 12.5 });
+  });
+  it("where(id, in, […]) 는 .in 으로 묻는다", async () => {
+    const f = fakeClient({ media: [{ id: "a", caption: "A" }, { id: "b", caption: "B" }, { id: "c", caption: "C" }] });
+    const snap = await createStore(f.client).COL.photos().where("id", "in", ["a", "c"]).get();
+    expect(snap.docs.map((d) => d.id).sort()).toEqual(["a", "c"]);
+    expect(f.log.find((l) => l.op === "in")).toMatchObject({ table: "media", payload: "id", opts: ["a", "c"] });
   });
 });
 

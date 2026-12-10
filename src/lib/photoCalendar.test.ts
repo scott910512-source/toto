@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ageTag, daysOld, stampText, groupByDay, monthGrid, shiftMonth, photoDay } from "./photoCalendar";
+import { ageTag, daysOld, stampText, groupByDay, monthGrid, shiftMonth, photoDay, dayTitle, daySections } from "./photoCalendar";
 
 const born = { name: "또또", birthDate: "2026-12-08", birthTime: "14:20", dueDate: "2026-12-14" };
 const at = (s: string) => new Date(`${s}T10:30:00`);
@@ -74,5 +74,29 @@ describe("shiftMonth", () => {
   it("해를 넘긴다", () => {
     expect(shiftMonth(2026, 12, 1)).toEqual({ year: 2027, month: 1 });
     expect(shiftMonth(2027, 1, -1)).toEqual({ year: 2026, month: 12 });
+  });
+});
+
+describe("dayTitle / daySections", () => {
+  const now = new Date("2026-12-10T09:00:00");
+  it("날짜·요일·생후 N일", () => {
+    expect(dayTitle(born, "2026-12-09", now)).toBe("12월 9일 (수) · 생후 1일");
+    expect(dayTitle(born, "2026-12-08", now)).toBe("12월 8일 (화) · 태어난 날");
+    expect(dayTitle({}, "2026-12-09", now)).toBe("12월 9일 (수)");
+    expect(dayTitle(born, "2027-03-18", now)).toBe("2027년 3월 18일 (목) · 100일");
+    expect(dayTitle(born, "", now)).toBe("날짜 없음");
+  });
+  it("같은 날끼리 묶고 원래 위치를 기억한다", () => {
+    const list = [
+      { id: "a", takenAt: "2026-12-09T10:00:00" },
+      { id: "b", takenAt: "2026-12-09T08:00:00" },
+      { id: "c", takenAt: "2026-12-08T20:00:00" },
+    ];
+    const s = daySections(list);
+    expect(s.map((x) => [x.key, x.items.map((it) => `${it.p.id}${it.i}`)])).toEqual([
+      ["2026-12-09", ["a0", "b1"]],
+      ["2026-12-08", ["c2"]],
+    ]);
+    expect(daySections([])).toEqual([]);
   });
 });

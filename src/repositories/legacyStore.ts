@@ -22,6 +22,8 @@ type Row = Record<string, unknown>;
 export interface MinimalQuery {
   select: (cols: string) => MinimalQuery;
   eq: (col: string, v: unknown) => MinimalQuery;
+  /** where(f, "in", [...]) 용. 없는 클라이언트면 "in" 을 쓸 수 없다 */
+  in?: (col: string, vs: unknown[]) => MinimalQuery;
   order: (col: string, opt: { ascending: boolean; nullsFirst: boolean }) => MinimalQuery;
   limit: (n: number) => MinimalQuery;
   maybeSingle: () => Promise<{ data: Row | null; error: unknown }>;
@@ -236,7 +238,7 @@ export function createStore(sb: MinimalClient, opts: StoreOptions = {}) {
 
   /* ── 조건 붙이기 ──────────────────────────────────────────────────── */
   type Op =
-    | { k: "where"; f: string; v: unknown }
+    | { k: "where"; f: string; v: unknown; op?: "in" }
     | { k: "order"; f: string; dir?: string }
     | { k: "limit"; n: number };
 
@@ -245,7 +247,7 @@ export function createStore(sb: MinimalClient, opts: StoreOptions = {}) {
     const F = FIELD_COL[name] || {};
     const out: Array<[string, unknown]> = [];
     for (const o of ops) {
-      if (o.k !== "where") continue;
+      if (o.k !== "where" || o.op === "in") continue;
       // 역할은 화면 이름으로 들어오므로 DB 이름으로 바꿔 찾는다
       const v = o.f === "role" ? (ROLE_TO_DB[String(o.v)] ?? o.v) : o.v;
       out.push([F[o.f] || o.f, v]);
@@ -259,7 +261,10 @@ export function createStore(sb: MinimalClient, opts: StoreOptions = {}) {
     let out = q;
     let i = 0;
     for (const o of ops) {
-      if (o.k === "where") {
+      if (o.k === "where" && o.op === "in") {
+        if (!out.in) throw new Error("이 연결은 where(…, \"in\", …) 를 지원하지 않아요.");
+        out = out.in(F[o.f] || o.f, Array.isArray(o.v) ? o.v : []);
+      } else if (o.k === "where") {
         const [col, v] = eqs[i++]!;
         out = out.eq(col, v);
       } else if (o.k === "order") {
@@ -274,8 +279,12 @@ export function createStore(sb: MinimalClient, opts: StoreOptions = {}) {
   function collHandle(name: string) {
     const M = mapperOf(name);
     const make = (ops: Op[]) => ({
-      /** op 은 "==" 만 받는다. 다른 것을 조용히 등호로 바꾸면 엉뚱한 결과가 나온다. */
+      /** op 은 "==" 와 "in" 만 받는다. 다른 것을 조용히 등호로 바꾸면 엉뚱한 결과가 나온다. */
       where(f: string, op: string, v: unknown) {
+        if (op === "in") {
+          if (!Array.isArray(v)) throw new Error(`where(…, "in", …) 에는 배열을 주세요.`);
+          return make([...ops, { k: "where", f, v, op: "in" }]);
+        }
         if (op !== "==" && op !== "=") {
           throw new Error(`where 는 "==" 만 지원합니다 (받은 값: ${op}). 나머지는 화면에서 걸러주세요.`);
         }
@@ -284,9 +293,12 @@ export function createStore(sb: MinimalClient, opts: StoreOptions = {}) {
       orderBy: (f: string, dir?: string) => make([...ops, { k: "order", f, dir }]),
       limit: (n: number) => make([...ops, { k: "limit", n }]),
       doc: (id: string) => docHandle(name, id),
-      add: async (obj: Row): Promise<{ id: string }> => {
+      /** opt.id 를 주면 그 id 로 넣는다 — 같은 id 로 두 번 넣으면 DB 가 23505 로 막는다
+          (앱이 id 를 먼저 정해 두면 새로고침 뒤 다시 올려도 한 번만 들어간다) */
+      add: async (obj: Row, opt?: { id?: string }): Promise<{ id: string }> => {
         const { row, data } = M.split(obj);
         const payload = resolveRow(row, null);
+        if (opt?.id) payload.id = opt.id;
         if (data) payload.data = resolveJsonb(data, {});
         const { data: ins, error } = await sb.from(M.table).insert(payload).select("id").single();
         if (error) throw error;

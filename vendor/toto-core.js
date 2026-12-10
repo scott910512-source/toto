@@ -321,7 +321,11 @@ var TotoCoreBundle = function(exports) {
     width: "width",
     height: "height",
     bytes: "bytes",
-    mime: "mime"
+    mime: "mime",
+    // 앨범 1차 (006) — tags·duration_sec 는 006 이 있을 때만 화면이 보낸다
+    type: "type",
+    tags: "tags",
+    durationSec: "duration_sec"
   };
   const photos = {
     table: "media",
@@ -349,7 +353,10 @@ var TotoCoreBundle = function(exports) {
       width: r.width,
       height: r.height,
       bytes: r.bytes,
-      type: r.type
+      mime: r.mime || null,
+      type: r.type === "video" ? "video" : "image",
+      tags: Array.isArray(r.tags) ? r.tags : [],
+      durationSec: typeof r.duration_sec === "number" ? r.duration_sec : r.duration_sec != null && r.duration_sec !== "" && Number.isFinite(Number(r.duration_sec)) ? Number(r.duration_sec) : null
     }),
     split: (o) => {
       const row = {};
@@ -429,7 +436,9 @@ var TotoCoreBundle = function(exports) {
       createdAt: "uploaded_at",
       uploadedBy: "uploaded_by",
       vis: "vis",
-      favorite: "favorite"
+      favorite: "favorite",
+      id: "id",
+      type: "type"
     },
     albums: { sortOrder: "sort_order", createdBy: "created_by", createdAt: "created_at" },
     users: { role: "role", approved: "approved" }
@@ -580,7 +589,7 @@ var TotoCoreBundle = function(exports) {
       const F = FIELD_COL[name] || {};
       const out = [];
       for (const o of ops) {
-        if (o.k !== "where") continue;
+        if (o.k !== "where" || o.op === "in") continue;
         const v = o.f === "role" ? (_a2 = ROLE_TO_DB[String(o.v)]) != null ? _a2 : o.v : o.v;
         out.push([F[o.f] || o.f, v]);
       }
@@ -592,7 +601,10 @@ var TotoCoreBundle = function(exports) {
       let out = q;
       let i = 0;
       for (const o of ops) {
-        if (o.k === "where") {
+        if (o.k === "where" && o.op === "in") {
+          if (!out.in) throw new Error('이 연결은 where(…, "in", …) 를 지원하지 않아요.');
+          out = out.in(F[o.f] || o.f, Array.isArray(o.v) ? o.v : []);
+        } else if (o.k === "where") {
           const [col, v] = eqs[i++];
           out = out.eq(col, v);
         } else if (o.k === "order") {
@@ -606,8 +618,12 @@ var TotoCoreBundle = function(exports) {
     function collHandle(name) {
       const M = mapperOf(name);
       const make = (ops) => ({
-        /** op 은 "==" 만 받는다. 다른 것을 조용히 등호로 바꾸면 엉뚱한 결과가 나온다. */
+        /** op 은 "==" 와 "in" 만 받는다. 다른 것을 조용히 등호로 바꾸면 엉뚱한 결과가 나온다. */
         where(f, op, v) {
+          if (op === "in") {
+            if (!Array.isArray(v)) throw new Error(`where(…, "in", …) 에는 배열을 주세요.`);
+            return make([...ops, { k: "where", f, v, op: "in" }]);
+          }
           if (op !== "==" && op !== "=") {
             throw new Error(`where 는 "==" 만 지원합니다 (받은 값: ${op}). 나머지는 화면에서 걸러주세요.`);
           }
@@ -616,9 +632,12 @@ var TotoCoreBundle = function(exports) {
         orderBy: (f, dir) => make([...ops, { k: "order", f, dir }]),
         limit: (n) => make([...ops, { k: "limit", n }]),
         doc: (id) => docHandle(name, id),
-        add: async (obj) => {
+        /** opt.id 를 주면 그 id 로 넣는다 — 같은 id 로 두 번 넣으면 DB 가 23505 로 막는다
+            (앱이 id 를 먼저 정해 두면 새로고침 뒤 다시 올려도 한 번만 들어간다) */
+        add: async (obj, opt) => {
           const { row, data } = M.split(obj);
           const payload = resolveRow(row, null);
+          if (opt == null ? void 0 : opt.id) payload.id = opt.id;
           if (data) payload.data = resolveJsonb(data, {});
           const { data: ins, error } = await sb.from(M.table).insert(payload).select("id").single();
           if (error) throw error;
@@ -810,14 +829,7 @@ var TotoCoreBundle = function(exports) {
       if (!t) throw new Error("로그인이 필요해요.");
       return { Authorization: `Bearer ${t}` };
     };
-    const fail = (res) => {
-      if (res.status === 401) return new Error("데스크탑 저장소가 로그인을 받아주지 않았어요. 다시 로그인해 보세요.");
-      if (res.status === 403) return new Error("이 사진을 데스크탑에서 다룰 권한이 없어요.");
-      if (res.status === 404) return new Error("데스크탑에 그 사진이 없어요.");
-      if (res.status === 413) return new Error("사진이 너무 커서 데스크탑이 받지 않았어요.");
-      if (res.status === 507) return new Error("데스크탑 디스크가 가득 찼어요.");
-      return new Error(`데스크탑 저장소 오류 (HTTP ${res.status})`);
-    };
+    const fail = (res) => deskError(res.status);
     async function health(force = false) {
       const t = now();
       if (!force && cached && t - cached.at < ttl) return cached.h;
@@ -825,7 +837,18 @@ var TotoCoreBundle = function(exports) {
       try {
         const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
         const timer = ctrl ? setTimeout(() => ctrl.abort(), 6e3) : null;
-        const res = await doFetch(`${url}/health`, { method: "GET", signal: ctrl == null ? void 0 : ctrl.signal, cache: "no-store" });
+        let tok = null;
+        try {
+          tok = await o.getToken();
+        } catch {
+          tok = null;
+        }
+        const res = await doFetch(`${url}/health`, {
+          method: "GET",
+          signal: ctrl == null ? void 0 : ctrl.signal,
+          cache: "no-store",
+          ...tok ? { headers: { Authorization: `Bearer ${tok}` } } : {}
+        });
         if (timer) clearTimeout(timer);
         if (!res.ok) h = { ok: false, error: `HTTP ${res.status}` };
         else {
@@ -845,6 +868,12 @@ var TotoCoreBundle = function(exports) {
         headers: { ...await authed(), "Content-Type": contentType },
         body
       });
+      if (res.status === 409) {
+        const have = await size(key);
+        const want = sizeOf(body);
+        if (have != null && have === want) return { bytes: have };
+        throw deskError(409);
+      }
       if (!res.ok) throw fail(res);
       const j = await res.json().catch(() => ({}));
       return { bytes: (_a2 = num(j.bytes)) != null ? _a2 : sizeOf(body) };
@@ -866,7 +895,116 @@ var TotoCoreBundle = function(exports) {
       if (res.status === 404) return;
       if (!res.ok) throw fail(res);
     }
-    return { url, health, put, get, size, del };
+    async function backupStatus() {
+      const res = await doFetch(`${url}/backup/status`, { method: "GET", headers: await authed(), cache: "no-store" });
+      if (res.status === 404) return { ...parseBackupStatus({}), available: false, enabled: false };
+      if (!res.ok) throw fail(res);
+      const j = await res.json().catch(() => ({}));
+      return parseBackupStatus(j);
+    }
+    async function backupRun() {
+      const res = await doFetch(`${url}/backup/run`, { method: "POST", headers: await authed() });
+      if (res.status === 409) return { started: false, running: true };
+      if (res.status === 404) throw new Error("이 데스크탑 서버는 백업 기능이 없어요. 서버를 새 버전으로 바꿔 주세요.");
+      if (res.status === 503) throw new Error("데스크탑 백업이 꺼져 있어요 (.env 의 백업 계정을 확인해 주세요).");
+      if (!res.ok) throw fail(res);
+      return { started: true, running: true };
+    }
+    return { url, health, put, get, size, del, backupStatus, backupRun };
+  }
+  function deskError(status) {
+    switch (status) {
+      case 401:
+        return new Error("데스크탑 저장소가 로그인을 받아주지 않았어요. 다시 로그인해 보세요.");
+      case 403:
+        return new Error("이 사진을 데스크탑에서 다룰 권한이 없어요.");
+      case 404:
+        return new Error("데스크탑에 그 사진이 없어요.");
+      case 409:
+        return new Error("데스크탑에 이미 있는 파일이에요 (크기가 달라 덮어쓰지 않았어요).");
+      case 413:
+        return new Error("사진이 너무 커서 데스크탑이 받지 않았어요.");
+      case 415:
+        return new Error("데스크탑이 지원하지 않는 파일 형식이에요.");
+      case 429:
+        return new Error("데스크탑에 올리는 게 많아요. 잠시 후 다시 해 주세요.");
+      case 507:
+        return new Error("데스크탑 디스크 공간 부족 — 디스크가 가득 찼어요.");
+      default:
+        return new Error(`데스크탑 저장소 오류 (HTTP ${status})`);
+    }
+  }
+  const strOrNull = (v) => typeof v === "string" && v ? v : typeof v === "number" && Number.isFinite(v) ? new Date(v).toISOString() : null;
+  const countsOf = (v) => {
+    const out = {};
+    if (v && typeof v === "object") {
+      for (const [k, n] of Object.entries(v)) {
+        if (typeof n === "number" && Number.isFinite(n)) out[k] = n;
+      }
+    }
+    return out;
+  };
+  function parseBackupStatus(j) {
+    var _a, _b, _c, _d;
+    const o = j || {};
+    const lr = o.lastRun && typeof o.lastRun === "object" ? o.lastRun : null;
+    const lastRun = lr ? (_a = strOrNull(lr.finishedAt)) != null ? _a : strOrNull(lr.startedAt) : strOrNull(o.lastRun);
+    const okv = lr && typeof lr.ok === "boolean" ? lr.ok : typeof o.ok === "boolean" ? o.ok : null;
+    const counts = lr && lr.counts ? countsOf(lr.counts) : countsOf(o.counts);
+    const errv = lr && typeof lr.error === "string" && lr.error ? lr.error : typeof o.error === "string" && o.error ? o.error : null;
+    return {
+      available: true,
+      enabled: o.enabled !== false,
+      reason: typeof o.reason === "string" && o.reason ? o.reason : null,
+      running: o.running === true,
+      at: typeof o.at === "string" && o.at ? o.at : null,
+      nextRunAt: strOrNull(o.nextRunAt),
+      keepDays: (_b = num(o.keepDays)) != null ? _b : null,
+      lastRun,
+      ok: lastRun || lr ? okv : null,
+      counts,
+      bytes: (_d = (_c = lr ? num(lr.bytes) : void 0) != null ? _c : num(o.bytes)) != null ? _d : null,
+      error: errv
+    };
+  }
+  const COUNT_LABEL = {
+    records: ["기록", "건"],
+    media: ["사진", "장"],
+    photos: ["사진", "장"],
+    albums: ["앨범", "개"],
+    files: ["파일", "개"],
+    downloaded: ["새로 받음", "개"],
+    skipped: ["이미 있음", "개"],
+    failed: ["실패", "개"]
+  };
+  function fmtBackupCounts(counts) {
+    return Object.entries(counts || {}).map(([k, v]) => {
+      const l = COUNT_LABEL[k];
+      return l ? `${l[0]} ${v.toLocaleString()}${l[1]}` : `${k} ${v}`;
+    }).join(" · ");
+  }
+  const DESK_TRUST_KEY = "toto-desk-trusted";
+  function deskOrigin(input) {
+    const u = normalizeDeskUrl(input);
+    if (!u) return null;
+    try {
+      return new URL(u).origin;
+    } catch {
+      return null;
+    }
+  }
+  function isTrustedDesk(input, trusted) {
+    const o = deskOrigin(input);
+    return !!o && !!trusted && o === trusted;
+  }
+  function deskHost(input) {
+    const o = deskOrigin(input);
+    if (!o) return "";
+    try {
+      return new URL(o).host;
+    } catch {
+      return "";
+    }
   }
   const num = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
   const sizeOf = (b) => b instanceof Blob ? b.size : b.byteLength;
@@ -979,9 +1117,10 @@ var TotoCoreBundle = function(exports) {
     };
   }
   const isPrivate = (vis) => (vis || "public") === "private";
-  function canSeePhoto(p, uid, isAdmin) {
+  function canSeePhoto(p, uid, isAdmin, isParent2 = isAdmin) {
     if (!p) return false;
     if (isAdmin) return true;
+    if ((p.vis || "") === "parents") return isParent2;
     if (!isPrivate(p.vis)) return true;
     return !!uid && p.uploadedBy === uid;
   }
@@ -1197,6 +1336,279 @@ var TotoCoreBundle = function(exports) {
     return { year: d.getFullYear(), month: d.getMonth() + 1 };
   }
   const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
+  function dayTitle(baby, key, now = /* @__PURE__ */ new Date()) {
+    if (!isValidYmd(key)) return "날짜 없음";
+    const d = /* @__PURE__ */ new Date(`${key}T12:00:00`);
+    const base = `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEKDAYS_KO[d.getDay()]})`;
+    const withYear = d.getFullYear() !== now.getFullYear() ? `${d.getFullYear()}년 ${base}` : base;
+    const age = ageTag(baby, d);
+    return age ? `${withYear} · ${age}` : withYear;
+  }
+  function daySections(list) {
+    const out = [];
+    list.forEach((p, i) => {
+      const key = photoDay(p) || "";
+      const last = out[out.length - 1];
+      if (last && last.key === key) last.items.push({ p, i });
+      else out.push({ key, items: [{ p, i }] });
+    });
+    return out;
+  }
+  function isParent(profile, isAdmin = false) {
+    if (isAdmin) return true;
+    if (!profile) return false;
+    if (profile.approved === false || profile.disabled) return false;
+    const db = profile.roleDb;
+    if (typeof db === "string" && db) return db === "admin" || db === "parent";
+    return profile.role === "admin" || profile.role === "member";
+  }
+  function isMissingFunction(err) {
+    var _a, _b, _c;
+    if (!err) return false;
+    const e = err;
+    const s = `${String((_a = e.message) != null ? _a : "")} ${String((_b = e.code) != null ? _b : "")} ${String((_c = e.details) != null ? _c : "")}`;
+    return /PGRST202|could not find the function|does not exist|42883/i.test(s);
+  }
+  function albumReadyFrom(res) {
+    if (!res || res.error) return false;
+    const d = res.data;
+    if (d && typeof d === "object" && typeof d.version === "number") return d.version >= 6;
+    return res.data != null && res.data !== false;
+  }
+  function visOptions(ready) {
+    if (!ready) return [{ value: "public", label: "🌐 전체공개" }, { value: "private", label: "🔒 나만보기" }];
+    return [
+      { value: "parents", label: "👪 부모만" },
+      { value: "public", label: "👨‍👩‍👧 초대한 가족" },
+      { value: "private", label: "🔒 나만보기" }
+    ];
+  }
+  const defaultVis = (ready) => ready ? "parents" : "public";
+  function visForDb(vis, ready) {
+    const v = String(vis || "public");
+    if (v === "private") return "private";
+    if (v === "parents") return ready ? "parents" : "public";
+    return "public";
+  }
+  const VIS_LABEL = {
+    parents: "👪 부모만",
+    public: "👨‍👩‍👧 초대한 가족",
+    private: "🔒 나만보기"
+  };
+  const MIB = 1024 * 1024;
+  const PHOTO_MAX_BYTES = 20 * MIB;
+  const VIDEO_MAX_BYTES = 100 * MIB;
+  const VIDEO_MAX_SEC = 60;
+  const VIDEO_MIMES = ["video/mp4", "video/quicktime"];
+  const ALBUM_ACCEPT = "image/*,video/mp4,video/quicktime";
+  function mediaKindOf(file) {
+    const t = String(file.type || "").toLowerCase();
+    const n = String(file.name || "").toLowerCase();
+    if (t.startsWith("video/")) return VIDEO_MIMES.includes(t) ? "video" : null;
+    if (!t && /\.(mp4|mov)$/.test(n)) return "video";
+    if (t.startsWith("image/") || !t) return "image";
+    return null;
+  }
+  function checkMediaLimits(o) {
+    if (o.kind === null) return "동영상은 mp4·mov 만 올릴 수 있어요.";
+    if (o.kind === "image") {
+      if (o.bytes > PHOTO_MAX_BYTES) return `사진이 너무 커요 (${(o.bytes / MIB).toFixed(1)}MB). 20MB 이하만 올릴 수 있어요.`;
+      return null;
+    }
+    if (o.bytes > VIDEO_MAX_BYTES) return `영상이 너무 커요 (${(o.bytes / MIB).toFixed(0)}MB). 100MB 이하만 올릴 수 있어요.`;
+    if (o.durationSec != null && Number.isFinite(o.durationSec) && o.durationSec > VIDEO_MAX_SEC + 0.5) {
+      return `영상이 너무 길어요 (${fmtDuration(o.durationSec)}). 1분 이하만 올릴 수 있어요.`;
+    }
+    return null;
+  }
+  function fmtDuration(sec) {
+    const n = typeof sec === "number" ? sec : Number(sec);
+    if (!Number.isFinite(n) || n < 0) return "";
+    const s = Math.round(n);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }
+  function durationForDb(sec) {
+    const n = typeof sec === "number" ? sec : Number(sec);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return Math.min(61, Math.round(n * 10) / 10);
+  }
+  function isDuplicateKey(err) {
+    var _a, _b;
+    if (!err) return false;
+    const e = err;
+    return String((_a = e.code) != null ? _a : "") === "23505" || /duplicate key/i.test(String((_b = e.message) != null ? _b : ""));
+  }
+  function newMediaId(rand = defaultUuid) {
+    return rand();
+  }
+  function defaultUuid() {
+    const c = globalThis.crypto;
+    if (c && typeof c.randomUUID === "function") return c.randomUUID();
+    const b = new Uint8Array(16);
+    if (c && typeof c.getRandomValues === "function") c.getRandomValues(b);
+    else for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+    b[6] = b[6] & 15 | 64;
+    b[8] = b[8] & 63 | 128;
+    const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+  const PRESET_TAGS = ["첫 목욕", "배꼽 떨어진 날", "첫 웃음", "첫 외출"];
+  function normalizeTag(s) {
+    return String(s != null ? s : "").trim().replace(/^#+/, "").replace(/\s+/g, " ").trim().slice(0, 20);
+  }
+  function cleanTags(tags) {
+    const out = [];
+    for (const t of Array.isArray(tags) ? tags : []) {
+      const n = normalizeTag(t);
+      if (n && !out.includes(n)) out.push(n);
+      if (out.length >= 10) break;
+    }
+    return out;
+  }
+  const isVideo = (p) => !!p && p.type === "video";
+  function filterByKind(list, kind) {
+    if (kind === "video") return list.filter((p) => isVideo(p));
+    if (kind === "image") return list.filter((p) => !isVideo(p));
+    return list;
+  }
+  function cleanMediaIds(ids) {
+    const out = [];
+    for (const v of Array.isArray(ids) ? ids : []) {
+      if (typeof v === "string" && v && !out.includes(v)) out.push(v);
+      if (out.length >= 20) break;
+    }
+    return out;
+  }
+  function pickLinked(ids, rows) {
+    const byId = /* @__PURE__ */ new Map();
+    for (const r of rows || []) if (r && typeof r.id === "string") byId.set(r.id, r);
+    return cleanMediaIds(ids).map((id) => byId.get(id)).filter((r) => !!r);
+  }
+  const INVITE_RE = /^[A-Z0-9]{4,12}$/;
+  function inviteFromSearch(search) {
+    try {
+      const v = new URLSearchParams(String(search || "")).get("invite");
+      const code = String(v || "").trim().toUpperCase();
+      return INVITE_RE.test(code) ? code : null;
+    } catch {
+      return null;
+    }
+  }
+  function inviteLink(origin, pathname, code) {
+    return `${origin}${pathname}?invite=${encodeURIComponent(code)}`;
+  }
+  function stripInvite(search) {
+    const p = new URLSearchParams(String(search || ""));
+    p.delete("invite");
+    const s = p.toString();
+    return s ? `?${s}` : "";
+  }
+  function inviteExpiryText(expiresAt, now = /* @__PURE__ */ new Date()) {
+    if (expiresAt == null || expiresAt === "") return "만료 없음";
+    const d = new Date(String(expiresAt));
+    if (isNaN(d.getTime())) return "만료 없음";
+    const ms = d.getTime() - now.getTime();
+    if (ms <= 0) return "만료됨";
+    const days = Math.ceil(ms / 864e5);
+    return `${d.getMonth() + 1}월 ${d.getDate()}일까지 (${days}일 남음)`;
+  }
+  function parseInviteInfo(data) {
+    var _a, _b;
+    const r = Array.isArray(data) ? data[0] : data;
+    if (!r || typeof r !== "object") return { code: null, expiresAt: null };
+    const code = (_a = r.code) != null ? _a : r.invite_code;
+    const exp = (_b = r.expires_at) != null ? _b : r.invite_expires_at;
+    return {
+      code: typeof code === "string" && code ? code : null,
+      expiresAt: typeof exp === "string" && exp ? exp : null
+    };
+  }
+  function groupSqlChunks(chunks) {
+    const groups = [];
+    for (const c of Array.isArray(chunks) ? chunks : []) {
+      if (!c || typeof c.sql !== "string") continue;
+      const label = typeof c.label === "string" && c.label.trim() ? c.label.trim() : "004·005 보안 수정";
+      let g = groups.find((x) => x.label === label);
+      if (!g) {
+        g = { label, is006: /006|앨범|album/i.test(label), chunks: [] };
+        groups.push(g);
+      }
+      g.chunks.push(c);
+    }
+    return groups;
+  }
+  const sqlDoneKey = (c) => typeof c.label === "string" && c.label.trim() ? `${c.label.trim()}#${c.n}` : c.n;
+  const Album = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+    __proto__: null,
+    ALBUM_ACCEPT,
+    INVITE_RE,
+    MIB,
+    PHOTO_MAX_BYTES,
+    PRESET_TAGS,
+    VIDEO_MAX_BYTES,
+    VIDEO_MAX_SEC,
+    VIDEO_MIMES,
+    VIS_LABEL,
+    albumReadyFrom,
+    checkMediaLimits,
+    cleanMediaIds,
+    cleanTags,
+    defaultVis,
+    durationForDb,
+    filterByKind,
+    fmtDuration,
+    groupSqlChunks,
+    inviteExpiryText,
+    inviteFromSearch,
+    inviteLink,
+    isDuplicateKey,
+    isMissingFunction,
+    isParent,
+    isVideo,
+    mediaKindOf,
+    newMediaId,
+    normalizeTag,
+    parseInviteInfo,
+    pickLinked,
+    sqlDoneKey,
+    stripInvite,
+    visForDb,
+    visOptions
+  }, Symbol.toStringTag, { value: "Module" }));
+  const MAP = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+    "`": "&#96;"
+  };
+  function escapeHtml(v) {
+    if (v == null) return "";
+    return String(v).replace(/[&<>"'`]/g, (c) => {
+      var _a;
+      return (_a = MAP[c]) != null ? _a : c;
+    });
+  }
+  function safeImgSrc(v) {
+    const s = String(v != null ? v : "").trim();
+    if (!s) return "";
+    if (/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(s)) return escapeHtml(s);
+    try {
+      const u = new URL(s);
+      if (u.protocol === "https:") return escapeHtml(u.href);
+    } catch {
+    }
+    return "";
+  }
+  function maskEmail(v) {
+    const s = String(v != null ? v : "").trim();
+    const at = s.indexOf("@");
+    if (at <= 0) return s ? `${s.slice(0, 3)}…` : "";
+    const local = s.slice(0, at);
+    const domain = s.slice(at + 1);
+    return `${local.slice(0, Math.min(3, Math.max(1, local.length - 1)))}…@${domain.slice(0, 1)}…`;
+  }
   const TotoCore = {
     // 날짜·시간
     GESTATION_DAYS,
@@ -1273,6 +1685,8 @@ var TotoCoreBundle = function(exports) {
     monthGrid,
     shiftMonth,
     WEEKDAYS_KO,
+    dayTitle,
+    daySections,
     // 데스크탑 저장소 (사진 원본을 집 컴퓨터 하드에)
     isDeskPath,
     deskKey,
@@ -1282,7 +1696,18 @@ var TotoCoreBundle = function(exports) {
     fmtBytes,
     SUPABASE_FREE_BYTES,
     DESK_PREFIX,
-    isValidDeskKey
+    isValidDeskKey,
+    fmtBackupCounts,
+    DESK_TRUST_KEY,
+    deskOrigin,
+    isTrustedDesk,
+    deskHost,
+    // 앨범 1차 — 역할·공개범위·크기 제한·태그·초대 (docs/앨범-설계.md §4)
+    Album,
+    // 인쇄 창처럼 HTML 을 직접 만드는 자리의 이스케이프
+    escapeHtml,
+    safeImgSrc,
+    maskEmail
   };
   if (typeof window !== "undefined") window.TotoCore = TotoCore;
   exports.TotoCore = TotoCore;

@@ -18,9 +18,11 @@ export interface Ownable {
 const isPrivate = (vis: unknown): boolean => (vis || "public") === "private";
 
 /** 사진을 볼 수 있는가 (olderBy = uploadedBy) */
-export function canSeePhoto(p: Ownable | null | undefined, uid: string | null, isAdmin: boolean): boolean {
+export function canSeePhoto(p: Ownable | null | undefined, uid: string | null, isAdmin: boolean, isParent: boolean = isAdmin): boolean {
   if (!p) return false;
   if (isAdmin) return true;
+  // 👪 부모만 (006 앨범) — 엄마·아빠(admin·parent)만. 초대 가족에게는 안 보인다.
+  if ((p.vis || "") === "parents") return isParent;
   if (!isPrivate(p.vis)) return true;
   // 나만보기는 올린 사람만. uid 가 없으면(로그인 전) 볼 수 없다.
   return !!uid && p.uploadedBy === uid;

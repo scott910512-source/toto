@@ -113,32 +113,39 @@ test.describe("촬영 시각 수정", () => {
   });
 });
 
-test.describe("홈 · 오늘의 한 장", () => {
-  test("6) 오늘 사진이 있으면 썸네일이, 누르면 그날 달력으로", async ({ page }) => {
-    await open(page, { role: "admin", birthDate: ymd(daysAgo(3)), photos: 2, privatePhotos: 0 });
-    const card = page.locator(".today-photo");
-    await expect(card).toContainText("오늘의 한 장");
+test.describe("홈 · 📸 최근 사진 (예전 '오늘의 한 장')", () => {
+  test("6) 최근 사진이 3장까지 보이고, 누르면 그날 달력으로", async ({ page }) => {
+    await open(page, { role: "admin", birthDate: ymd(daysAgo(3)), photos: 5, privatePhotos: 0 });
+    const card = page.locator(".recent-photos");
+    await expect(card).toContainText("📸 최근 사진");
     await expect(card).toContainText("생후 3일");
-    await expect(card).toContainText("오늘 1장");
-    await card.getByRole("button", { name: "오늘 사진 1장 보기" }).click();
+    await expect(card.locator("img")).toHaveCount(3);              // 5장 중 최근 3장
+    await card.getByRole("button", { name: `${ymd(new Date())} 사진 보기` }).click();
     await page.waitForTimeout(800);
     expect(await page.evaluate(() => location.hash)).toBe(`#/gallery/${ymd(new Date())}`);
     await expect(page.getByText("👶 생후 3일")).toBeVisible();
   });
 
-  test("7) 오늘 사진이 없으면 '지금 찍기' 가 카메라를 연다", async ({ page }) => {
+  test("7) 사진이 없으면 안내와 '사진 올리기' 가 올리기 창을 연다", async ({ page }) => {
     await open(page, { role: "admin", birthDate: ymd(daysAgo(3)), photos: 0, privatePhotos: 0 });
-    const card = page.locator(".today-photo");
-    await expect(card).toContainText("오늘 사진이 아직 없어요");
-    const picker = page.waitForEvent("filechooser");
-    await card.getByRole("button", { name: "📷 지금 찍기" }).click();
-    await picker;   // 카메라(파일 선택) 가 열렸다
+    const card = page.locator(".recent-photos");
+    await expect(card).toContainText("아직 사진이 없어요");
+    await card.getByRole("button", { name: "📷 사진 올리기" }).click();
+    await expect(page.getByRole("dialog", { name: "📷 사진 업로드" })).toBeVisible();
   });
 
-  test("8) 홈 '날짜별 보기' 는 달력을 연다", async ({ page }) => {
+  test("8) 홈 '앨범 보기' 는 사진 탭을 연다", async ({ page }) => {
     await open(page, { role: "admin", birthDate: ymd(daysAgo(3)), photos: 1, privatePhotos: 0 });
-    await page.locator(".today-photo").getByRole("button", { name: "📅 날짜별 보기 ›" }).click();
-    await expect(page.getByRole("grid")).toBeVisible();
-    expect(await page.evaluate(() => location.hash)).toBe("#/gallery/calendar");
+    await page.locator(".recent-photos").getByRole("button", { name: "앨범 보기 ›" }).click();
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => location.hash)).toBe("#/gallery");
+    await expect(page.locator(".photo-grid img")).toHaveCount(1);
+  });
+
+  test("8-b) 남이 올린 나만보기 사진은 최근 사진에 안 나온다", async ({ page }) => {
+    await open(page, { role: "parent", birthDate: ymd(daysAgo(3)), photos: 3, privatePhotos: 1, privateOwner: "other" });
+    const card = page.locator(".recent-photos");
+    await expect(card.locator("img")).toHaveCount(2);
+    await expect(card.getByRole("img", { name: /비밀사진/ })).toHaveCount(0);
   });
 });

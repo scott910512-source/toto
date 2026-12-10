@@ -33,6 +33,16 @@ export type Seed = {
   deskEnabled?: boolean;
   /** 처음 N장의 원본을 이미 데스크탑에 있는 것("desk:" 경로)으로 만든다 */
   deskPhotos?: number;
+  /** 006 앨범 마이그레이션이 적용됐나 — album_features·invite_info·revoke_invite 가 생긴다 */
+  albumReady?: boolean;
+  /** media 행 일부를 바꾼다 (id → 칼럼들). 예: { m0: { vis: "parents" } } */
+  mediaPatch?: Record<string, Record<string, unknown>>;
+  /** records 에 더 넣을 행 (그대로 들어간다) */
+  extraRecords?: Array<Record<string, unknown>>;
+  /** 초대 코드 만료 (ISO). 없으면 만료 없음 */
+  inviteExpiresAt?: string;
+  /** 재설정 링크(access_token)가 가리키는 계정 — 지금 로그인한 사람과 다르면 묻는다 */
+  recoveryUser?: { id: string; email: string };
 };
 
 export function stubScript(seed: Seed = {}): string {
@@ -42,6 +52,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
+    albumReady: false, mediaPatch: {}, extraRecords: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" },
     ...seed,
   };
 
@@ -111,6 +122,9 @@ export function stubScript(seed: Seed = {}): string {
     });
   }
 
+  MEDIA.forEach(function (m) { if (SEED.mediaPatch && SEED.mediaPatch[m.id]) Object.assign(m, SEED.mediaPatch[m.id]); });
+  (SEED.extraRecords || []).forEach(function (r) { RECORDS.push(Object.assign({ family_id: "fam-1", created_by: UID, creator_name: "아부지요" }, r)); });
+
   var PATH = {};
   MEDIA.forEach(function (m) {
     PATH[m.thumb_path] = m.__u; PATH[m.preview_path] = m.__u;
@@ -127,7 +141,7 @@ export function stubScript(seed: Seed = {}): string {
     media: MEDIA,
     albums: [{ id: "a1", family_id: "fam-1", title: "첫 크리스마스", emoji: "🎄", sort_order: 1, created_at: "" }],
     families: [{
-      id: "fam-1", name: "또또네", invite_code: "AB3K9Z",
+      id: "fam-1", name: "또또네", invite_code: "AB3K9Z", invite_expires_at: SEED.inviteExpiresAt || null,
       baby: { name: SEED.babyName, birthDate: SEED.birthDate, birthTime: SEED.birthTime, dueDate: SEED.dueDate, sex: "male", vaccines: {},
         desk: SEED.deskUrl ? { url: SEED.deskUrl, enabled: !!SEED.deskEnabled } : undefined }
     }],
@@ -141,7 +155,9 @@ export function stubScript(seed: Seed = {}): string {
     var rows = (DB[t] || []).slice();
     if (t === "media") {
       var isAdmin = SEED.role === "admin" && SEED.approved;
+      var isParent = (SEED.role === "admin" || SEED.role === "parent") && SEED.approved;
       rows = rows.filter(function (m) {
+        if (m.vis === "parents") return isParent;          // 006: 부모만
         return m.vis !== "private" || m.uploaded_by === UID || isAdmin;
       });
     }
@@ -170,16 +186,27 @@ export function stubScript(seed: Seed = {}): string {
         eqs[c] = v;
         return api;
       },
+      in: function (c, vs) { rows = rows.filter(function (r) { return vs.indexOf(r[c]) >= 0; }); eqs[c] = vs; return api; },
       order: function () { return api; },
       limit: function (n) { rows = rows.slice(0, n); return api; },
       maybeSingle: function () { noteRead(); var e = readErr(t); return Promise.resolve({ data: e ? null : (rows[0] || null), error: e }); },
       single: function () { return Promise.resolve({ data: rows[0] || null, error: null }); },
       insert: function (o) {
         var row = Object.assign({ id: "n" + Math.random().toString(36).slice(2, 8), family_id: "fam-1" }, o);
-        (DB[t] = DB[t] || []).push(row);
-        window.__E2E.calls.push({ op: "insert", t: t, row: row });
-        return { select: function () { return { single: function () {
-          return Promise.resolve({ data: { id: row.id }, error: null }); } }; } };
+        var dup = o && o.id && (DB[t] || []).some(function (r) { return r.id === o.id; });
+        var res;
+        if (dup) {
+          // 진짜 Postgres 처럼 같은 id 는 막는다
+          window.__E2E.calls.push({ op: "insertDup", t: t, row: row });
+          res = { data: null, error: { code: "23505", message: 'duplicate key value violates unique constraint "media_pkey"' } };
+        } else {
+          (DB[t] = DB[t] || []).push(row);
+          window.__E2E.calls.push({ op: "insert", t: t, row: row });
+          res = { data: { id: row.id }, error: null };
+          // 저장은 됐는데 응답이 끊긴 상황 (다시 올리면 23505 가 와야 한다)
+          if (window.__E2E.insertLost > 0 && t === "media") { window.__E2E.insertLost--; res = { data: null, error: { message: "Failed to fetch" } }; }
+        }
+        return { select: function () { return { single: function () { return Promise.resolve(res); } }; } };
       },
       upsert: function (o) { window.__E2E.calls.push({ op: "upsert", t: t, row: o }); return Promise.resolve({ error: null }); },
       update: function (o) { pend = { u: o }; return api; },
@@ -218,6 +245,11 @@ export function stubScript(seed: Seed = {}): string {
         if (SEED.signInError) return Promise.resolve({ data: null, error: { message: SEED.signInError } });
         return Promise.resolve({ data: { user: { id: UID } }, error: null });
       },
+      getUser: function (jwt) {
+        window.__E2E.calls.push({ op: "getUser", jwt: jwt });
+        var ru = SEED.recoveryUser && SEED.recoveryUser.id ? SEED.recoveryUser : { id: UID, email: SEED.email };
+        return Promise.resolve({ data: { user: ru }, error: null });
+      },
       signUp: function (a) { window.__E2E.calls.push({ op: "signUp", args: a }); return Promise.resolve({ data: { user: { id: UID }, session: {} }, error: null }); },
       resetPasswordForEmail: function () { return Promise.resolve({ error: null }); },
       signOut: function () { window.__E2E.calls.push({ op: "signOut" }); return Promise.resolve({ error: null }); }
@@ -225,7 +257,23 @@ export function stubScript(seed: Seed = {}): string {
     from: qb,
     rpc: function (fn, args) {
       window.__E2E.calls.push({ op: "rpc", fn: fn, args: args });
-      if (fn === "my_invite_code") return Promise.resolve({ data: "AB3K9Z", error: null });
+      var FAM = DB.families[0];
+      if (fn === "my_invite_code") return Promise.resolve({ data: FAM.invite_code, error: null });
+      // 006 앨범 — 적용 전이면 이 함수들이 없다 (PGRST202)
+      if (fn === "album_features" || fn === "invite_info" || fn === "revoke_invite") {
+        if (!SEED.albumReady) {
+          return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn + " without parameters in the schema cache" } });
+        }
+        if (fn === "album_features") return Promise.resolve({ data: { version: 6 }, error: null });
+        if (fn === "invite_info") return Promise.resolve({ data: SEED.role === "admin" ? { code: FAM.invite_code, expires_at: FAM.invite_expires_at } : null, error: null });
+        if (fn === "revoke_invite") { FAM.invite_code = null; FAM.invite_expires_at = null; return Promise.resolve({ data: null, error: null }); }
+      }
+      if (fn === "reset_invite_code") {
+        var days = (args && args.p_days) || 7;
+        FAM.invite_code = "NEW" + days + "DY";
+        FAM.invite_expires_at = SEED.albumReady ? new Date(now + days * 86400000).toISOString() : null;
+        return Promise.resolve({ data: FAM.invite_code, error: null });
+      }
       // 보안 수정으로 생기는 함수들 — 적용 전이면 PostgREST 가 PGRST202 로 답한다
       if (fn === "invite_code_exists" || fn === "can_read_media_path") {
         if (!SEED.migrated) {
@@ -246,7 +294,14 @@ export function stubScript(seed: Seed = {}): string {
       createSignedUrls: function (ps) {
         return Promise.resolve({ data: ps.map(function (p) { return { path: p, signedUrl: PATH[p] || "" }; }), error: null });
       },
-      upload: function (p, f) { window.__E2E.calls.push({ op: "upload", path: p, size: f && f.size }); return Promise.resolve({ data: { path: p }, error: null }); },
+      upload: function (p, f) {
+        var o = arguments[2];
+        window.__E2E.uploadN = (window.__E2E.uploadN || 0) + 1;
+        window.__E2E.calls.push({ op: "upload", path: p, size: f && f.size, type: o && o.contentType, n: window.__E2E.uploadN });
+        // 실패 흉내: window.__E2E.failUpload = [N, …] 번째 업로드가 실패한다
+        if ((window.__E2E.failUpload || []).indexOf(window.__E2E.uploadN) >= 0) return Promise.resolve({ data: null, error: { message: "Failed to fetch" } });
+        return Promise.resolve({ data: { path: p }, error: null });
+      },
       remove: function (ps) { window.__E2E.calls.push({ op: "removeFiles", paths: ps }); return Promise.resolve({ error: null }); }
     }; } }
   }; } };
