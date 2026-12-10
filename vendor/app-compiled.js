@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v53";
+const APP_VERSION = "v54";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -9182,7 +9182,7 @@ const DbFixCard = () => {
     return /*#__PURE__*/React.createElement("button", {
       key: AL.sqlDoneKey(c),
       onClick: () => copy(c),
-      "aria-label": `${albumPack.label} ${c.title || c.n} SQL 복사${ok ? " (복사했음)" : ""}`,
+      "aria-label": `${albumPack.label} ${c.n}번 SQL 복사${ok ? " (복사했음)" : ""}`,
       className: `py-3 rounded-xl text-sm font-bold ${ok ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200"}`
     }, ok ? "✓" : c.n);
   })), albumPack.all && /*#__PURE__*/React.createElement("button", {
@@ -9204,7 +9204,7 @@ const DbFixCard = () => {
     return /*#__PURE__*/React.createElement("button", {
       key: AL.sqlDoneKey(c),
       onClick: () => copy(c),
-      "aria-label": `${g.label} ${c.title || c.n} SQL 복사${ok ? " (복사했음)" : ""}`,
+      "aria-label": `${g.label} ${c.n}번 SQL 복사${ok ? " (복사했음)" : ""}`,
       className: `py-3 rounded-xl text-sm font-bold ${ok ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200"}`
     }, ok ? "✓" : c.n);
   })))));

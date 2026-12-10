@@ -592,7 +592,7 @@ test.describe("DB 보안 수정 복사 카드", () => {
 
     // 1~5 번 버튼이 있다
     for (const n of [1, 2, 3, 4, 5]) {
-      await expect(page.getByRole("button", { name: new RegExp(`${n}번 SQL 복사`) })).toHaveCount(1);
+      await expect(page.getByRole("button", { name: new RegExp(`^${n}번 SQL 복사`) })).toHaveCount(1);
     }
     expect(errors).toEqual([]);
   });
@@ -602,13 +602,13 @@ test.describe("DB 보안 수정 복사 카드", () => {
     await open(page, { role: "admin", migrated: false });
     await go(page, "#/more/dbfix", 1500);
 
-    await page.getByRole("button", { name: /1번 SQL 복사/ }).click();
+    await page.getByRole("button", { name: /^1번 SQL 복사/ }).click();
     await page.waitForTimeout(700);
-    await expect(page.getByRole("button", { name: /1번 SQL 복사 \(복사했음\)/ })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /^1번 SQL 복사 \(복사했음\)/ })).toHaveCount(1);
 
     await page.reload({ waitUntil: "load" });
     await page.waitForTimeout(2500);
-    await expect(page.getByRole("button", { name: /1번 SQL 복사 \(복사했음\)/ })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /^1번 SQL 복사 \(복사했음\)/ })).toHaveCount(1);
   });
 
   test("53) 복사되는 내용이 실제 SQL 이다 (빈 값을 복사하지 않는다)", async ({ page }) => {
@@ -640,7 +640,7 @@ test.describe("DB 보안 수정 복사 카드", () => {
     expect(body).not.toContain("아직 둘 다 적용되지 않았어요");
     expect(body).not.toContain("아직 적용되지 않았어요");
     expect(body).not.toContain("1번부터 순서대로");
-    await expect(page.getByRole("button", { name: /1번 SQL 복사/ })).toBeHidden();
+    await expect(page.getByRole("button", { name: /^1번 SQL 복사/ })).toBeHidden();
     expect(errors).toEqual([]);
   });
 

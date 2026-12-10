@@ -377,7 +377,8 @@ test.describe("DB 수정 카드 · 006", () => {
       all: "-- album all" } };`;
 
   test("18) 아직이면 006 단계 조각과 '전체 한 번에' 가 따로 보인다", async ({ page, context }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    // WebKit 은 clipboard 권한을 모른다 — 없으면 앱이 SQL 을 화면에 펼쳐 보여 주고, 그래도 체크가 남는다
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
     await open(page, { role: "admin", photos: 0, privatePhotos: 0, albumReady: false }, "#/more/dbfix", { sql: SQL });
     const box = page.locator(".dbfix-006");
     await expect(box.locator(".dbfix-006-status")).toContainText("006 앨범: 아직 DB 에 없어요");
