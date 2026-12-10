@@ -37,8 +37,13 @@ $$;
 create table if not exists storage.buckets (
   id     text primary key,
   name   text,
-  public boolean not null default false
+  public boolean not null default false,
+  file_size_limit    bigint,              -- Supabase 에 있는 칸 (006 이 채운다)
+  allowed_mime_types text[]
 );
+-- 예전에 만든 검사 DB 에도 칸이 생기도록
+alter table storage.buckets add column if not exists file_size_limit bigint;
+alter table storage.buckets add column if not exists allowed_mime_types text[];
 
 create table if not exists storage.objects (
   id         uuid primary key default gen_random_uuid(),
@@ -58,5 +63,8 @@ $$;
 grant usage on schema auth, storage, public to anon, authenticated, service_role;
 grant select, insert, update, delete on storage.objects to authenticated;
 grant select on storage.buckets to authenticated;
+
+-- Supabase 처럼 public 스키마의 새 테이블은 로그인 역할이 쓸 수 있다 (막는 건 RLS 몫)
+alter default privileges in schema public grant select, insert, update, delete on tables to anon, authenticated;
 
 do $$ begin create publication supabase_realtime; exception when duplicate_object then null; end $$;
