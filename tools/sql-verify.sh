@@ -39,8 +39,9 @@ for f in tools/sql-harness.sql supabase/schema.sql supabase/schema-v2.sql \
   echo "  ✅ $f"
 done
 
-echo "▶ 검사용 데이터 넣기 (두 가족 · 네 사람 · 사진 네 장)"
+echo "▶ 검사용 데이터 넣기 (두 가족 · 일곱 사람 · 006 전부터 있던 사진 여섯 장)"
 runf tools/sql-test-storage.sql
+runf tools/sql-test-album-before.sql
 
 A_ADMIN=a0000000-0000-0000-0000-000000000001
 A_PARENT=a0000000-0000-0000-0000-000000000002
@@ -50,6 +51,10 @@ OLD=2026/05/old_o.jpg
 SEC=2026/05/sec_o.jpg
 NEW=11111111-1111-1111-1111-111111111111/2026/09/new_o.jpg
 ORPHAN=2024/12/orphan_o.jpg
+
+A_GRAND=a0000000-0000-0000-0000-000000000004
+A_BLOCKED=a0000000-0000-0000-0000-000000000005
+A_PENDING=a0000000-0000-0000-0000-000000000006
 
 # "이 사람이 이 파일을 읽을 수 있나?" — 세션마다 역할을 바꿔 RLS 를 실제로 통과시켜 본다
 ask() {   # ask <uid> <경로> → 1/0
@@ -61,8 +66,15 @@ askw() {  # askw <uid> <경로> <update|delete> → 1/0
   run -At -d "$DB" -f "$ROOT/tools/sql-ask-$3.sql" -v "uid='$1'" -v "obj='$2'" 2>/dev/null | tail -1
 }
 
+# "이 사람이 이 질의를 하면?" — 결과 글자 하나, 실패면 ERR:<SQLSTATE>. 기본은 되돌린다.
+askq() {  # askq <uid> <질의> [authenticated|anon] [rollback|commit]
+  run -At -d "$DB" -f "$ROOT/tools/sql-ask-q.sql" -v "uid='$1'" -v "q=$2" \
+      -v "r=${3:-authenticated}" -v "end=${4:-rollback}" 2>/dev/null | tail -1
+}
+PASSED=0
+
 expect() { # expect <설명> <실제> <기대>
-  if [ "$2" = "$3" ]; then echo "  ✅ $1"; else echo "  ❌ $1 — 기대 $3, 실제 $2"; FAILED=$((FAILED+1)); fi
+  if [ "$2" = "$3" ]; then echo "  ✅ $1"; PASSED=$((PASSED+1)); else echo "  ❌ $1 — 기대 $3, 실제 $2"; FAILED=$((FAILED+1)); fi
 }
 FAILED=0
 
@@ -101,7 +113,180 @@ expect "친척(업로드 권한 없음)은 덮어쓸 수 없다"              "$
 echo "▶ 연결 안 된 찌꺼기 파일"
 expect "어느 사진에도 연결되지 않은 파일은 아무도 못 읽는다" "$(ask "$A_ADMIN" "$ORPHAN")" 0
 
+
+# ════════════════════════════════════════════════════════════════════════════
+#  006 · 앨범 — 부모만 · 원본은 부모만 · 차단 · 초대 만료 · 크기 제한 · 경로 위조
+# ════════════════════════════════════════════════════════════════════════════
+echo "▶ 006 적용 (두 번 — 여러 번 실행해도 안전한지)"
+runf supabase/migrations/006_album.sql
+runf supabase/migrations/006_album.sql
+echo "  ✅ supabase/migrations/006_album.sql ×2"
+runf tools/sql-test-album.sql
+
+FA=11111111-1111-1111-1111-111111111111
+PAR=f1000000-0000-0000-0000-000000000020        # 부모만 사진 (엄마가 올림)
+PUB=f1000000-0000-0000-0000-000000000001        # 공개 사진 (아빠가 올림, 미리보기 있음)
+BIG=f1000000-0000-0000-0000-000000000010        # 옛 30 MiB 사진
+REC=e1000000-0000-0000-0000-000000000001        # 부모만 사진을 연결한 성장 기록
+PAR_O=$FA/2026/12/par_o.jpg; PAR_P=$FA/2026/12/par_p.jpg; PAR_T=$FA/2026/12/par_t.jpg
+NEW_P=$FA/2026/09/new_p.jpg; NEW_T=$FA/2026/09/new_t.jpg
+OLD_P=2026/05/old_p.jpg
+NOPV=2025/03/nopv_o.jpg
+seen()   { echo "select count(*) from public.media where id = '$1'"; }
+upd()    { echo "with u as (update public.media set caption = caption || '' where id = '$1' returning 1) select count(*) from u"; }
+del()    { echo "with d as (delete from public.media where id = '$1' returning 1) select count(*) from d"; }
+ins()    { # ins <uid> <type> <bytes> <duration|null> [vis] [path]
+  echo "insert into public.media (id, storage_path, type, bytes, duration_sec, vis, uploaded_by) values (gen_random_uuid(), '${6:-$FA/2026/12/x_o.jpg}', '$2', $3, $4, '${5:-parents}', '$1') returning 'ok'"
+}
+
+echo "▶ 006 · 부모만(parents) 사진 — 목록"
+expect "친척은 부모만 사진 행을 못 본다"             "$(askq "$A_FAMILY" "$(seen $PAR)")" 0
+expect "조부모(gallery_only)도 못 본다"              "$(askq "$A_GRAND"  "$(seen $PAR)")" 0
+expect "엄마(parent)는 본다"                         "$(askq "$A_PARENT" "$(seen $PAR)")" 1
+expect "아빠(admin)는 본다"                          "$(askq "$A_ADMIN"  "$(seen $PAR)")" 1
+expect "다른집 관리자는 못 본다"                     "$(askq "$B_ADMIN"  "$(seen $PAR)")" 0
+expect "친척은 공개 사진 행은 본다"                  "$(askq "$A_FAMILY" "$(seen $PUB)")" 1
+expect "태그가 저장된다"                             "$(askq "$A_PARENT" "select tags[1] from public.media where id = '$PAR'")" "첫 목욕"
+
+echo "▶ 006 · 부모만 사진 — 파일 (썸네일·미리보기·원본)"
+expect "친척은 부모만 원본을 못 받는다"              "$(ask "$A_FAMILY" "$PAR_O")" 0
+expect "친척은 부모만 미리보기를 못 받는다"          "$(ask "$A_FAMILY" "$PAR_P")" 0
+expect "친척은 부모만 썸네일을 못 받는다"            "$(ask "$A_FAMILY" "$PAR_T")" 0
+expect "조부모는 부모만 미리보기를 못 받는다"        "$(ask "$A_GRAND"  "$PAR_P")" 0
+expect "조부모는 부모만 썸네일을 못 받는다"          "$(ask "$A_GRAND"  "$PAR_T")" 0
+expect "엄마는 부모만 원본을 받는다"                 "$(ask "$A_PARENT" "$PAR_O")" 1
+expect "아빠는 부모만 미리보기를 받는다"             "$(ask "$A_ADMIN"  "$PAR_P")" 1
+expect "다른집 관리자는 부모만 미리보기를 못 받는다" "$(ask "$B_ADMIN"  "$PAR_P")" 0
+
+echo "▶ 006 · 원본은 부모만 (공개 사진도)"
+expect "친척은 공개 사진 원본(새 경로)을 못 받는다"  "$(ask "$A_FAMILY" "$NEW")" 0
+expect "친척은 공개 사진 미리보기는 받는다"          "$(ask "$A_FAMILY" "$NEW_P")" 1
+expect "친척은 공개 사진 썸네일은 받는다"            "$(ask "$A_FAMILY" "$NEW_T")" 1
+expect "친척은 공개 사진 원본(옛 경로)을 못 받는다"  "$(ask "$A_FAMILY" "$OLD")" 0
+expect "친척은 옛 경로 미리보기는 받는다"            "$(ask "$A_FAMILY" "$OLD_P")" 1
+expect "조부모는 공개 사진 원본을 못 받는다"         "$(ask "$A_GRAND"  "$NEW")" 0
+expect "미리보기 없는 옛 사진은 친척도 원본을 받는다" "$(ask "$A_FAMILY" "$NOPV")" 1
+expect "미리보기 없는 옛 사진은 조부모도 받는다"     "$(ask "$A_GRAND"  "$NOPV")" 1
+expect "엄마는 공개 사진 원본을 받는다"              "$(ask "$A_PARENT" "$NEW")" 1
+expect "아빠는 옛 경로 원본을 받는다"                "$(ask "$A_ADMIN"  "$OLD")" 1
+expect "다른집 관리자는 또또네 미리보기 없는 옛 사진을 못 받는다" "$(ask "$B_ADMIN" "$NOPV")" 0
+expect "다른집 관리자는 또또네 공개 미리보기를 못 받는다" "$(ask "$B_ADMIN" "$NEW_P")" 0
+expect "나만보기: 친척은 남의 나만보기 미리보기를 못 받는다" "$(ask "$A_FAMILY" "2026/05/sec_p.jpg")" 0
+expect "나만보기: 올린 엄마는 자기 원본을 받는다"    "$(ask "$A_PARENT" "$SEC")" 1
+
+echo "▶ 006 · 성장 기록에 연결된 부모만 사진"
+expect "친척에게 성장 기록은 보인다"                 "$(askq "$A_FAMILY" "select count(*) from public.records where id = '$REC'")" 1
+expect "그 기록의 부모만 사진은 안 보인다"           "$(askq "$A_FAMILY" "select count(*) from public.media where id in (select (jsonb_array_elements_text(data -> 'mediaIds'))::uuid from public.records where id = '$REC')")" 0
+expect "엄마에게는 연결된 사진이 보인다"             "$(askq "$A_PARENT" "select count(*) from public.media where id in (select (jsonb_array_elements_text(data -> 'mediaIds'))::uuid from public.records where id = '$REC')")" 1
+
+echo "▶ 006 · 공개 사진을 부모만으로 바꾸면 즉시 막힌다"
+expect "엄마가 공개 사진을 부모만으로 바꾼다"        "$(askq "$A_PARENT" "with u as (update public.media set vis = 'parents' where id = '$PUB' returning 1) select count(*) from u" authenticated commit)" 1
+expect "바로 친척의 목록에서 빠진다"                 "$(askq "$A_FAMILY" "$(seen $PUB)")" 0
+expect "바로 친척이 미리보기를 못 받는다"            "$(ask "$A_FAMILY" "$NEW_P")" 0
+expect "바로 친척이 썸네일을 못 받는다"              "$(ask "$A_FAMILY" "$NEW_T")" 0
+expect "엄마가 다시 공개로 되돌린다"                 "$(askq "$A_PARENT" "with u as (update public.media set vis = 'public' where id = '$PUB' returning 1) select count(*) from u" authenticated commit)" 1
+expect "되돌리면 친척이 다시 본다"                   "$(ask "$A_FAMILY" "$NEW_P")" 1
+
+echo "▶ 006 · 차단(disabled)·승인 대기 계정"
+expect "차단된 친척은 사진 행을 하나도 못 본다"      "$(askq "$A_BLOCKED" "select count(*) from public.media")" 0
+expect "차단된 친척은 기록도 못 본다"                "$(askq "$A_BLOCKED" "select count(*) from public.records")" 0
+expect "차단된 친척은 미리보기를 못 받는다"          "$(ask "$A_BLOCKED" "$NEW_P")" 0
+expect "차단된 친척은 미리보기 없는 옛 사진도 못 받는다" "$(ask "$A_BLOCKED" "$NOPV")" 0
+expect "차단된 친척은 스스로 차단을 못 푼다"         "$(askq "$A_BLOCKED" "with u as (update public.profiles set disabled = false where id = '$A_BLOCKED' returning 1) select count(*) from u")" ERR:P0001
+expect "엄마(관리자 아님)도 차단을 못 푼다"          "$(askq "$A_PARENT" "with u as (update public.profiles set disabled = false where id = '$A_BLOCKED' returning 1) select count(*) from u")" 0
+expect "아빠(admin)는 차단을 푼다"                   "$(askq "$A_ADMIN" "with u as (update public.profiles set disabled = false where id = '$A_BLOCKED' returning 1) select count(*) from u")" 1
+expect "다른집 관리자는 또또네 사람 차단을 못 푼다"  "$(askq "$B_ADMIN" "with u as (update public.profiles set disabled = false where id = '$A_BLOCKED' returning 1) select count(*) from u")" 0
+expect "승인 대기 계정은 사진 행을 못 본다"          "$(askq "$A_PENDING" "select count(*) from public.media")" 0
+expect "승인 대기 계정은 미리보기 없는 옛 사진을 못 받는다" "$(ask "$A_PENDING" "$NOPV")" 0
+
+echo "▶ 006 · 고치기·지우기는 부모만"
+expect "엄마는 아빠가 올린 사진을 고칠 수 있다"      "$(askq "$A_PARENT" "$(upd $PUB)")" 1
+expect "엄마는 아빠가 올린 사진을 지울 수 있다"      "$(askq "$A_PARENT" "$(del $PUB)")" 1
+expect "엄마는 아빠가 올린 파일도 지울 수 있다"      "$(askw "$A_PARENT" "$NEW" delete)" 1
+expect "아빠는 엄마의 부모만 사진을 고칠 수 있다"    "$(askq "$A_ADMIN"  "$(upd $PAR)")" 1
+expect "친척은 공개 사진을 고칠 수 없다"             "$(askq "$A_FAMILY" "$(upd $PUB)")" 0
+expect "친척은 공개 사진을 지울 수 없다"             "$(askq "$A_FAMILY" "$(del $PUB)")" 0
+expect "친척은 파일을 지울 수 없다"                  "$(askw "$A_FAMILY" "$NEW_P" delete)" 0
+expect "다른집 관리자는 또또네 사진을 지울 수 없다"  "$(askq "$B_ADMIN"  "$(del $PUB)")" 0
+expect "친척은 부모만 사진에 좋아요를 못 누른다"     "$(askq "$A_FAMILY" "select public.toggle_like('$PAR')::text")" ERR:P0001
+expect "친척은 부모만 사진 즐겨찾기를 못 누른다"     "$(askq "$A_FAMILY" "select public.toggle_favorite('$PAR')::text")" ERR:P0001
+expect "친척은 공개 사진엔 좋아요를 누른다"          "$(askq "$A_FAMILY" "select cardinality(public.toggle_like('$PUB'))::text")" 1
+expect "아빠는 부모만 사진에 좋아요를 누른다" "$(askq "$A_ADMIN" "select cardinality(public.toggle_like('$PAR'))::text")" 1
+
+echo "▶ 006 · 크기·길이 제한 (새 행만)"
+expect "25 MiB 사진은 거부"                          "$(askq "$A_PARENT" "$(ins $A_PARENT image 26214400 null)")" ERR:23514
+expect "19 MiB 사진은 된다"                          "$(askq "$A_PARENT" "$(ins $A_PARENT image 19922944 null)")" ok
+expect "120 MiB 영상은 거부"                         "$(askq "$A_PARENT" "$(ins $A_PARENT video 125829120 30)")" ERR:23514
+expect "90초 영상은 거부"                            "$(askq "$A_PARENT" "$(ins $A_PARENT video 52428800 90)")" ERR:23514
+expect "60초 · 50 MiB 영상은 된다"                   "$(askq "$A_PARENT" "$(ins $A_PARENT video 52428800 60)")" ok
+expect "모르는 공개 범위는 거부"                     "$(askq "$A_PARENT" "$(ins $A_PARENT image 1024 null bogus)")" ERR:23514
+expect "친척은 사진을 올릴 수 없다"                  "$(askq "$A_FAMILY" "$(ins $A_FAMILY image 1024 null public)")" ERR:42501
+expect "옛 30 MiB 사진은 그대로 남아 있다"           "$(askq "$A_PARENT" "$(seen $BIG)")" 1
+expect "옛 30 MiB 사진의 메모를 고칠 수 있다"        "$(askq "$A_PARENT" "$(upd $BIG)")" 1
+expect "옛 30 MiB 사진에 좋아요를 누를 수 있다"      "$(askq "$A_FAMILY" "select cardinality(public.toggle_like('$BIG'))::text")" 1
+expect "옛 사진도 크기를 더 크게 바꾸면 거부"        "$(askq "$A_PARENT" "with u as (update public.media set bytes = 41943040 where id = '$BIG' returning 1) select count(*) from u")" ERR:23514
+
+echo "▶ 006 · 경로 위조 (다른 집 파일을 가리키는 media 행)"
+expect "다른집 관리자는 또또네 새 경로를 가리키는 행을 못 만든다" "$(askq "$B_ADMIN" "$(ins $B_ADMIN image 1024 null public "$NEW")")" ERR:42501
+expect "다른집 관리자는 또또네 옛 경로를 가리키는 행을 못 만든다" "$(askq "$B_ADMIN" "$(ins $B_ADMIN image 1024 null public "$OLD")")" ERR:42501
+expect "다른집 관리자는 또또네 desk: 경로도 못 만든다" "$(askq "$B_ADMIN" "$(ins $B_ADMIN image 1024 null public "desk:$NEW")")" ERR:42501
+expect "미리보기 경로도 검사한다"                    "$(askq "$B_ADMIN" "insert into public.media (id, storage_path, preview_path, uploaded_by) values (gen_random_uuid(), '22222222-2222-2222-2222-222222222222/x_o.jpg', '$OLD_P', '$B_ADMIN') returning 'ok'")" ERR:42501
+expect "다른집 관리자는 자기 행의 경로를 또또네 옛 경로로 못 바꾼다" "$(askq "$B_ADMIN" "with u as (update public.media set storage_path = '$OLD' where id = 'f2000000-0000-0000-0000-000000000001' returning 1) select count(*) from u")" ERR:42501
+expect "다른집 관리자는 자기 행의 썸네일을 또또네 경로로 못 바꾼다" "$(askq "$B_ADMIN" "with u as (update public.media set thumb_path = '$NEW_T' where id = 'f2000000-0000-0000-0000-000000000001' returning 1) select count(*) from u")" ERR:42501
+expect "다른집 관리자는 또또네 옛 경로 사진을 못 받는다 (006 후에도)" "$(ask "$B_ADMIN" "$OLD")" 0
+expect "위조 행이 있어도 또또네 새 경로 원본은 안 열린다" "$(ask "$B_ADMIN" "$NEW")" 0
+expect "위조 행이 있어도 또또네 새 경로 썸네일은 안 열린다" "$(ask "$B_ADMIN" "$NEW_T")" 0
+expect "위조 행이 있어도 덮어쓸 수 없다"             "$(askw "$B_ADMIN" "$NEW" update)" 0
+expect "위조 행이 있어도 지울 수 없다"               "$(askw "$B_ADMIN" "$NEW_T" delete)" 0
+expect "엄마는 우리 가족 경로로 올릴 수 있다"        "$(askq "$A_PARENT" "$(ins $A_PARENT image 1024 null public "$FA/2026/12/ok_o.jpg")")" ok
+expect "원본을 데스크탑으로 옮기기 (x → desk:x) 는 된다" "$(askq "$A_PARENT" "with u as (update public.media set storage_path = 'desk:' || storage_path where id = '$PUB' returning 1) select count(*) from u")" 1
+expect "옛 경로 원본도 desk: 로 옮길 수 있다"        "$(askq "$A_ADMIN" "with u as (update public.media set storage_path = 'desk:' || storage_path where id = 'f1000000-0000-0000-0000-000000000002' returning 1) select count(*) from u")" 1
+expect "그 밖의 경로 바꾸기는 우리 가족 안에서도 안 된다" "$(askq "$A_PARENT" "with u as (update public.media set storage_path = '$FA/2026/12/other_o.jpg' where id = '$PUB' returning 1) select count(*) from u")" ERR:42501
+
+echo "▶ 006 · 데스크탑 주소(baby.desk)·초대코드는 admin 만"
+expect "엄마는 데스크탑 주소를 바꿀 수 없다"         "$(askq "$A_PARENT" "update public.families set baby = jsonb_set(baby, '{desk}', jsonb_build_object('url', 'https://evil.example', 'enabled', true)) where id = '$FA' returning 'ok'")" ERR:42501
+expect "엄마는 아기 정보(이름)는 바꿀 수 있다"       "$(askq "$A_PARENT" "update public.families set baby = baby || jsonb_build_object('name', '또또2') where id = '$FA' returning 'ok'")" ok
+expect "아빠(admin)는 데스크탑 주소를 바꿀 수 있다"  "$(askq "$A_ADMIN" "update public.families set baby = jsonb_set(baby, '{desk}', jsonb_build_object('url', 'https://desk.example', 'enabled', true)) where id = '$FA' returning 'ok'")" ok
+expect "엄마는 초대코드를 직접 바꿀 수 없다"         "$(askq "$A_PARENT" "update public.families set invite_code = 'MOMSET' where id = '$FA' returning 'ok'")" ERR:42501
+
+echo "▶ 006 · 초대코드 만료·취소"
+expect "만료일 없는 지금 코드는 계속 유효 (가입 전 확인)" "$(askq "" "select public.invite_code_exists('AAAAAA')::text" anon)" true
+expect "만료된 코드는 없는 코드로 본다"              "$(askq "" "select public.invite_code_exists('BBBBBB')::text" anon)" false
+expect "만료일 없는 코드로 가입하면 그 가족에 붙는다" "$(askq "" "select public.t_signup('AAAAAA')" anon)" "joined:또또네"
+expect "만료된 코드로 가입하면 거부, 새 가족도 안 생긴다" "$(askq "" "select public.t_signup('BBBBBB')" anon)" rejected
+expect "틀린 코드로 가입하면 거부, 새 가족도 안 생긴다" "$(askq "" "select public.t_signup('ZZZZZZ')" anon)" rejected
+expect "코드 없이 가입하면 새 가족 (004 그대로)"     "$(askq "" "select public.t_signup('')" anon)" newfamily
+expect "취소된 코드로 가입하면 거부, 새 가족도 안 생긴다" "$(askq "$A_ADMIN" "with r as (select public.revoke_invite() as x) select public.t_signup('AAAAAA') from r")" rejected
+expect "다른집 admin 이 새 코드를 만들면 그 코드로 가입된다" "$(askq "$B_ADMIN" "with r as (select public.reset_invite_code(7) as c) select public.t_signup(c) from r")" "joined:다른집"
+expect "새 코드 기본 만료는 7일"                     "$(askq "$A_ADMIN" "select public.t_reset_days(7)::text")" 7
+expect "만료는 최대 30일"                            "$(askq "$A_ADMIN" "select public.t_reset_days(99)::text")" 30
+expect "인자 없이 부르던 예전 앱도 된다 (7일)"       "$(askq "$A_ADMIN" "select length(public.reset_invite_code())::text")" 6
+expect "invite_info: admin 은 코드를 본다"           "$(askq "$A_ADMIN" "select public.invite_info() ->> 'code'")" AAAAAA
+expect "invite_info: 만료일 칸이 있다"               "$(askq "$B_ADMIN" "select (public.invite_info() ? 'expires_at')::text")" true
+expect "invite_info: 엄마(parent)는 null"            "$(askq "$A_PARENT" "select public.invite_info()::text")" null
+expect "invite_info: 친척은 null"                    "$(askq "$A_FAMILY" "select public.invite_info()::text")" null
+expect "revoke_invite: 엄마는 못 한다"               "$(askq "$A_PARENT" "select public.revoke_invite()::text")" ERR:42501
+expect "revoke_invite: 친척은 못 한다"               "$(askq "$A_FAMILY" "select public.revoke_invite()::text")" ERR:42501
+expect "revoke_invite: admin 은 한다"                "$(askq "$A_ADMIN" "select public.revoke_invite()::text")" true
+expect "reset_invite_code: 엄마는 못 한다"           "$(askq "$A_PARENT" "select public.reset_invite_code(7)")" ERR:42501
+expect "reset_invite_code: 친척은 못 한다"           "$(askq "$A_FAMILY" "select public.reset_invite_code(7)")" ERR:42501
+expect "만료된 코드는 my_invite_code 에서 숨긴다"        "$(askq "$B_ADMIN" "select public.my_invite_code()::text")" null
+
+echo "▶ 006 · 기능 확인 · 버킷"
+expect "album_features() → version 6 (로그인 전에도)" "$(askq "" "select public.album_features() ->> 'version'" anon)" 6
+expect "버킷 크기 제한 100 MiB"                       "$(run -At -d "$DB" -c "select file_size_limit from storage.buckets where id = 'family-media'")" 104857600
+expect "버킷 형식 제한에 영상(mov) 포함"              "$(run -At -d "$DB" -c "select ('video/quicktime' = any(allowed_mime_types))::text from storage.buckets where id = 'family-media'")" true
+
+echo "▶ 006 · 휴대폰용 짧은 SQL 도 같은 결과인지 (006-compact · 조각을 차례로 다시 실행)"
+runf supabase/migrations/006-compact.sql
+for f in supabase/migrations/mobile/006-*.sql; do runf "$f"; done
+echo "  ✅ 006-compact.sql · mobile/006-*.sql 실행됨"
+expect "다시 실행한 뒤에도 친척은 부모만 미리보기를 못 받는다" "$(ask "$A_FAMILY" "$PAR_P")" 0
+expect "다시 실행한 뒤에도 친척은 공개 원본을 못 받는다"       "$(ask "$A_FAMILY" "$NEW")" 0
+expect "다시 실행한 뒤에도 경로 위조는 막힌다" "$(askq "$B_ADMIN" "$(ins $B_ADMIN image 1024 null public "$OLD")")" ERR:42501
+expect "다시 실행한 뒤에도 album_features 가 있다" "$(askq "" "select public.album_features() ->> 'version'" anon)" 6
+
 echo
-if [ "$FAILED" -gt 0 ]; then echo "❌ ${FAILED}건 실패"; exit 1; fi
-echo "✅ Storage 권한 검사 전부 통과"
+if [ "$FAILED" -gt 0 ]; then echo "❌ ${FAILED}건 실패 (${PASSED}건 통과)"; exit 1; fi
+echo "✅ 권한 검사 ${PASSED}건 전부 통과"
 run -d postgres -c "drop database if exists $DB" >/dev/null

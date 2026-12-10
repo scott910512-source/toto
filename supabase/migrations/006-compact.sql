@@ -1,0 +1,458 @@
+-- 또또 아기수첩 · 006 앨범 (짧은 버전)
+-- 아이패드/아이폰 사파리에서 붙여넣기가 버벅이지 않도록 설명을 뺀 것입니다.
+-- 설명이 달린 원본: supabase/migrations/006_album.sql
+-- 004·005 를 먼저 적용한 뒤, 한 번에 전체 붙여넣고 RUN 하세요. 여러 번 실행해도 안전합니다.
+-- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
+
+do $preflight$
+begin
+  if to_regclass('public.media') is null or to_regclass('public.families') is null then
+    raise exception '먼저 schema.sql → schema-v2.sql → schema-v3.sql 을 실행하세요.';
+  end if;
+  if to_regprocedure('public.invite_code_exists(text)') is null then
+    raise exception '먼저 migrations/004_security_fix.sql 을 실행하세요.';
+  end if;
+  if to_regprocedure('public.can_read_media_path(text)') is null then
+    raise exception '먼저 migrations/005_storage_scope.sql 을 실행하세요.';
+  end if;
+end $preflight$;
+alter table public.media add column if not exists tags text[] not null default '{}';
+alter table public.media add column if not exists duration_sec numeric;
+create index if not exists media_tags_idx on public.media using gin (tags);
+do $checks$
+begin
+  if not exists (select 1 from pg_constraint
+                  where conrelid = 'public.media'::regclass and conname = 'media_vis_check') then
+    alter table public.media add constraint media_vis_check
+      check (vis in ('public', 'private', 'parents')) not valid;
+  end if;
+  if not exists (select 1 from pg_constraint
+                  where conrelid = 'public.media'::regclass and conname = 'media_duration_sec_check') then
+    alter table public.media add constraint media_duration_sec_check
+      check (duration_sec is null or (duration_sec >= 0 and duration_sec <= 61)) not valid;
+  end if;
+end $checks$;
+create or replace function public.media_size_guard()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if tg_op = 'UPDATE'
+     and new.bytes is not distinct from old.bytes
+     and new.type  is not distinct from old.type then
+    return new;
+  end if;
+  if new.bytes is not null
+     and new.bytes > (case when new.type = 'video' then 104857600 else 20971520 end) then
+    raise exception '파일이 너무 커요 (사진 20MB · 영상 100MB 까지): % bytes', new.bytes
+      using errcode = 'check_violation', constraint = 'media_bytes_limit';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists media_size_guard_trg on public.media;
+create trigger media_size_guard_trg
+  before insert or update on public.media
+  for each row execute function public.media_size_guard();
+create or replace function public.media_path_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  fam  text := public.my_family_id()::text;
+  ok   boolean;
+  col  text;
+  oldv text;
+  newv text;
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+  if fam is null then
+    raise exception '가족이 정해지지 않은 계정입니다.' using errcode = 'insufficient_privilege';
+  end if;
+  foreach col in array array['storage_path', 'preview_path', 'thumb_path'] loop
+    newv := case col when 'storage_path' then new.storage_path
+                     when 'preview_path' then new.preview_path
+                     else new.thumb_path end;
+    if tg_op = 'UPDATE' then
+      oldv := case col when 'storage_path' then old.storage_path
+                       when 'preview_path' then old.preview_path
+                       else old.thumb_path end;
+      continue when newv is not distinct from oldv;
+      continue when col = 'storage_path' and oldv is not null and newv = 'desk:' || oldv;
+      if oldv is not null then
+        raise exception '사진의 파일 경로는 바꿀 수 없습니다 (%).', col
+          using errcode = 'insufficient_privilege';
+      end if;
+    end if;
+    continue when newv is null;
+    ok := left(newv, length(fam) + 1) = fam || '/'
+       or left(newv, length(fam) + 6) = 'desk:' || fam || '/';
+    if not ok then
+      raise exception '우리 가족 폴더가 아닌 경로입니다 (%).', col
+        using errcode = 'insufficient_privilege';
+    end if;
+  end loop;
+  return new;
+end;
+$$;
+drop trigger if exists media_path_guard_trg on public.media;
+create trigger media_path_guard_trg
+  before insert or update on public.media
+  for each row execute function public.media_path_guard();
+create or replace function public.is_approved()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select approved and not coalesce(disabled, false)
+                     from public.profiles where id = auth.uid()), false);
+$$;
+create or replace function public.can_view()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select approved and not coalesce(disabled, false)
+                     from public.profiles where id = auth.uid()), false);
+$$;
+create or replace function public.can_upload()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select approved and not coalesce(disabled, false) and role in ('admin','parent')
+                     from public.profiles where id = auth.uid()), false);
+$$;
+create or replace function public.is_admin()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select approved and not coalesce(disabled, false) and role = 'admin'
+                     from public.profiles where id = auth.uid()), false);
+$$;
+create or replace function public.guard_profile_escalation()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare admin_count int;
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+  if new.role is not distinct from old.role
+     and new.approved is not distinct from old.approved
+     and new.family_id is not distinct from old.family_id
+     and new.disabled is not distinct from old.disabled then
+    return new;
+  end if;
+  if not public.is_admin() then
+    raise exception '권한은 관리자만 변경할 수 있습니다.';
+  end if;
+  if new.family_id is distinct from old.family_id then
+    raise exception '소속 가족은 여기서 변경할 수 없습니다.';
+  end if;
+  if new.id = auth.uid()
+     and old.role = 'admin'
+     and (new.role <> 'admin' or new.approved = false or coalesce(new.disabled, false)) then
+    select count(*) into admin_count
+      from public.profiles
+     where family_id = old.family_id and role = 'admin' and approved
+       and not coalesce(disabled, false);
+    if admin_count <= 1 then
+      raise exception '마지막 관리자는 권한을 낮출 수 없습니다. 다른 관리자를 먼저 지정하세요.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+create or replace function public.can_see_media_vis(p_vis text, p_uploaded_by uuid)
+returns boolean
+language sql stable set search_path = public as $$
+  select public.can_view()
+     and case coalesce(p_vis, 'public')
+           when 'parents' then public.can_upload()
+           when 'private' then coalesce(p_uploaded_by = auth.uid(), false) or public.is_admin()
+           else true
+         end;
+$$;
+drop policy if exists media_select       on public.media;
+drop policy if exists media_update_owner on public.media;
+drop policy if exists media_delete_owner on public.media;
+create policy media_select on public.media
+  for select using (
+    family_id = public.my_family_id()
+    and public.can_see_media_vis(vis, uploaded_by)
+  );
+create policy media_update_owner on public.media
+  for update using (
+    family_id = public.my_family_id() and public.can_upload()
+    and (coalesce(vis, 'public') <> 'private' or uploaded_by = auth.uid() or public.is_admin())
+  )
+  with check (
+    family_id = public.my_family_id() and public.can_upload()
+    and (coalesce(vis, 'public') <> 'private' or uploaded_by = auth.uid() or public.is_admin())
+  );
+create policy media_delete_owner on public.media
+  for delete using (
+    family_id = public.my_family_id() and public.can_upload()
+    and (coalesce(vis, 'public') <> 'private' or uploaded_by = auth.uid() or public.is_admin())
+  );
+create or replace function public.toggle_like(p_media uuid)
+returns uuid[]
+language plpgsql security definer set search_path = public as $$
+declare v uuid[];
+begin
+  if not public.can_view() then raise exception '권한이 없습니다.'; end if;
+  update public.media
+     set liked_by = case
+       when auth.uid() = any(coalesce(liked_by,'{}')) then array_remove(liked_by, auth.uid())
+       else array_append(coalesce(liked_by,'{}'), auth.uid()) end
+   where id = p_media and family_id = public.my_family_id()
+     and public.can_see_media_vis(vis, uploaded_by)
+   returning liked_by into v;
+  if v is null then raise exception '사진을 찾을 수 없습니다.'; end if;
+  return v;
+end; $$;
+create or replace function public.toggle_favorite(p_media uuid)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+declare v boolean;
+begin
+  if not public.can_view() then raise exception '권한이 없습니다.'; end if;
+  update public.media set favorite = not favorite
+   where id = p_media and family_id = public.my_family_id()
+     and public.can_see_media_vis(vis, uploaded_by)
+   returning favorite into v;
+  if v is null then raise exception '사진을 찾을 수 없습니다.'; end if;
+  return v;
+end; $$;
+create or replace function public.can_read_media_path(p text)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1
+      from public.media m
+     where p in (m.storage_path, m.preview_path, m.thumb_path)
+       and m.family_id = public.my_family_id()
+       and public.can_see_media_vis(m.vis, m.uploaded_by)
+       and (
+         p in (m.preview_path, m.thumb_path)
+         or nullif(m.preview_path, '') is null
+         or public.can_upload()
+       )
+  );
+$$;
+drop policy if exists family_media_select on storage.objects;
+drop policy if exists family_media_update on storage.objects;
+drop policy if exists family_media_delete on storage.objects;
+create policy family_media_select on storage.objects
+  for select using (
+    bucket_id = 'family-media'
+    and public.can_view()
+    and (
+      (
+        (storage.foldername(name))[1] = public.my_family_id()::text
+        and (
+          public.can_read_media_path(name)
+          or (owner = auth.uid() and public.can_upload())
+          or public.is_admin()
+        )
+      )
+      or (
+        (storage.foldername(name))[1] ~ '^\d{4}$'
+        and public.can_read_media_path(name)        -- 옛 경로
+      )
+    )
+  );
+create policy family_media_update on storage.objects
+  for update using (
+    bucket_id = 'family-media'
+    and public.can_upload()
+    and (
+      (storage.foldername(name))[1] = public.my_family_id()::text
+      or (
+        (storage.foldername(name))[1] ~ '^\d{4}$'
+        and public.is_my_family_media_path(name)
+      )
+    )
+  );
+create policy family_media_delete on storage.objects
+  for delete using (
+    bucket_id = 'family-media'
+    and (
+      owner = auth.uid()
+      or (
+        (
+          (storage.foldername(name))[1] = public.my_family_id()::text
+          or (
+            (storage.foldername(name))[1] ~ '^\d{4}$'
+            and public.is_my_family_media_path(name)
+          )
+        )
+        and (
+          public.is_admin()
+          or (public.can_upload() and public.can_read_media_path(name))
+        )
+      )
+    )
+  );
+do $bucket$
+begin
+  if to_regclass('storage.buckets') is not null
+     and exists (select 1 from information_schema.columns
+                  where table_schema = 'storage' and table_name = 'buckets'
+                    and column_name = 'file_size_limit')
+     and exists (select 1 from information_schema.columns
+                  where table_schema = 'storage' and table_name = 'buckets'
+                    and column_name = 'allowed_mime_types') then
+    execute $u$
+      update storage.buckets
+         set file_size_limit = 104857600,
+             allowed_mime_types = array['image/jpeg','image/png','image/heic','image/heif',
+                                        'image/webp','video/mp4','video/quicktime']
+       where id = 'family-media'
+    $u$;
+  end if;
+end $bucket$;
+alter table public.families add column if not exists invite_expires_at timestamptz;
+create or replace function public.invite_code_exists(p_code text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.families
+     where invite_code = upper(trim(coalesce(p_code, '')))
+       and coalesce(trim(p_code), '') <> ''
+       and (invite_expires_at is null or invite_expires_at > now())
+  );
+$$;
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  code   text := upper(trim(coalesce(new.raw_user_meta_data ->> 'invite_code', '')));
+  nick   text := coalesce(nullif(new.raw_user_meta_data ->> 'display_name', ''), split_part(new.email, '@', 1));
+  fid    uuid;
+  is_new boolean := false;
+begin
+  if code <> '' then
+    select id into fid from public.families
+     where invite_code = code
+       and (invite_expires_at is null or invite_expires_at > now());
+    if fid is null then
+      raise exception '초대코드를 찾을 수 없습니다: %', code
+        using errcode = 'check_violation';
+    end if;
+  else
+    insert into public.families (name, invite_code, baby, created_by)
+    values (nick || '네', public.gen_invite_code(), '{}'::jsonb, new.id)
+    returning id into fid;
+    is_new := true;
+  end if;
+  insert into public.profiles (id, email, display_name, role, approved, family_id)
+  values (
+    new.id, new.email, nick,
+    case when is_new then 'admin' else 'gallery_only' end,
+    is_new,
+    fid
+  )
+  on conflict (id) do update set family_id = excluded.family_id;
+  return new;
+end;
+$$;
+create or replace function public.guard_family_update()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+  if (new.baby -> 'desk') is distinct from (old.baby -> 'desk')
+     or new.invite_code is distinct from old.invite_code
+     or new.invite_expires_at is distinct from old.invite_expires_at
+     or new.created_by is distinct from old.created_by then
+    if not public.is_admin() or old.id is distinct from public.my_family_id() then
+      raise exception '이 항목은 관리자만 바꿀 수 있습니다.' using errcode = 'insufficient_privilege';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists guard_family_update_trg on public.families;
+create trigger guard_family_update_trg
+  before update on public.families
+  for each row execute function public.guard_family_update();
+create or replace function public.my_invite_code()
+returns text
+language sql stable security definer set search_path = public as $$
+  select case when public.can_upload()
+         then (select invite_code from public.families
+                where id = public.my_family_id()
+                  and (invite_expires_at is null or invite_expires_at > now()))
+         else null end;
+$$;
+drop function if exists public.reset_invite_code();
+create or replace function public.reset_invite_code(p_days int default 7)
+returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  c text;
+  d int := least(greatest(coalesce(p_days, 7), 1), 30);
+begin
+  if not public.is_admin() then
+    raise exception '관리자만 초대코드를 바꿀 수 있습니다.' using errcode = 'insufficient_privilege';
+  end if;
+  c := public.gen_invite_code();
+  update public.families
+     set invite_code = c,
+         invite_expires_at = now() + make_interval(days => d)
+   where id = public.my_family_id();
+  return c;
+end; $$;
+create or replace function public.revoke_invite()
+returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then
+    raise exception '관리자만 초대를 취소할 수 있습니다.' using errcode = 'insufficient_privilege';
+  end if;
+  update public.families
+     set invite_code = null, invite_expires_at = null
+   where id = public.my_family_id();
+  return found;
+end; $$;
+create or replace function public.invite_info()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when public.is_admin()
+         then (select jsonb_build_object('code', invite_code, 'expires_at', invite_expires_at)
+                 from public.families where id = public.my_family_id())
+         else null end;
+$$;
+create or replace function public.album_features()
+returns jsonb
+language sql immutable set search_path = public as $$
+  select '{"version": 6}'::jsonb;
+$$;
+do $grants$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'grant execute on function public.album_features() to anon';
+    execute 'grant execute on function public.invite_code_exists(text) to anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'grant execute on function public.album_features() to authenticated';
+    execute 'grant execute on function public.invite_info() to authenticated';
+    execute 'grant execute on function public.revoke_invite() to authenticated';
+    execute 'grant execute on function public.reset_invite_code(int) to authenticated';
+  end if;
+end $grants$;
