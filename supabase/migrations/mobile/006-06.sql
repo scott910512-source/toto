@@ -1,4 +1,4 @@
--- 또또 006 앨범 · 6/6 조각
+-- 또또 006 앨범 · 6/7 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
@@ -83,22 +83,13 @@ language sql stable security definer set search_path = public as $$
          else null end;
 $$;
 
+drop policy if exists families_select on public.families;
+
+create policy families_select on public.families
+  for select using (id = public.my_family_id() and public.can_view());
+
 create or replace function public.album_features()
 returns jsonb
 language sql immutable set search_path = public as $$
   select '{"version": 6}'::jsonb;
 $$;
-
-do $grants$
-begin
-  if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'grant execute on function public.album_features() to anon';
-    execute 'grant execute on function public.invite_code_exists(text) to anon';
-  end if;
-  if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'grant execute on function public.album_features() to authenticated';
-    execute 'grant execute on function public.invite_info() to authenticated';
-    execute 'grant execute on function public.revoke_invite() to authenticated';
-    execute 'grant execute on function public.reset_invite_code(int) to authenticated';
-  end if;
-end $grants$;

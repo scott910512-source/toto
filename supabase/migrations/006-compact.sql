@@ -96,6 +96,17 @@ begin
       raise exception '우리 가족 폴더가 아닌 경로입니다 (%).', col
         using errcode = 'insufficient_privilege';
     end if;
+    if exists (
+      select 1 from public.media m
+       where m.id is distinct from new.id
+         and regexp_replace(newv, '^desk:', '') in (
+               regexp_replace(coalesce(m.storage_path, ''), '^desk:', ''),
+               regexp_replace(coalesce(m.preview_path, ''), '^desk:', ''),
+               regexp_replace(coalesce(m.thumb_path, ''), '^desk:', ''))
+    ) then
+      raise exception '이미 다른 사진이 쓰고 있는 파일입니다 (%).', col
+        using errcode = 'insufficient_privilege';
+    end if;
   end loop;
   return new;
 end;
@@ -438,6 +449,9 @@ language sql stable security definer set search_path = public as $$
                  from public.families where id = public.my_family_id())
          else null end;
 $$;
+drop policy if exists families_select on public.families;
+create policy families_select on public.families
+  for select using (id = public.my_family_id() and public.can_view());
 create or replace function public.album_features()
 returns jsonb
 language sql immutable set search_path = public as $$

@@ -135,6 +135,19 @@ begin
       raise exception '우리 가족 폴더가 아닌 경로입니다 (%).', col
         using errcode = 'insufficient_privilege';
     end if;
+    -- 다른 사진 줄이 이미 쓰는 파일을 새 줄로 다시 가리킬 수 없다
+    -- (부모만으로 바꾼 사진을 다른 부모가 '가족 공개' 줄로 다시 열어 버리는 것을 막는다)
+    if exists (
+      select 1 from public.media m
+       where m.id is distinct from new.id
+         and regexp_replace(newv, '^desk:', '') in (
+               regexp_replace(coalesce(m.storage_path, ''), '^desk:', ''),
+               regexp_replace(coalesce(m.preview_path, ''), '^desk:', ''),
+               regexp_replace(coalesce(m.thumb_path, ''), '^desk:', ''))
+    ) then
+      raise exception '이미 다른 사진이 쓰고 있는 파일입니다 (%).', col
+        using errcode = 'insufficient_privilege';
+    end if;
   end loop;
   return new;
 end;
@@ -555,6 +568,11 @@ language sql stable security definer set search_path = public as $$
                  from public.families where id = public.my_family_id())
          else null end;
 $$;
+
+-- 승인 전·차단된 계정은 가족 정보(초대코드·아기 정보·저장소 주소)를 읽지 못한다
+drop policy if exists families_select on public.families;
+create policy families_select on public.families
+  for select using (id = public.my_family_id() and public.can_view());
 
 -- ────────────────────────────────────────────────────────────────────────────
 -- 8. 기능 확인 — 앱은 이것이 있을 때만 부모만·태그·영상 길이·초대 만료를 쓴다

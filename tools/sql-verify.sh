@@ -226,6 +226,18 @@ expect "옛 30 MiB 사진의 메모를 고칠 수 있다"        "$(askq "$A_PAR
 expect "옛 30 MiB 사진에 좋아요를 누를 수 있다"      "$(askq "$A_FAMILY" "select cardinality(public.toggle_like('$BIG'))::text")" 1
 expect "옛 사진도 크기를 더 크게 바꾸면 거부"        "$(askq "$A_PARENT" "with u as (update public.media set bytes = 41943040 where id = '$BIG' returning 1) select count(*) from u")" ERR:23514
 
+echo "▶ 006 · 같은 집 안에서 남의 파일을 다시 가리키기 (2차 점검)"
+expect "엄마는 부모만 미리보기를 가리키는 새 공개 행을 못 만든다" "$(askq "$A_PARENT" "$(ins $A_PARENT image 1024 null public "$PAR_P")")" ERR:42501
+expect "엄마는 desk: 를 붙여서도 못 만든다"          "$(askq "$A_PARENT" "$(ins $A_PARENT image 1024 null public "desk:$PAR_O")")" ERR:42501
+expect "아빠도 엄마 사진 썸네일을 다시 가리킬 수 없다" "$(askq "$A_ADMIN"  "$(ins $A_ADMIN image 1024 null public "$PAR_T")")" ERR:42501
+expect "새 파일 경로라면 그대로 올라간다"            "$(askq "$A_PARENT" "$(ins $A_PARENT image 1024 null public "$FA/2026/12/fresh_o.jpg")")" ok
+
+echo "▶ 006 · 가족 정보(초대코드·저장소 주소)는 승인된 사람만"
+expect "차단된 친척은 가족 정보를 못 읽는다"         "$(askq "$A_BLOCKED" "select count(*) from public.families")" 0
+expect "승인 대기 계정은 가족 정보를 못 읽는다"      "$(askq "$A_PENDING" "select count(*) from public.families")" 0
+expect "친척은 가족 정보를 읽는다"                   "$(askq "$A_FAMILY"  "select count(*) from public.families")" 1
+expect "엄마는 가족 정보를 읽는다"                   "$(askq "$A_PARENT"  "select count(*) from public.families")" 1
+
 echo "▶ 006 · 경로 위조 (다른 집 파일을 가리키는 media 행)"
 expect "다른집 관리자는 또또네 새 경로를 가리키는 행을 못 만든다" "$(askq "$B_ADMIN" "$(ins $B_ADMIN image 1024 null public "$NEW")")" ERR:42501
 expect "다른집 관리자는 또또네 옛 경로를 가리키는 행을 못 만든다" "$(askq "$B_ADMIN" "$(ins $B_ADMIN image 1024 null public "$OLD")")" ERR:42501

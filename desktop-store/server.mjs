@@ -58,33 +58,43 @@ export function createServer(cfg) {
   });
   const tokenHash = (t) => crypto.createHash("sha256").update(t).digest("hex");
 
-  /* ── 토큰 → 가족 확인 (5분 캐시) ─────────────────────────────────── */
-  const who = new Map(); // tokenHash → { at, user }
-  const WHO_TTL = 5 * 60 * 1000;
+  /* ── 토큰 → 가족 확인 (1분 캐시, 실패도 잠깐 기억) ───────────────────
+     차단된 계정이 캐시 덕에 오래 버티지 않도록 짧게 둔다. 가짜 토큰을 계속
+     보내 Supabase 조회를 반복시키지 못하게 실패도 20초 기억한다. */
+  const who = new Map(); // tokenHash → { at, user|null, exp }
+  const WHO_TTL = 60 * 1000;
+  const WHO_FAIL_TTL = 20 * 1000;
+  const remember = (h, user, exp) => {
+    who.set(h, { at: Date.now(), user, exp });
+    if (who.size > 500) { const k = who.keys().next().value; who.delete(k); }
+    return user;
+  };
   async function identify(token) {
     if (!token) return null;
     const h = tokenHash(token);
     const c = who.get(h);
-    if (c && Date.now() - c.at < WHO_TTL) return c.user;
-    let uid = null;
+    if (c) {
+      const ttl = c.user ? WHO_TTL : WHO_FAIL_TTL;
+      if (Date.now() - c.at < ttl && !(c.exp && c.exp * 1000 < Date.now())) return c.user;
+      if (c.exp && c.exp * 1000 < Date.now()) return remember(h, null, c.exp);
+    }
+    let uid = null, exp = 0;
     try {
       const payload = JSON.parse(Buffer.from(token.split(".")[1] || "", "base64url").toString("utf8"));
       uid = payload && typeof payload.sub === "string" ? payload.sub : null;
-      if (payload && typeof payload.exp === "number" && payload.exp * 1000 < Date.now()) return null;
-    } catch { return null; }
-    if (!uid) return null;
+      exp = payload && typeof payload.exp === "number" ? payload.exp : 0;
+      if (exp && exp * 1000 < Date.now()) return null;
+    } catch { return remember(h, null, 0); }
+    if (!uid) return remember(h, null, 0);
     // 토큰으로 직접 조회 — 토큰이 가짜면 Supabase 가 401, 남의 행은 RLS 가 숨긴다
     const res = await doFetch(`${supabaseUrl}/rest/v1/profiles?select=id,approved,role,family_id,disabled&id=eq.${encodeURIComponent(uid)}`, {
       headers: { apikey: anonKey, Authorization: `Bearer ${token}`, Accept: "application/json" },
     });
-    if (!res.ok) return null;
+    if (!res.ok) return remember(h, null, exp);
     const rows = await res.json().catch(() => []);
     const row = Array.isArray(rows) ? rows.find((r) => r && r.id === uid) : null;
-    if (!row || !row.approved || row.disabled || !row.family_id) return null;
-    const user = { uid, familyId: String(row.family_id), role: String(row.role || ""), token, th: h };
-    who.set(h, { at: Date.now(), user });
-    if (who.size > 500) { const k = who.keys().next().value; who.delete(k); }
-    return user;
+    if (!row || !row.approved || row.disabled || !row.family_id) return remember(h, null, exp);
+    return remember(h, { uid, familyId: String(row.family_id), role: String(row.role || ""), token, th: h }, exp);
   }
 
   /* ── 올린 사람 기록 (<file>.meta.json) ──────────────────────────── */
@@ -326,7 +336,7 @@ export function createServer(cfg) {
       const ext = key.split(".").pop();
       res.writeHead(200, {
         "Content-Type": MIME[ext] || "application/octet-stream", "Content-Length": st.size,
-        "Cache-Control": "private, max-age=3600", "Last-Modified": st.mtime.toUTCString(),
+        "Cache-Control": "private, no-store", "Last-Modified": st.mtime.toUTCString(),
       });
       if (req.method === "HEAD") return res.end();
       fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);

@@ -333,13 +333,21 @@ test("삭제: 관리자 또는 meta 의 올린 사람만 — 위조된 media 행
   assert.equal((await req("PUT", "/o/fam-1/2026/12/shared_o.jpg", { body: Buffer.from("again"), token: TOK.dad })).status, 201);
 });
 
-test("가족 확인은 5분 캐시 — 같은 토큰으로 연달아 불러도 Supabase 에 한 번만 묻는다", async () => {
+test("가족 확인은 1분 캐시 — 같은 토큰으로 연달아 불러도 Supabase 에 한 번만 묻는다", async () => {
   const before2 = supaCalls.filter((u) => u.includes("/rest/v1/profiles")).length;
   await req("GET", "/health", { token: TOK.aunt });
   await req("HEAD", "/o/fam-1/2026/12/none.jpg", { token: TOK.aunt });
   await req("HEAD", "/o/fam-1/2026/12/none.jpg", { token: TOK.aunt });
   const after2 = supaCalls.filter((u) => u.includes("/rest/v1/profiles")).length;
   assert.equal(after2 - before2, 0);   // 이모는 앞 테스트에서 이미 확인됐다
+});
+
+test("실패한 토큰도 잠깐 기억 — 가짜 토큰을 연달아 보내도 Supabase 에 한 번만 묻는다", async () => {
+  const fake = jwt("u-nobody-" + Date.now());
+  const n = () => supaCalls.filter((u) => u.includes("/rest/v1/profiles")).length;
+  const b = n();
+  for (let i = 0; i < 3; i++) assert.equal((await req("HEAD", "/o/fam-1/2026/12/none.jpg", { token: fake })).status, 401);
+  assert.equal(n() - b, 1);
 });
 
 /* ── 백업 ─────────────────────────────────────────────────────────── */
