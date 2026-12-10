@@ -87,3 +87,28 @@ export function shiftMonth(year: number, month: number, by: number): { year: num
 }
 
 export const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"] as const;
+
+/** 날짜 머리글 — "12월 9일 (수) · 생후 1일". 나이를 모르면 날짜만. 올해가 아니면 연도도 */
+export function dayTitle(baby: BabyInfo, key: string, now: Date = new Date()): string {
+  if (!isValidYmd(key)) return "날짜 없음";
+  const d = new Date(`${key}T12:00:00`);
+  const base = `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEKDAYS_KO[d.getDay()]})`;
+  const withYear = d.getFullYear() !== now.getFullYear() ? `${d.getFullYear()}년 ${base}` : base;
+  const age = ageTag(baby, d);
+  return age ? `${withYear} · ${age}` : withYear;
+}
+
+/**
+ * 이미 정렬된 목록을 촬영일별 묶음으로 (순서 유지). 각 항목에 원래 위치 i 를
+ * 붙여 둔다 — 상세 화면이 전체 목록의 몇 번째인지 알아야 좌우로 넘긴다.
+ */
+export function daySections<T extends { takenAt?: unknown; createdAt?: unknown }>(list: T[]): Array<{ key: string; items: Array<{ p: T; i: number }> }> {
+  const out: Array<{ key: string; items: Array<{ p: T; i: number }> }> = [];
+  list.forEach((p, i) => {
+    const key = photoDay(p) || "";
+    const last = out[out.length - 1];
+    if (last && last.key === key) last.items.push({ p, i });
+    else out.push({ key, items: [{ p, i }] });
+  });
+  return out;
+}

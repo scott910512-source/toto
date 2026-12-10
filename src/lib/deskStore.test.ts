@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import {
   isDeskPath, deskKey, normalizeDeskUrl, isValidDeskKey, createDeskClient,
   estimateUsage, fmtBytes, SUPABASE_FREE_BYTES, VARIANT_BYTES_PER_PHOTO,
+  deskError, parseBackupStatus, fmtBackupCounts, deskOrigin, isTrustedDesk, deskHost, DESK_TRUST_KEY,
 } from "./deskStore";
 
 describe("desk 경로", () => {
@@ -121,6 +122,113 @@ describe("createDeskClient", () => {
     await expect(c.del("fam-1/a.jpg")).resolves.toBeUndefined();
     const g = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: fakeFetch(() => new Response(null, { status: 404 })).fn });
     expect(await g.size("fam-1/a.jpg")).toBeNull();
+  });
+});
+
+describe("데스크탑 새 기능 (토큰·백업·409)", () => {
+  const token = async () => "jwt-abc";
+  const hdr = (init: RequestInit) => (init.headers || {}) as Record<string, string>;
+
+  it("health 는 토큰이 있으면 같이 보내고, 줄어든 {ok, version} 응답도 받는다", async () => {
+    const f = fakeFetch(() => new Response(JSON.stringify({ ok: true, version: "1.2.0" }), { status: 200 }));
+    const c = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: f.fn });
+    const h = await c.health();
+    expect(h).toEqual({ ok: true, used: undefined, free: undefined, files: undefined, version: "1.2.0" });
+    expect(hdr(f.calls[0]!.init).Authorization).toBe("Bearer jwt-abc");
+  });
+
+  it("health 는 토큰이 없어도(또는 토큰 함수가 터져도) 묻는다", async () => {
+    const f = fakeFetch(() => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const c = createDeskClient({ url: "https://d.test", getToken: async () => null, fetchFn: f.fn });
+    expect((await c.health()).ok).toBe(true);
+    expect(hdr(f.calls[0]!.init).Authorization).toBeUndefined();
+    const g = fakeFetch(() => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const d = createDeskClient({ url: "https://d.test", getToken: async () => { throw new Error("x"); }, fetchFn: g.fn });
+    expect((await d.health()).ok).toBe(true);
+  });
+
+  it("PUT 409 → HEAD 크기가 같으면 성공, 다르면 실패", async () => {
+    const mk = (len: string) => fakeFetch((_u, init) => {
+      if (init.method === "PUT") return new Response("", { status: 409 });
+      return new Response(null, { status: 200, headers: { "content-length": len } });
+    });
+    const same = mk("3");
+    const c = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: same.fn });
+    expect(await c.put("fam-1/a.jpg", new Uint8Array(3))).toEqual({ bytes: 3 });
+    expect(same.calls.map((x) => x.init.method)).toEqual(["PUT", "HEAD"]);
+    const diff = mk("9");
+    const d = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: diff.fn });
+    await expect(d.put("fam-1/a.jpg", new Uint8Array(3))).rejects.toThrow(/이미 있는/);
+  });
+
+  it("deskError 는 서버 코드마다 한국어", () => {
+    expect(deskError(409).message).toMatch(/이미 있는 파일/);
+    expect(deskError(415).message).toMatch(/지원하지 않는 파일 형식/);
+    expect(deskError(429).message).toMatch(/많아요/);
+    expect(deskError(507).message).toMatch(/공간 부족/);
+    expect(deskError(418).message).toMatch(/HTTP 418/);
+  });
+
+  it("backupStatus: 토큰을 붙이고, 404 면 available=false", async () => {
+    const body = {
+      enabled: true, running: false, at: "03:30", keepDays: 14, nextRunAt: "2026-12-11T03:30:00Z",
+      lastRun: { startedAt: "2026-12-10T03:30:00Z", finishedAt: "2026-12-10T03:31:00Z", ok: true, error: null,
+        counts: { records: 12, media: 5, albums: 1, files: 6, downloaded: 2, skipped: 4, failed: 0 }, bytes: 2048 },
+    };
+    const f = fakeFetch(() => new Response(JSON.stringify(body), { status: 200 }));
+    const c = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: f.fn });
+    const s = await c.backupStatus();
+    expect(f.calls[0]!.url).toBe("https://d.test/backup/status");
+    expect(hdr(f.calls[0]!.init).Authorization).toBe("Bearer jwt-abc");
+    expect(s).toMatchObject({ available: true, enabled: true, at: "03:30", keepDays: 14, lastRun: "2026-12-10T03:31:00Z", ok: true, bytes: 2048 });
+    expect(s.counts.records).toBe(12);
+    const n = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: fakeFetch(() => new Response("", { status: 404 })).fn });
+    expect((await n.backupStatus()).available).toBe(false);
+    const e = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: fakeFetch(() => new Response("", { status: 403 })).fn });
+    await expect(e.backupStatus()).rejects.toThrow(/권한/);
+  });
+
+  it("backupRun: 202 시작 · 409 이미 진행 중 · 503/404 는 사유", async () => {
+    const mk = (status: number) => createDeskClient({ url: "https://d.test", getToken: token, fetchFn: fakeFetch(() => new Response("", { status })).fn });
+    expect(await mk(202).backupRun()).toEqual({ started: true, running: true });
+    expect(await mk(409).backupRun()).toEqual({ started: false, running: true });
+    await expect(mk(503).backupRun()).rejects.toThrow(/꺼져/);
+    await expect(mk(404).backupRun()).rejects.toThrow(/백업 기능이 없어요/);
+    const f = fakeFetch(() => new Response("", { status: 202 }));
+    await createDeskClient({ url: "https://d.test", getToken: token, fetchFn: f.fn }).backupRun();
+    expect(f.calls[0]!.init.method).toBe("POST");
+    expect(f.calls[0]!.url).toBe("https://d.test/backup/run");
+  });
+});
+
+describe("parseBackupStatus / fmtBackupCounts", () => {
+  it("lastRun 이 null 이면 아직 안 한 것", () => {
+    const s = parseBackupStatus({ enabled: false, reason: "no-account", lastRun: null });
+    expect(s).toMatchObject({ enabled: false, reason: "no-account", lastRun: null, ok: null, counts: {}, bytes: null });
+  });
+  it("옛 모양(lastRun 문자열 + 위층 counts)도 받는다, 이상한 값은 버린다", () => {
+    const s = parseBackupStatus({ lastRun: "2026-12-01T00:00:00Z", ok: false, error: "boom", counts: { photos: 3, bad: "x" }, keepDays: "7" });
+    expect(s).toMatchObject({ lastRun: "2026-12-01T00:00:00Z", ok: false, error: "boom", counts: { photos: 3 }, keepDays: null });
+    expect(parseBackupStatus(null).enabled).toBe(true);
+  });
+  it("개수를 한국어로", () => {
+    expect(fmtBackupCounts({ records: 3, media: 5, failed: 1 })).toBe("기록 3건 · 사진 5장 · 실패 1개");
+    expect(fmtBackupCounts({ odd: 2 })).toBe("odd 2");
+    expect(fmtBackupCounts(null)).toBe("");
+  });
+});
+
+describe("데스크탑 주소 확인", () => {
+  it("출처만 비교한다", () => {
+    expect(DESK_TRUST_KEY).toBe("toto-desk-trusted");
+    expect(deskOrigin("https://home.example.com/photos/")).toBe("https://home.example.com");
+    expect(deskOrigin("http://evil.example.com")).toBeNull();
+    expect(isTrustedDesk("https://home.example.com/x", "https://home.example.com")).toBe(true);
+    expect(isTrustedDesk("https://evil.example.com", "https://home.example.com")).toBe(false);
+    expect(isTrustedDesk("https://home.example.com", null)).toBe(false);
+    expect(isTrustedDesk("garbage", "garbage")).toBe(false);
+    expect(deskHost("https://home.example.com:8443/p")).toBe("home.example.com:8443");
+    expect(deskHost("nope")).toBe("");
   });
 });
 

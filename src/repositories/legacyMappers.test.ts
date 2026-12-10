@@ -125,6 +125,19 @@ describe("사진 변환", () => {
     expect(row).toEqual({ caption: "안녕" });
   });
 
+  it("영상·태그·길이 (006 앨범)", () => {
+    const v = photos!.fromDb({ ...dbRow, type: "video", tags: ["첫 목욕"], duration_sec: 12.5, mime: "video/mp4" });
+    expect(v.type).toBe("video");
+    expect(v.tags).toEqual(["첫 목욕"]);
+    expect(v.durationSec).toBe(12.5);
+    expect(v.mime).toBe("video/mp4");
+    const old = photos!.fromDb({ id: "m3" });
+    expect(old.type).toBe("image");
+    expect(old.tags).toEqual([]);
+    const { row } = photos!.split({ type: "video", tags: ["a"], durationSec: 3 });
+    expect(row).toEqual({ type: "video", tags: ["a"], duration_sec: 3 });
+  });
+
   it("날짜 컬럼은 ISO 로", () => {
     const { row } = photos!.split({ takenAt: new Date("2026-08-31T00:00:00Z") });
     expect(row.captured_at).toBe("2026-08-31T00:00:00.000Z");

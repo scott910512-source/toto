@@ -39,6 +39,13 @@ describe("사진을 보여줘도 되나", () => {
     expect(canSeePhoto(undefined, ME, true)).toBe(false);
   });
 
+  it("부모만(parents) 은 부모에게만", () => {
+    expect(canSeePhoto({ vis: "parents", uploadedBy: OTHER }, ME, false, true)).toBe(true);
+    expect(canSeePhoto({ vis: "parents", uploadedBy: OTHER }, ME, false, false)).toBe(false);
+    expect(canSeePhoto({ vis: "parents", uploadedBy: OTHER }, ME, true)).toBe(true);   // 관리자 = 부모
+    expect(canSeePhoto({ vis: "parents", uploadedBy: OTHER }, ME, false)).toBe(false);
+  });
+
   it("모르는 공개범위 값은 공개로 본다", () => {
     // RLS 가 돌려준 사진이므로 숨길 이유가 없다. 숨기면 "안 보인다" 는
     // 문의만 생긴다.

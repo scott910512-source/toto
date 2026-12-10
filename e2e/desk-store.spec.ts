@@ -10,10 +10,11 @@ const DESK = "https://desk.test";
 type Call = { method: string; path: string; auth: string | null; size: number };
 
 /** 가짜 데스크탑 서버. 올린 파일 크기를 기억해 HEAD 에 돌려준다 (옮기기의 크기 확인용). */
-async function fakeDesk(page: Page, opts: { down?: boolean; free?: number } = {}) {
+type DeskOpts = { down?: boolean; free?: number; backup?: Record<string, unknown> | null; backupRunning?: boolean };
+async function fakeDesk(page: Page, opts: DeskOpts = {}) {
   const calls: Call[] = [];
   const files = new Map<string, number>();
-  const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD, PUT, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type, x-body-size", "Access-Control-Expose-Headers": "Content-Length" };
+  const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD, PUT, POST, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type, x-body-size", "Access-Control-Expose-Headers": "Content-Length" };
   await page.addInitScript((desk: string) => {
     const orig = window.fetch.bind(window);
     window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
@@ -39,6 +40,9 @@ async function fakeDesk(page: Page, opts: { down?: boolean; free?: number } = {}
     if (opts.down) return route.fulfill({ status: 503, headers: cors, body: "down" });
     if (url.pathname === "/health") return route.fulfill({ status: 200, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify({ ok: true, used: 12345678, free: opts.free ?? 2 * 1024 ** 4, files: files.size, version: "1.0.0" }) });
     if (!req.headers()["authorization"]) return route.fulfill({ status: 401, headers: cors, body: "{}" });
+    const json = (status: number, o: unknown) => route.fulfill({ status, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify(o) });
+    if (url.pathname === "/backup/status") return opts.backup ? json(200, opts.backup) : json(404, { error: "not found" });
+    if (url.pathname === "/backup/run" && method === "POST") return opts.backupRunning ? json(409, { error: "running" }) : json(202, { ok: true });
     const key = url.pathname.replace(/^\/o\//, "");
     if (method === "PUT") { files.set(key, size); return route.fulfill({ status: 201, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify({ ok: true, bytes: size }) }); }
     if (method === "HEAD") { const n = files.get(key); return n == null ? route.fulfill({ status: 404, headers: cors }) : route.fulfill({ status: 200, headers: { ...cors, "Content-Length": String(n) }, body: "" }); }
@@ -51,8 +55,10 @@ async function fakeDesk(page: Page, opts: { down?: boolean; free?: number } = {}
 
 /* 가짜 데스크탑은 serveVendorLocally 뒤에 등록해야 한다 — 그 픽스처가 바깥 주소를
    전부 막는데(오프라인 보장), Playwright 는 나중에 등록한 route 를 먼저 맞춰 본다. */
-async function open(page: Page, seed: Seed, hash = "", desk: { down?: boolean; free?: number } | null = {}) {
+/* trusted: 이 기기가 데스크탑 주소를 이미 확인했나 (toto-desk-trusted). 확인 전에는 토큰을 안 보낸다 */
+async function open(page: Page, seed: Seed, hash = "", desk: DeskOpts | null = {}, trusted = true) {
   await serveVendorLocally(page);
+  if (trusted) await page.addInitScript((d: string) => { try { localStorage.setItem("toto-desk-trusted", d); } catch (e) { /* 무시 */ } }, DESK);
   const fake = desk ? await fakeDesk(page, desk) : null;
   await page.route("**/supabase-config.js", (r) => r.fulfill({ contentType: "application/javascript", body: stubScript(seed) }));
   await page.goto("/app.html" + hash, { waitUntil: "load" });
@@ -206,5 +212,100 @@ test.describe("원본 옮기기", () => {
     const mig = page.locator(".storage-migrate");
     await expect(mig.getByRole("button", { name: /옮기기/ })).toBeDisabled();
     await expect(page.locator(".storage-desk").getByRole("status")).toContainText("🔴 연결 안 됨");
+  });
+});
+
+test.describe("데스크탑 주소 확인 (토큰을 보내도 되는 곳인가)", () => {
+  test("11) 이 기기가 확인하지 않은 주소면 먼저 묻고, '아니요' 면 Supabase 로 올린다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", {}, false);
+    const ask = page.getByRole("dialog", { name: "💾 데스크탑 저장소 확인" });
+    await expect(ask).toContainText("데스크탑 저장소 주소가 desk.test 로 바뀌었어요. 이 주소로 로그인 정보를 보낼까요?");
+    await ask.getByRole("button", { name: "아니요" }).click();
+    await expect(ask).toHaveCount(0);
+    await page.getByRole("button", { name: "사진 업로드" }).click();
+    const dlg = page.getByRole("dialog", { name: "📷 사진 업로드" });
+    await dlg.locator("input[multiple]").setInputFiles("icon-192.png");
+    await dlg.getByRole("button", { name: "업로드", exact: true }).click();
+    await expect(dlg).not.toBeVisible();
+    expect(desk.calls.length).toBe(0);                       // 토큰은 한 번도 안 나갔다
+    expect((await calls(page)).some((x) => x.op === "upload" && /_o\./.test(String(x.path)))).toBe(true);
+  });
+
+  test("12) '네' 를 누르면 기억하고 그때부터 데스크탑에 올린다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", {}, false);
+    const ask = page.getByRole("dialog", { name: "💾 데스크탑 저장소 확인" });
+    await ask.getByRole("button", { name: "네, 우리 집이에요" }).click();
+    expect(await page.evaluate(() => localStorage.getItem("toto-desk-trusted"))).toBe(DESK);
+    await page.getByRole("button", { name: "사진 업로드" }).click();
+    const dlg = page.getByRole("dialog", { name: "📷 사진 업로드" });
+    await dlg.locator("input[multiple]").setInputFiles("icon-192.png");
+    await dlg.getByRole("button", { name: "업로드", exact: true }).click();
+    await expect(dlg).not.toBeVisible();
+    expect(desk.calls.some((c) => c.method === "PUT" && c.auth === "Bearer e2e-token")).toBe(true);
+  });
+
+  test("13) 확인한 주소와 다른 주소로 바뀌면 다시 묻고, 그 전에는 다운로드도 미리보기로", async ({ page }) => {
+    await page.addInitScript(() => { try { localStorage.setItem("toto-desk-trusted", "https://old-desk.test"); } catch (e) { /* 무시 */ } });
+    const desk = await open(page, { role: "admin", photos: 1, privatePhotos: 0, deskUrl: DESK, deskPhotos: 1 }, "#/gallery", {}, false);
+    const ask = page.getByRole("dialog", { name: "💾 데스크탑 저장소 확인" });
+    await expect(ask).toBeVisible();
+    await ask.getByRole("button", { name: "아니요" }).click();
+    await page.locator(".photo-grid img").first().click();
+    const dlg = page.getByRole("dialog", { name: "사진 상세" });
+    const dl = page.waitForEvent("download");
+    await dlg.getByRole("button", { name: "⬇️ 다운로드" }).click();
+    await dl;
+    expect(desk.calls.some((c) => c.path.startsWith("/o/"))).toBe(false);
+  });
+
+  test("14) 관리자가 저장 공간에서 주소를 넣으면 확인한 것으로 본다", async ({ page }) => {
+    await open(page, { role: "admin", photos: 0, privatePhotos: 0 }, "#/more/storage", {}, false);
+    const card = page.locator(".storage-desk");
+    await card.getByLabel("데스크탑 주소").fill("https://desk.test/");
+    await card.getByRole("button", { name: "🔌 연결 확인" }).click();
+    await expect(card.getByRole("status")).toContainText("🟢 연결됨");
+    expect(await page.evaluate(() => localStorage.getItem("toto-desk-trusted"))).toBe(DESK);
+  });
+});
+
+test.describe("🗄️ 데스크탑 백업", () => {
+  const status = {
+    enabled: true, running: false, at: "03:30", keepDays: 30, nextRunAt: new Date(Date.now() + 3600e3).toISOString(),
+    lastRun: { startedAt: new Date(Date.now() - 3 * 3600e3 - 60e3).toISOString(), finishedAt: new Date(Date.now() - 3 * 3600e3).toISOString(), ok: true, error: null,
+      counts: { records: 12, media: 5, albums: 1 }, bytes: 1048576 },
+  };
+  test("15) 마지막 백업 시각·개수를 보여주고, 지금 백업은 POST /backup/run", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/more/storage", { backup: status });
+    const card = page.locator(".storage-backup");
+    await expect(card).toContainText("🗄️ 데스크탑 백업");
+    await expect(card.getByRole("status")).toContainText("✅ 완료 · 마지막 3시간");
+    await expect(card.getByRole("status")).toContainText("기록 12건 · 사진 5장 · 앨범 1개");
+    await expect(card).toContainText("매일 03:30");
+    const st = desk.calls.find((c) => c.path === "/backup/status");
+    expect(st?.auth).toBe("Bearer e2e-token");
+    await card.getByRole("button", { name: "🗄️ 지금 백업" }).click();
+    await expect(page.getByText("데스크탑 백업을 시작했어요", { exact: false })).toBeVisible();
+    expect(desk.calls.some((c) => c.method === "POST" && c.path === "/backup/run" && c.auth === "Bearer e2e-token")).toBe(true);
+  });
+
+  test("16) 이미 돌고 있으면(409) 그렇게 알려준다", async ({ page }) => {
+    await open(page, { role: "admin", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/more/storage", { backup: { ...status, lastRun: null }, backupRunning: true });
+    const card = page.locator(".storage-backup");
+    await expect(card).toContainText("아직 한 번도 백업하지 않았어요");
+    await card.getByRole("button", { name: "🗄️ 지금 백업" }).click();
+    await expect(page.getByText("이미 백업하고 있어요", { exact: false })).toBeVisible();
+  });
+
+  test("17) 옛 서버(404)면 백업 칸을 숨긴다", async ({ page }) => {
+    await open(page, { role: "admin", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/more/storage", { backup: null });
+    await expect(page.locator(".storage-desk")).toBeVisible();
+    await page.waitForTimeout(800);
+    await expect(page.locator(".storage-backup")).toHaveCount(0);
+  });
+
+  test("18) 연결 확인(/health)에도 토큰을 보낸다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/more/storage", {});
+    await expect(page.locator(".storage-desk").getByRole("status")).toContainText("🟢 연결됨");
+    expect(desk.calls.find((c) => c.path === "/health")?.auth).toBe("Bearer e2e-token");
   });
 });

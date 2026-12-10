@@ -62,6 +62,8 @@ const PHOTO_COLS: Record<string, string> = {
   uploadedBy: "uploaded_by", takenAt: "captured_at", createdAt: "uploaded_at",
   people: "people", place: "place", gps: "gps", vis: "vis", likedBy: "liked_by",
   favorite: "favorite", width: "width", height: "height", bytes: "bytes", mime: "mime",
+  // 앨범 1차 (006) — tags·duration_sec 는 006 이 있을 때만 화면이 보낸다
+  type: "type", tags: "tags", durationSec: "duration_sec",
 };
 
 const photos: Mapper = {
@@ -78,7 +80,11 @@ const photos: Mapper = {
     createdAt: r.uploaded_at, takenAt: r.captured_at,
     people: r.people || [], place: r.place || "", gps: r.gps || null,
     vis: r.vis || "public", likedBy: r.liked_by || [], favorite: !!r.favorite,
-    width: r.width, height: r.height, bytes: r.bytes, type: r.type,
+    width: r.width, height: r.height, bytes: r.bytes, mime: r.mime || null,
+    type: r.type === "video" ? "video" : "image",
+    tags: Array.isArray(r.tags) ? r.tags : [],
+    durationSec: typeof r.duration_sec === "number" ? r.duration_sec
+      : (r.duration_sec != null && r.duration_sec !== "" && Number.isFinite(Number(r.duration_sec)) ? Number(r.duration_sec) : null),
   }),
   split: (o) => {
     const row: Row = {};
@@ -144,6 +150,7 @@ export const FIELD_COL: Record<string, Record<string, string>> = {
   photos: {
     albumId: "album_id", category: "category", takenAt: "captured_at",
     createdAt: "uploaded_at", uploadedBy: "uploaded_by", vis: "vis", favorite: "favorite",
+    id: "id", type: "type",
   },
   albums: { sortOrder: "sort_order", createdBy: "created_by", createdAt: "created_at" },
   users: { role: "role", approved: "approved" },

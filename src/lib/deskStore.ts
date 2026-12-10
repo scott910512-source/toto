@@ -66,6 +66,29 @@ export interface DeskClient {
   get: (key: string) => Promise<Response>;
   size: (key: string) => Promise<number | null>;
   del: (key: string) => Promise<void>;
+  /** 데스크탑 백업 상태. 옛 서버(404)면 available=false */
+  backupStatus: () => Promise<DeskBackupStatus>;
+  /** 지금 백업 (admin). 이미 돌고 있으면(409) running=true */
+  backupRun: () => Promise<{ started: boolean; running: boolean }>;
+}
+
+export interface DeskBackupStatus {
+  /** 서버가 백업 기능을 갖고 있나 (옛 서버는 404) */
+  available: boolean;
+  /** 백업이 켜져 있나 (.env 에 백업 계정이 없으면 false, reason 에 이유) */
+  enabled: boolean;
+  reason: string | null;
+  running: boolean;
+  /** 매일 도는 시각 "03:30" */
+  at: string | null;
+  nextRunAt: string | null;
+  keepDays: number | null;
+  /** 마지막으로 끝난(없으면 시작한) 시각 (ISO) — 한 번도 안 돌았으면 null */
+  lastRun: string | null;
+  ok: boolean | null;
+  counts: Record<string, number>;
+  bytes: number | null;
+  error: string | null;
 }
 
 /** 서버가 받는 키 형태 — 가족id/연/월/파일.확장자. ".." 같은 건 애초에 안 만든다 */
@@ -90,14 +113,7 @@ export function createDeskClient(o: DeskClientOptions): DeskClient {
     if (!t) throw new Error("로그인이 필요해요.");
     return { Authorization: `Bearer ${t}` };
   };
-  const fail = (res: Response): Error => {
-    if (res.status === 401) return new Error("데스크탑 저장소가 로그인을 받아주지 않았어요. 다시 로그인해 보세요.");
-    if (res.status === 403) return new Error("이 사진을 데스크탑에서 다룰 권한이 없어요.");
-    if (res.status === 404) return new Error("데스크탑에 그 사진이 없어요.");
-    if (res.status === 413) return new Error("사진이 너무 커서 데스크탑이 받지 않았어요.");
-    if (res.status === 507) return new Error("데스크탑 디스크가 가득 찼어요.");
-    return new Error(`데스크탑 저장소 오류 (HTTP ${res.status})`);
-  };
+  const fail = (res: Response): Error => deskError(res.status);
 
   async function health(force = false): Promise<DeskHealth> {
     const t = now();
@@ -106,7 +122,14 @@ export function createDeskClient(o: DeskClientOptions): DeskClient {
     try {
       const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
       const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
-      const res = await doFetch(`${url}/health`, { method: "GET", signal: ctrl?.signal, cache: "no-store" });
+      /* 서버는 토큰이 없으면 {ok, version} 만 준다(사용량·장수는 가족에게만).
+         토큰이 있으면 같이 보낸다. 없으면 그냥 묻는다 — 살아 있는지는 알 수 있다. */
+      let tok: string | null = null;
+      try { tok = await o.getToken(); } catch { tok = null; }
+      const res = await doFetch(`${url}/health`, {
+        method: "GET", signal: ctrl?.signal, cache: "no-store",
+        ...(tok ? { headers: { Authorization: `Bearer ${tok}` } } : {}),
+      });
       if (timer) clearTimeout(timer);
       if (!res.ok) h = { ok: false, error: `HTTP ${res.status}` };
       else {
@@ -124,6 +147,14 @@ export function createDeskClient(o: DeskClientOptions): DeskClient {
     const res = await doFetch(objUrl(key), {
       method: "PUT", headers: { ...(await authed()), "Content-Type": contentType }, body: body as BodyInit,
     });
+    /* 409 = 그 키에 이미 파일이 있다 (지난번 올리기가 응답만 못 받은 경우 등).
+       크기가 같으면 같은 파일로 보고 끝, 다르면 덮어쓰지 않고 실패로 알린다. */
+    if (res.status === 409) {
+      const have = await size(key);
+      const want = sizeOf(body);
+      if (have != null && have === want) return { bytes: have };
+      throw deskError(409);
+    }
     if (!res.ok) throw fail(res);
     const j = (await res.json().catch(() => ({}))) as { bytes?: unknown };
     return { bytes: num(j.bytes) ?? sizeOf(body) };
@@ -149,7 +180,117 @@ export function createDeskClient(o: DeskClientOptions): DeskClient {
     if (!res.ok) throw fail(res);
   }
 
-  return { url, health, put, get, size, del };
+  async function backupStatus(): Promise<DeskBackupStatus> {
+    const res = await doFetch(`${url}/backup/status`, { method: "GET", headers: await authed(), cache: "no-store" });
+    if (res.status === 404) return { ...parseBackupStatus({}), available: false, enabled: false };
+    if (!res.ok) throw fail(res);
+    const j = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    return parseBackupStatus(j);
+  }
+
+  async function backupRun(): Promise<{ started: boolean; running: boolean }> {
+    const res = await doFetch(`${url}/backup/run`, { method: "POST", headers: await authed() });
+    if (res.status === 409) return { started: false, running: true };
+    if (res.status === 404) throw new Error("이 데스크탑 서버는 백업 기능이 없어요. 서버를 새 버전으로 바꿔 주세요.");
+    if (res.status === 503) throw new Error("데스크탑 백업이 꺼져 있어요 (.env 의 백업 계정을 확인해 주세요).");
+    if (!res.ok) throw fail(res);
+    return { started: true, running: true };
+  }
+
+  return { url, health, put, get, size, del, backupStatus, backupRun };
+}
+
+/** 서버 응답 코드 → 가족에게 보여줄 문구 */
+export function deskError(status: number): Error {
+  switch (status) {
+    case 401: return new Error("데스크탑 저장소가 로그인을 받아주지 않았어요. 다시 로그인해 보세요.");
+    case 403: return new Error("이 사진을 데스크탑에서 다룰 권한이 없어요.");
+    case 404: return new Error("데스크탑에 그 사진이 없어요.");
+    case 409: return new Error("데스크탑에 이미 있는 파일이에요 (크기가 달라 덮어쓰지 않았어요).");
+    case 413: return new Error("사진이 너무 커서 데스크탑이 받지 않았어요.");
+    case 415: return new Error("데스크탑이 지원하지 않는 파일 형식이에요.");
+    case 429: return new Error("데스크탑에 올리는 게 많아요. 잠시 후 다시 해 주세요.");
+    case 507: return new Error("데스크탑 디스크 공간 부족 — 디스크가 가득 찼어요.");
+    default: return new Error(`데스크탑 저장소 오류 (HTTP ${status})`);
+  }
+}
+
+const strOrNull = (v: unknown): string | null =>
+  typeof v === "string" && v ? v : typeof v === "number" && Number.isFinite(v) ? new Date(v).toISOString() : null;
+const countsOf = (v: unknown): Record<string, number> => {
+  const out: Record<string, number> = {};
+  if (v && typeof v === "object") {
+    for (const [k, n] of Object.entries(v as Record<string, unknown>)) {
+      if (typeof n === "number" && Number.isFinite(n)) out[k] = n;
+    }
+  }
+  return out;
+};
+
+/**
+ * /backup/status 응답 정리 — 모르는 값은 버린다.
+ * 서버: {enabled, running, at, keepDays, nextRunAt, reason?,
+ *        lastRun: {startedAt, finishedAt, ok, error, counts, bytes} | null, ok, counts, bytes, error}
+ * lastRun 이 객체면 그 안의 값이 우선, 옛 모양(lastRun 이 시각 문자열)도 받는다.
+ */
+export function parseBackupStatus(j: Record<string, unknown> | null | undefined): DeskBackupStatus {
+  const o = j || {};
+  const lr = o.lastRun && typeof o.lastRun === "object" ? (o.lastRun as Record<string, unknown>) : null;
+  const lastRun = lr ? (strOrNull(lr.finishedAt) ?? strOrNull(lr.startedAt)) : strOrNull(o.lastRun);
+  const okv = lr && typeof lr.ok === "boolean" ? lr.ok : typeof o.ok === "boolean" ? o.ok : null;
+  const counts = lr && lr.counts ? countsOf(lr.counts) : countsOf(o.counts);
+  const errv = lr && typeof lr.error === "string" && lr.error ? lr.error : typeof o.error === "string" && o.error ? o.error : null;
+  return {
+    available: true,
+    enabled: o.enabled !== false,
+    reason: typeof o.reason === "string" && o.reason ? o.reason : null,
+    running: o.running === true,
+    at: typeof o.at === "string" && o.at ? o.at : null,
+    nextRunAt: strOrNull(o.nextRunAt),
+    keepDays: num(o.keepDays) ?? null,
+    lastRun,
+    ok: lastRun || lr ? okv : null,
+    counts,
+    bytes: (lr ? num(lr.bytes) : undefined) ?? num(o.bytes) ?? null,
+    error: errv,
+  };
+}
+
+const COUNT_LABEL: Record<string, [string, string]> = {
+  records: ["기록", "건"], media: ["사진", "장"], photos: ["사진", "장"], albums: ["앨범", "개"],
+  files: ["파일", "개"], downloaded: ["새로 받음", "개"], skipped: ["이미 있음", "개"], failed: ["실패", "개"],
+};
+/** {records: 3, media: 5} → "기록 3건 · 사진 5장" */
+export function fmtBackupCounts(counts: Record<string, number> | null | undefined): string {
+  return Object.entries(counts || {})
+    .map(([k, v]) => { const l = COUNT_LABEL[k]; return l ? `${l[0]} ${v.toLocaleString()}${l[1]}` : `${k} ${v}`; })
+    .join(" · ");
+}
+
+/* ── 데스크탑 주소 확인 (로그인 토큰을 보내도 되는 곳인가) ──────────────────
+   데스크탑 주소는 families.baby 에 있다. 누군가 그 값을 바꾸면(가져오기 파일,
+   DB 조작) 앱이 로그인 토큰을 엉뚱한 서버로 보낼 수 있다. 그래서 이 기기에서
+   한 번 확인한 출처(origin)만 믿는다. 확인 전에는 데스크탑을 끈 것처럼 동작한다. */
+export const DESK_TRUST_KEY = "toto-desk-trusted";
+
+/** 주소 → 출처 ("https://host:port"). 올바르지 않으면 null */
+export function deskOrigin(input: unknown): string | null {
+  const u = normalizeDeskUrl(input);
+  if (!u) return null;
+  try { return new URL(u).origin; } catch { return null; }
+}
+
+/** 이 기기가 확인한 출처와 같은가 */
+export function isTrustedDesk(input: unknown, trusted: string | null | undefined): boolean {
+  const o = deskOrigin(input);
+  return !!o && !!trusted && o === trusted;
+}
+
+/** 확인 창에 보여줄 호스트 이름 */
+export function deskHost(input: unknown): string {
+  const o = deskOrigin(input);
+  if (!o) return "";
+  try { return new URL(o).host; } catch { return ""; }
 }
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);

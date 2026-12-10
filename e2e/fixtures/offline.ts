@@ -18,9 +18,12 @@ const SWAP: Array<[RegExp, string]> = [
   [/https:\/\/fonts\.googleapis\.com\/[^"']+/g, "/e2e/vendor/empty.css"],
 ];
 
+/* 테스트 서버 주소. 여러 작업 사본을 동시에 돌릴 때 E2E_ORIGIN 으로 포트를 바꾼다 */
+const ORIGIN = process.env.E2E_ORIGIN || "http://127.0.0.1:4173";
+
 export async function serveVendorLocally(page: Page, htmlPath = "app.html"): Promise<void> {
   await page.route(
-    (url) => url.pathname.endsWith(`/${htmlPath}`) && url.origin === "http://127.0.0.1:4173",
+    (url) => url.pathname.endsWith(`/${htmlPath}`) && url.origin === ORIGIN,
     async (route) => {
       const res = await route.fetch();
       let html = await res.text();
@@ -33,7 +36,7 @@ export async function serveVendorLocally(page: Page, htmlPath = "app.html"): Pro
      차트 라이브러리처럼 "필요할 때 받는" 주소는 app.html 이 아니라 이 안에
      들어 있어서, 여기서 안 바꾸면 그 요청이 밖으로 나가다 막힌다. */
   await page.route(
-    (url) => url.pathname.endsWith("/vendor/app-compiled.js") && url.origin === "http://127.0.0.1:4173",
+    (url) => url.pathname.endsWith("/vendor/app-compiled.js") && url.origin === ORIGIN,
     async (route) => {
       const res = await route.fetch();
       let js = await res.text();
@@ -43,5 +46,5 @@ export async function serveVendorLocally(page: Page, htmlPath = "app.html"): Pro
   );
 
   // 그래도 남은 외부 요청은 테스트가 밖으로 나가지 않도록 막는다
-  await page.route((url) => url.origin !== "http://127.0.0.1:4173", (r) => r.abort());
+  await page.route((url) => url.origin !== ORIGIN, (r) => r.abort());
 }
