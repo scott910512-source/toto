@@ -35,6 +35,15 @@ const SHELL = [
 /* 캐시하면 안 되는 요청 — 인증 토큰과 가족 사진 signed URL */
 const BYPASS = /supabase\.co|supabase\.in|identitytoolkit|securetoken|google-analytics|googletagmanager/;
 
+/* 캐시해도 되는 다른 주소 — 버전 고정된 공개 라이브러리·글꼴뿐.
+   그 밖의 외부 주소(데스크탑 저장소 등)는 가족 사진 원본이 오가므로 담지 않는다. */
+const CDN_OK = new Set(["unpkg.com", "cdn.jsdelivr.net", "fonts.googleapis.com", "fonts.gstatic.com"]);
+const mayCache = (req) => {
+  if (req.headers.has("authorization")) return false;
+  const u = new URL(req.url);
+  return u.origin === self.location.origin || CDN_OK.has(u.hostname);
+};
+
 /* 앱이 이 둘 없이는 못 뜬다. 나머지(아이콘 등)는 없어도 화면은 나온다. */
 const MUST = ["./app.html", `./vendor/toto-core.js?v=${V}`, `./vendor/app-compiled.js?v=${V}`, `./vendor/app.css?v=${V}`];
 
@@ -84,6 +93,8 @@ const cacheable = (res) => res && res.status === 200 && (res.type === "basic" ||
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET" || BYPASS.test(req.url)) return;
+  // 화면 이동이 아닌데 허용 목록 밖이면 서비스워커가 손대지 않는다 (브라우저가 직접 받음)
+  if (req.mode !== "navigate" && !mayCache(req)) return;
 
   // ── 화면 이동: 네트워크 우선, 끊기면 캐시된 앱 화면 ──────────────────
   if (req.mode === "navigate") {
