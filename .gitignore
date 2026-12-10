@@ -22,3 +22,6 @@ dist/
 # 데스크탑 저장소 — 접속 정보와 사진 폴더
 desktop-store/.env
 desktop-store/data/
+
+# 에이전트 작업용 임시 worktree
+.claude/worktrees/
