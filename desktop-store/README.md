@@ -21,6 +21,19 @@ Supabase 에는 미리보기(0.4 MB)·썸네일·기록만 남아 **무료로 2,
 
 ---
 
+## 홈어시스턴트 · 오렌지파이에서 쓰기
+
+**HAOS(홈어시스턴트 OS)가 돌아가는 기기** — 애드온으로 설치합니다.
+설치 방법은 [`ha-addon/DOCS.md`](ha-addon/DOCS.md) 를 보세요.
+애드온 스토어 → 저장소에 `https://github.com/scott910512-source/toto#claude/baby-care-firebase-app-QPyK0` 추가 → **또또 사진 저장소** 설치.
+
+**오렌지파이 4 Pro** — 2026년 12월 기준 이 보드용 **공식 HAOS 이미지는 없습니다**.
+보통 Orange Pi 공식 Debian/Ubuntu 이미지 위에 Docker 를 깔고,
+홈어시스턴트는 **Container** 방식, 또또 저장소는 위 2장의 `docker compose` 로 함께 띄웁니다
+(이 경우 애드온 스토어는 없지만, Tailscale·cloudflared 도 Docker 로 띄울 수 있습니다).
+HAOS 애드온을 꼭 쓰고 싶으면 공식 지원 기기(라즈베리파이 5, Home Assistant Green 등)나 x86 미니PC 를 쓰세요.
+어느 쪽이든 **사진은 SD카드·eMMC 말고 USB SSD/외장하드**에 두세요.
+
 ## 1. 준비물
 
 - 24시간 켜 두는 컴퓨터 + 여유 있는 하드디스크

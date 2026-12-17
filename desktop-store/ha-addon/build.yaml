@@ -1,0 +1,5 @@
+# node:22-alpine 은 여러 CPU 용 이미지가 한 이름에 들어 있다 (오렌지파이·라즈베리파이 = aarch64)
+build_from:
+  aarch64: node:22-alpine
+  amd64: node:22-alpine
+  armv7: node:22-alpine

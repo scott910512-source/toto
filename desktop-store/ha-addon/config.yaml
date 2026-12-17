@@ -1,0 +1,46 @@
+# 또또 사진 저장소 — 홈어시스턴트 애드온
+# 서버 코드는 desktop-store/server.mjs · backup.mjs 와 같다 (tools/sync-ha-addon.mjs 로 복사, 테스트가 같은지 확인)
+name: 또또 사진 저장소
+version: "1.1.0"
+slug: toto_store
+description: 또또 아기수첩의 사진·영상 원본을 이 기기 하드디스크에 저장하고 매일 백업합니다
+url: https://github.com/scott910512-source/toto/tree/claude/baby-care-firebase-app-QPyK0/desktop-store
+arch:
+  - aarch64
+  - amd64
+  - armv7
+startup: application
+boot: auto
+init: false
+ports:
+  8787/tcp: 8787
+ports_description:
+  8787/tcp: 또또 저장소 (Tailscale·Cloudflare 로 밖에서 열 주소)
+map:
+  - media:rw
+  - share:rw
+watchdog: tcp://[HOST]:[PORT:8787]
+options:
+  supabase_url: ""
+  supabase_anon_key: ""
+  allowed_origins: https://scott910512-source.github.io
+  data_dir: /media/toto
+  max_mb: 100
+  min_free_mb: 1024
+  backup_email: ""
+  backup_password: ""
+  backup_at: "03:30"
+  keep_days: 30
+  backup_tz: Asia/Seoul
+schema:
+  supabase_url: url
+  supabase_anon_key: str
+  allowed_origins: str
+  data_dir: match(^/(media|share)/[A-Za-z0-9._/-]+$)
+  max_mb: int(1,500)
+  min_free_mb: int(0,)
+  backup_email: str?
+  backup_password: password?
+  backup_at: match(^([01][0-9]|2[0-3]):[0-5][0-9]$)
+  keep_days: int(1,365)
+  backup_tz: str

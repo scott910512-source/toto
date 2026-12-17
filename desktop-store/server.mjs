@@ -368,9 +368,8 @@ export function createServer(cfg) {
   return server;
 }
 
-/* ── 직접 실행 ─────────────────────────────────────────────────────── */
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
-  const env = process.env;
+/* ── 환경변수로 켜기 (docker · 직접 실행 · 홈어시스턴트 애드온 공용) ── */
+export function startFromEnv(env = process.env) {
   const server = createServer({
     dataDir: env.DATA_DIR || "/data",
     supabaseUrl: env.SUPABASE_URL,
@@ -393,4 +392,10 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
   });
   const stop = () => server.close(() => process.exit(0));
   process.on("SIGTERM", stop); process.on("SIGINT", stop);
+  return server;
+}
+
+/* ── 직접 실행 ─────────────────────────────────────────────────────── */
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+  startFromEnv(process.env);
 }
