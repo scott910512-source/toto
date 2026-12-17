@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { stubScript, type Seed } from "./fixtures/stub";
+import { stubScript, FUTURE_DUE, type Seed } from "./fixtures/stub";
 import { serveVendorLocally } from "./fixtures/offline";
 
 /* 가족이 실제로 하는 일을 순서대로 확인한다.
@@ -166,7 +166,7 @@ test.describe("갤러리 · 슬라이드쇼", () => {
 
 test.describe("D-day", () => {
   test("13) 출생 전에는 D- 로 표시된다", async ({ page }) => {
-    await open(page, { role: "admin", dueDate: "2026-12-14", birthDate: "" });
+    await open(page, { role: "admin", dueDate: FUTURE_DUE, birthDate: "" });
     expect(await page.locator("body").innerText()).toMatch(/D-\d+|임신 \d+주/);
   });
 
@@ -189,7 +189,7 @@ test.describe("설정 · 가족", () => {
   });
 
   test("16) D-day 위젯 코드를 우리 아기 값으로 만들어 준다", async ({ page }) => {
-    await open(page, { role: "admin", babyName: "또또", dueDate: "2026-12-14" });
+    await open(page, { role: "admin", babyName: "또또", dueDate: FUTURE_DUE });
     await go(page, "#/more/widget", 1400);
     const body = await page.locator("body").innerText();
     expect(body).toContain("D-day 위젯");
@@ -274,7 +274,7 @@ test.describe("실행취소 · 잘못 눌렀을 때", () => {
 
 test.describe("한 화면에 너무 많던 것들", () => {
   test("26) 출산 전에는 임신·건강·다이어리가 앞에 오고 나머지는 접혀 있다", async ({ page }) => {
-    await open(page, { role: "admin", dueDate: "2026-12-14", birthDate: "" });
+    await open(page, { role: "admin", dueDate: FUTURE_DUE, birthDate: "" });
     await go(page, "#/records", 1200);
     const tablist = page.getByRole("tablist", { name: "육아 기록 종류" });
     await expect(tablist).toContainText("임신");
@@ -395,7 +395,7 @@ test.describe("키보드·스크린리더", () => {
 
 test.describe("홈 — 시기에 맞는 것이 위에", () => {
   test("35) 출산 전 홈은 D-day 와 초음파가 앞에 온다", async ({ page }) => {
-    const { errors } = await open(page, { role: "admin", dueDate: "2026-12-14", birthDate: "" });
+    const { errors } = await open(page, { role: "admin", dueDate: FUTURE_DUE, birthDate: "" });
     const body = await page.locator("body").innerText();
     expect(body).toMatch(/D-\d+/);
     expect(body).toContain("최근 초음파");

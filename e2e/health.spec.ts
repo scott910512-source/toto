@@ -84,5 +84,6 @@ test("5) 관람 계정(이모·삼촌) 화면에도 뜬다", async ({ page }) =>
 test("6) 홈이 뜨는 것을 막지 않는다 — 배너와 함께 D-day 는 보인다", async ({ page }) => {
   await boot(page, { dbError: "Failed to fetch" });
   await expect(banner(page)).toBeVisible();
-  await expect(page.getByText(/^D-\d+$/)).toBeVisible();
+  // DB 를 못 읽으면 앱 기본 예정일로 센다 — 예정일 전엔 D-N, 지나면 '임신 N주 N일 · 예정일이 지났어요'
+  await expect(page.getByText(/^D-\d+$|^D-DAY$|임신 \d+주/).first()).toBeVisible();
 });

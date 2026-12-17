@@ -45,10 +45,17 @@ export type Seed = {
   recoveryUser?: { id: string; email: string };
 };
 
+/* 출산 전 화면 테스트용 예정일 — 오늘에서 40일 뒤.
+   예전엔 "2026-12-14" 로 박아 두어서 그날이 지나자 출산 전 화면 테스트가 모두 깨졌다. */
+export const FUTURE_DUE = (() => {
+  const d = new Date(); d.setDate(d.getDate() + 40);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+})();
+
 export function stubScript(seed: Seed = {}): string {
   const s: Required<Seed> = {
     role: "admin", approved: true, babyName: "또또",
-    dueDate: "2026-12-14", birthDate: "", birthTime: "", records: 2, photos: 3,
+    dueDate: FUTURE_DUE, birthDate: "", birthTime: "", records: 2, photos: 3,
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
