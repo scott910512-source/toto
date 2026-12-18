@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=54"></script>
+  <script src="vendor/toto-core.js?v=55"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=54"></script>
+  <script src="vendor/toto-sql.js?v=55"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=54" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=55" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -512,7 +512,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v54";
+  const APP_VERSION = "v55";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -3493,6 +3493,8 @@
   const REC_PRIMARY_BORN = ["feeding", "sleep", "diaper"];
   const REC_PRIMARY_PREGNANT = ["prenatal", "health", "milestone"];
 
+  const RT = window.TotoCore.RecordTabs;
+
   const Records = ({ sub, setSub, openUpload }) => {
     const { isAdmin } = useAuth();
     const baby = useBaby();
@@ -3500,47 +3502,77 @@
     const [moreOpen, setMoreOpen] = useState(false);
 
     const all = REC_ALL.filter((t) => !t.adminOnly || isAdmin);
-    const primaryIds = born ? REC_PRIMARY_BORN : REC_PRIMARY_PREGNANT;
+    const allIds = all.map((t) => t.id);
+    const defaults = born ? REC_PRIMARY_BORN : REC_PRIMARY_PREGNANT;
+    /* 탭으로 꺼내 둘 기록 — 여러 개를 고를 수 있고 이 기기에 기억한다 (출산 전/후 따로) */
+    const key = RT.REC_TABS_KEY(born);
+    const [pinnedRaw, setPinnedRaw] = useState(() => { try { return localStorage.getItem(key); } catch (e) { return null; } });
+    useEffect(() => { try { setPinnedRaw(localStorage.getItem(key)); } catch (e) { setPinnedRaw(null); } }, [key]);
+    const pinned = RT.readPinned(pinnedRaw, defaults, allIds);
+    const togglePin = (id) => {
+      const next = RT.togglePinned(pinned, id, allIds);
+      const raw = JSON.stringify(next);
+      try { localStorage.setItem(key, raw); } catch (e) { /* 저장 못 해도 지금 화면엔 반영 */ }
+      setPinnedRaw(raw);
+    };
+
     // 관리자만 보던 활동로그를 비관리자가 주소로 열지 못하게 보정
-    const cur = (!sub || (sub === "activity" && !isAdmin)) ? primaryIds[0] : sub;
-    // 지금 보고 있는 것이 '다른 기록' 쪽이면 앞줄에 함께 보여준다
-    const shownIds = primaryIds.includes(cur) ? primaryIds : [...primaryIds, cur];
-    const tabs = shownIds.map((id) => all.find((t) => t.id === id)).filter(Boolean);
-    const rest = all.filter((t) => !shownIds.includes(t.id));
+    const cur = (!sub || (sub === "activity" && !isAdmin)) ? pinned[0] : sub;
+    // 고르지 않은 걸 주소로 열었으면 잠깐 끝에 붙여 보여준다
+    const tabs = RT.tabsToShow(pinned, cur).map((id) => all.find((t) => t.id === id)).filter(Boolean);
+
+    const tabRow = useRef(null);
 
     return (
       <div className="p-4 space-y-4 pb-safe">
       {/* 스크린리더가 제목으로 화면을 훑는다. 화면에는 자리를 차지하지 않지만
           어떤 화면인지 읽히도록 둔다 (예전에는 H3 부터 시작해 건너뛰며 읽혔다) */}
         <h1 className="sr-only">기록</h1>
-        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="육아 기록 종류">
-          {tabs.map((t) => (
-            <button key={t.id} role="tab" aria-selected={cur === t.id} onClick={() => setSub(t.id)}
-              className={`whitespace-nowrap px-3.5 min-h-[44px] rounded-full text-sm font-medium transition ${cur === t.id
-                ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 border border-slate-200 dark:border-slate-700"}`}>
-              {t.label}
-            </button>
-          ))}
-          {rest.length > 0 && (
-            <button onClick={() => setMoreOpen(true)} aria-haspopup="dialog"
-              className="whitespace-nowrap px-3.5 min-h-[44px] rounded-full text-sm font-medium bg-white dark:bg-slate-800 text-teal-600 dark:text-teal-400 border border-dashed border-teal-300 dark:border-teal-600">
-              ＋ 다른 기록
-            </button>
-          )}
-        </div>
-
-        <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="다른 기록">
-          <div className="grid grid-cols-2 gap-2">
-            {rest.map((t) => (
-              <button key={t.id} onClick={() => { setSub(t.id); setMoreOpen(false); }}
-                className="py-4 rounded-2xl bg-slate-50 dark:bg-slate-700 text-base font-medium text-slate-700 dark:text-slate-200">
+        {/* 고른 탭이 많으면 여러 줄로 내려간다 — 옆으로 밀어 숨기면 앞쪽 탭이 있는지 모른다 */}
+        <div ref={tabRow} className="rec-tabs flex flex-wrap gap-1.5" role="tablist" aria-label="육아 기록 종류">
+            {tabs.map((t) => (
+              <button key={t.id} role="tab" aria-selected={cur === t.id} onClick={() => setSub(t.id)}
+                className={`shrink-0 whitespace-nowrap px-3.5 min-h-[44px] rounded-full text-sm font-medium transition ${cur === t.id
+                  ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 border border-slate-200 dark:border-slate-700"}`}>
                 {t.label}
               </button>
             ))}
-          </div>
-          <p className="text-[12px] text-slate-400 mt-3">
-            {born ? "태어난 뒤 자주 쓰는 수유·수면·기저귀를 앞에 두었어요." : "출산 전에 자주 쓰는 임신·건강·다이어리를 앞에 두었어요."}
+          <button onClick={() => setMoreOpen(true)} aria-haspopup="dialog" aria-label="다른 기록 · 탭 고르기"
+            className="shrink-0 whitespace-nowrap px-3.5 min-h-[44px] rounded-full text-sm font-medium bg-white dark:bg-slate-800 text-teal-600 dark:text-teal-400 border border-dashed border-teal-300 dark:border-teal-600">
+            ＋ 다른 기록
+          </button>
+        </div>
+
+        <Modal open={moreOpen} onClose={() => setMoreOpen(false)} title="다른 기록">
+          <p className="text-[12px] text-slate-500 dark:text-slate-300 mb-3">
+            체크한 기록이 위에 <b>탭</b>으로 나와요. 여러 개 골라 두고 탭으로 바꿔 가며 쓰세요. (이 기기에 기억해요)
           </p>
+          <ul className="space-y-1.5">
+            {all.map((t) => {
+              const on = pinned.includes(t.id);
+              const last = on && pinned.length <= 1;
+              return (
+                <li key={t.id} className="flex items-center gap-1.5">
+                  <button onClick={() => togglePin(t.id)} disabled={last} aria-pressed={on}
+                    aria-label={`${t.label} 탭에 ${on ? "보이는 중" : "안 보임"}`}
+                    className={`rec-pin flex-1 flex items-center gap-2 px-3 min-h-[48px] rounded-2xl text-base font-medium text-left ${on
+                      ? "bg-teal-50 dark:bg-teal-900/40 text-teal-800 dark:text-teal-200 border border-teal-300 dark:border-teal-700"
+                      : "bg-slate-50 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-transparent"} ${last ? "opacity-70" : ""}`}>
+                    <span aria-hidden="true" className={`w-6 h-6 rounded-md flex items-center justify-center text-sm ${on ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-600 border border-slate-300 dark:border-slate-500"}`}>{on ? "✓" : ""}</span>
+                    {t.label}
+                  </button>
+                  <button onClick={() => { setSub(t.id); setMoreOpen(false); }} aria-label={`${t.label} 바로 열기`}
+                    className="shrink-0 px-3 min-h-[48px] min-w-[44px] rounded-2xl text-sm text-slate-500 dark:text-slate-300 bg-slate-50 dark:bg-slate-700">
+                    열기 ›
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="text-[12px] text-slate-400 mt-3">
+            {born ? "처음엔 태어난 뒤 자주 쓰는 수유·수면·기저귀가 골라져 있어요." : "처음엔 출산 전에 자주 쓰는 임신·건강·다이어리가 골라져 있어요."}
+          </p>
+          <button onClick={() => setMoreOpen(false)} className="mt-3 w-full min-h-[48px] rounded-2xl bg-teal-500 text-white font-medium">완료</button>
         </Modal>
 
         {cur === "feeding" && <FeedingTracker />}
@@ -3758,6 +3790,8 @@
     const [personInput, setPersonInput] = useState("");
     const [place, setPlace] = useState("");       // 장소/지역 (검색용)
     const [takenAt, setTakenAt] = useState("");   // 촬영 시각 (EXIF 우선)
+    const [found, setFound] = useState([]);       // 사진마다 촬영정보에서 읽은 시각 (없으면 null) — 화면에 보여 준다
+    const [reading, setReading] = useState(false);
     const [shareOriginal, setShareOriginal] = useState(false);
     const [retry, setRetry] = useState(false);
     const locked = useRef(false);
@@ -3791,12 +3825,18 @@
       const list = Array.from(e.target.files || []).slice(0, 5); // 최대 5장
       if (!list.length) return;
       const token = ++selection.current;
-      setFiles(list); setRetry(false); setTakenAt(toLocalInput(new Date()));
-      if (list[0]) {
-        // 첫 사진 EXIF에서 촬영일·GPS 자동 채우기
-        const m = await readPhotoMeta(list[0]);
-        if (selection.current === token && m.takenAt) setTakenAt(toLocalInput(m.takenAt));
+      setFiles(list); setRetry(false); setTakenAt(toLocalInput(new Date())); setFound([]);
+      // 사진마다 촬영정보(EXIF)에서 찍은 시각을 읽는다. 첫 사진 시각은 위 칸에 채운다.
+      setReading(true);
+      const out = [];
+      for (const f of list) {
+        const m = await readPhotoMeta(f);
+        out.push(m.takenAt ? new Date(m.takenAt) : null);
       }
+      if (selection.current !== token) return;
+      setFound(out); setReading(false);
+      const first = out.find(Boolean);
+      if (first) setTakenAt(toLocalInput(first));
     };
 
     const togglePerson = (name) => setPeople((p) => p.includes(name) ? p.filter((x) => x !== name) : [...p, name]);
@@ -3831,7 +3871,9 @@
             caption: caption || "", category, albumId,
             people, place: place || "",
             gps: shareOriginal ? meta.gps || null : null,
-            takenAt: files.length === 1 && !retry ? takenDate : meta.takenAt || (file.lastModified ? new Date(file.lastModified) : takenDate),
+            // 한 장이면 위 칸(직접 고친 값 포함). 여러 장이면 사진마다 촬영정보, 없으면 위 칸 시각
+            // (예전엔 파일 수정 시각을 썼는데, 아이폰에선 그게 '지금' 이라 올린 날로 들어갔다)
+            takenAt: files.length === 1 && !retry ? takenDate : meta.takenAt || takenDate,
             vis, createdAt: TS(),
             ...up,
           });
@@ -3928,8 +3970,21 @@
           <DateTimeField value={takenAt} onChange={setTakenAt} label="촬영 시각" />
           <p className="text-[12px] text-slate-400">
             {takenAt && ageTag(baby, fromLocalInput(takenAt)) && <span className="text-violet-500 font-medium mr-2">👶 {ageTag(baby, fromLocalInput(takenAt))}</span>}
-            여러 장은 각 사진의 촬영정보(EXIF)가 있으면 자동 적용돼요.
+            사진에 들어 있는 촬영정보로 날짜를 자동으로 넣어요. 틀리면 위에서 고치세요.
           </p>
+          {files.length > 0 && (
+            <ul className="photo-dates text-[12px] space-y-0.5" aria-live="polite">
+              {reading && <li className="text-slate-400">📷 찍은 날짜 읽는 중…</li>}
+              {!reading && found.length === files.length && files.map((f, i) => (
+                <li key={i} className={found[i] ? "text-teal-700 dark:text-teal-300" : "text-amber-700 dark:text-amber-300"}>
+                  {files.length > 1 ? `${i + 1}번 · ` : ""}
+                  {found[i]
+                    ? <>📷 {found[i].toLocaleString("ko-KR", { month: "long", day: "numeric", weekday: "short", hour: "numeric", minute: "2-digit" })} 에 찍은 사진{ageTag(baby, found[i]) ? ` · ${ageTag(baby, found[i])}` : ""}</>
+                    : <>⚠️ 촬영정보가 없어요 → 위 '촬영 시각'으로 들어가요</>}
+                </li>
+              ))}
+            </ul>
+          )}
 
           {progress && (
             <div>
@@ -7914,7 +7969,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=54"></script>
+  <script src="vendor/app-compiled.js?v=55"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

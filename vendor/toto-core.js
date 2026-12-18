@@ -1575,6 +1575,38 @@ var TotoCoreBundle = function(exports) {
     visForDb,
     visOptions
   }, Symbol.toStringTag, { value: "Module" }));
+  const REC_TABS_KEY = (born) => `toto-rec-tabs:${born ? "born" : "pregnant"}`;
+  function readPinned(raw, defaults, available) {
+    const ok = (ids) => Array.isArray(ids) ? ids.filter((x) => typeof x === "string" && available.includes(x)) : [];
+    let parsed = null;
+    try {
+      parsed = raw ? JSON.parse(raw) : null;
+    } catch {
+      parsed = null;
+    }
+    const list = orderLike(Array.from(new Set(ok(parsed))), available);
+    if (list.length) return list;
+    const d = orderLike(ok(defaults), available);
+    return d.length ? d : available.slice(0, 1);
+  }
+  function togglePinned(pinned, id, available) {
+    if (!available.includes(id)) return pinned;
+    if (pinned.includes(id)) return pinned.length <= 1 ? pinned : pinned.filter((x) => x !== id);
+    return orderLike([...pinned, id], available);
+  }
+  function tabsToShow(pinned, cur) {
+    return cur && !pinned.includes(cur) ? [...pinned, cur] : pinned;
+  }
+  function orderLike(ids, order) {
+    return order.filter((x) => ids.includes(x));
+  }
+  const RecordTabs = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+    __proto__: null,
+    REC_TABS_KEY,
+    readPinned,
+    tabsToShow,
+    togglePinned
+  }, Symbol.toStringTag, { value: "Module" }));
   const MAP = {
     "&": "&amp;",
     "<": "&lt;",
@@ -1704,6 +1736,7 @@ var TotoCoreBundle = function(exports) {
     deskHost,
     // 앨범 1차 — 역할·공개범위·크기 제한·태그·초대 (docs/앨범-설계.md §4)
     Album,
+    RecordTabs,
     // 인쇄 창처럼 HTML 을 직접 만드는 자리의 이스케이프
     escapeHtml,
     safeImgSrc,

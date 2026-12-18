@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v54";
+const APP_VERSION = "v55";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -5352,6 +5352,7 @@ const REC_ALL = [{
 }];
 const REC_PRIMARY_BORN = ["feeding", "sleep", "diaper"];
 const REC_PRIMARY_PREGNANT = ["prenatal", "health", "milestone"];
+const RT = window.TotoCore.RecordTabs;
 const Records = ({
   sub,
   setSub,
@@ -5364,19 +5365,46 @@ const Records = ({
   const born = !!(baby && baby.birthDate);
   const [moreOpen, setMoreOpen] = useState(false);
   const all = REC_ALL.filter(t => !t.adminOnly || isAdmin);
-  const primaryIds = born ? REC_PRIMARY_BORN : REC_PRIMARY_PREGNANT;
+  const allIds = all.map(t => t.id);
+  const defaults = born ? REC_PRIMARY_BORN : REC_PRIMARY_PREGNANT;
+  /* 탭으로 꺼내 둘 기록 — 여러 개를 고를 수 있고 이 기기에 기억한다 (출산 전/후 따로) */
+  const key = RT.REC_TABS_KEY(born);
+  const [pinnedRaw, setPinnedRaw] = useState(() => {
+    try {
+      return localStorage.getItem(key);
+    } catch (e) {
+      return null;
+    }
+  });
+  useEffect(() => {
+    try {
+      setPinnedRaw(localStorage.getItem(key));
+    } catch (e) {
+      setPinnedRaw(null);
+    }
+  }, [key]);
+  const pinned = RT.readPinned(pinnedRaw, defaults, allIds);
+  const togglePin = id => {
+    const next = RT.togglePinned(pinned, id, allIds);
+    const raw = JSON.stringify(next);
+    try {
+      localStorage.setItem(key, raw);
+    } catch (e) {/* 저장 못 해도 지금 화면엔 반영 */}
+    setPinnedRaw(raw);
+  };
+
   // 관리자만 보던 활동로그를 비관리자가 주소로 열지 못하게 보정
-  const cur = !sub || sub === "activity" && !isAdmin ? primaryIds[0] : sub;
-  // 지금 보고 있는 것이 '다른 기록' 쪽이면 앞줄에 함께 보여준다
-  const shownIds = primaryIds.includes(cur) ? primaryIds : [...primaryIds, cur];
-  const tabs = shownIds.map(id => all.find(t => t.id === id)).filter(Boolean);
-  const rest = all.filter(t => !shownIds.includes(t.id));
+  const cur = !sub || sub === "activity" && !isAdmin ? pinned[0] : sub;
+  // 고르지 않은 걸 주소로 열었으면 잠깐 끝에 붙여 보여준다
+  const tabs = RT.tabsToShow(pinned, cur).map(id => all.find(t => t.id === id)).filter(Boolean);
+  const tabRow = useRef(null);
   return /*#__PURE__*/React.createElement("div", {
     className: "p-4 space-y-4 pb-safe"
   }, /*#__PURE__*/React.createElement("h1", {
     className: "sr-only"
   }, "\uAE30\uB85D"), /*#__PURE__*/React.createElement("div", {
-    className: "flex flex-wrap gap-1.5",
+    ref: tabRow,
+    className: "rec-tabs flex flex-wrap gap-1.5",
     role: "tablist",
     "aria-label": "\uC721\uC544 \uAE30\uB85D \uC885\uB958"
   }, tabs.map(t => /*#__PURE__*/React.createElement("button", {
@@ -5384,27 +5412,49 @@ const Records = ({
     role: "tab",
     "aria-selected": cur === t.id,
     onClick: () => setSub(t.id),
-    className: `whitespace-nowrap px-3.5 min-h-[44px] rounded-full text-sm font-medium transition ${cur === t.id ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 border border-slate-200 dark:border-slate-700"}`
-  }, t.label)), rest.length > 0 && /*#__PURE__*/React.createElement("button", {
+    className: `shrink-0 whitespace-nowrap px-3.5 min-h-[44px] rounded-full text-sm font-medium transition ${cur === t.id ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 border border-slate-200 dark:border-slate-700"}`
+  }, t.label)), /*#__PURE__*/React.createElement("button", {
     onClick: () => setMoreOpen(true),
     "aria-haspopup": "dialog",
-    className: "whitespace-nowrap px-3.5 min-h-[44px] rounded-full text-sm font-medium bg-white dark:bg-slate-800 text-teal-600 dark:text-teal-400 border border-dashed border-teal-300 dark:border-teal-600"
+    "aria-label": "\uB2E4\uB978 \uAE30\uB85D \xB7 \uD0ED \uACE0\uB974\uAE30",
+    className: "shrink-0 whitespace-nowrap px-3.5 min-h-[44px] rounded-full text-sm font-medium bg-white dark:bg-slate-800 text-teal-600 dark:text-teal-400 border border-dashed border-teal-300 dark:border-teal-600"
   }, "\uFF0B \uB2E4\uB978 \uAE30\uB85D")), /*#__PURE__*/React.createElement(Modal, {
     open: moreOpen,
     onClose: () => setMoreOpen(false),
     title: "\uB2E4\uB978 \uAE30\uB85D"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "grid grid-cols-2 gap-2"
-  }, rest.map(t => /*#__PURE__*/React.createElement("button", {
-    key: t.id,
-    onClick: () => {
-      setSub(t.id);
-      setMoreOpen(false);
-    },
-    className: "py-4 rounded-2xl bg-slate-50 dark:bg-slate-700 text-base font-medium text-slate-700 dark:text-slate-200"
-  }, t.label))), /*#__PURE__*/React.createElement("p", {
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-500 dark:text-slate-300 mb-3"
+  }, "\uCCB4\uD06C\uD55C \uAE30\uB85D\uC774 \uC704\uC5D0 ", /*#__PURE__*/React.createElement("b", null, "\uD0ED"), "\uC73C\uB85C \uB098\uC640\uC694. \uC5EC\uB7EC \uAC1C \uACE8\uB77C \uB450\uACE0 \uD0ED\uC73C\uB85C \uBC14\uAFD4 \uAC00\uBA70 \uC4F0\uC138\uC694. (\uC774 \uAE30\uAE30\uC5D0 \uAE30\uC5B5\uD574\uC694)"), /*#__PURE__*/React.createElement("ul", {
+    className: "space-y-1.5"
+  }, all.map(t => {
+    const on = pinned.includes(t.id);
+    const last = on && pinned.length <= 1;
+    return /*#__PURE__*/React.createElement("li", {
+      key: t.id,
+      className: "flex items-center gap-1.5"
+    }, /*#__PURE__*/React.createElement("button", {
+      onClick: () => togglePin(t.id),
+      disabled: last,
+      "aria-pressed": on,
+      "aria-label": `${t.label} 탭에 ${on ? "보이는 중" : "안 보임"}`,
+      className: `rec-pin flex-1 flex items-center gap-2 px-3 min-h-[48px] rounded-2xl text-base font-medium text-left ${on ? "bg-teal-50 dark:bg-teal-900/40 text-teal-800 dark:text-teal-200 border border-teal-300 dark:border-teal-700" : "bg-slate-50 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-transparent"} ${last ? "opacity-70" : ""}`
+    }, /*#__PURE__*/React.createElement("span", {
+      "aria-hidden": "true",
+      className: `w-6 h-6 rounded-md flex items-center justify-center text-sm ${on ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-600 border border-slate-300 dark:border-slate-500"}`
+    }, on ? "✓" : ""), t.label), /*#__PURE__*/React.createElement("button", {
+      onClick: () => {
+        setSub(t.id);
+        setMoreOpen(false);
+      },
+      "aria-label": `${t.label} 바로 열기`,
+      className: "shrink-0 px-3 min-h-[48px] min-w-[44px] rounded-2xl text-sm text-slate-500 dark:text-slate-300 bg-slate-50 dark:bg-slate-700"
+    }, "\uC5F4\uAE30 \u203A"));
+  })), /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400 mt-3"
-  }, born ? "태어난 뒤 자주 쓰는 수유·수면·기저귀를 앞에 두었어요." : "출산 전에 자주 쓰는 임신·건강·다이어리를 앞에 두었어요.")), cur === "feeding" && /*#__PURE__*/React.createElement(FeedingTracker, null), cur === "sleep" && /*#__PURE__*/React.createElement(SleepTracker, null), cur === "diaper" && /*#__PURE__*/React.createElement(DiaperTracker, null), cur === "pump" && /*#__PURE__*/React.createElement(PumpTracker, null), cur === "solid" && /*#__PURE__*/React.createElement(SolidTracker, null), cur === "med" && /*#__PURE__*/React.createElement(MedTracker, null), cur === "growth" && /*#__PURE__*/React.createElement(GrowthTracker, null), cur === "health" && /*#__PURE__*/React.createElement(HealthLog, null), cur === "milestone" && /*#__PURE__*/React.createElement(DiaryTracker, null), cur === "prenatal" && /*#__PURE__*/React.createElement(PrenatalTracker, {
+  }, born ? "처음엔 태어난 뒤 자주 쓰는 수유·수면·기저귀가 골라져 있어요." : "처음엔 출산 전에 자주 쓰는 임신·건강·다이어리가 골라져 있어요."), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setMoreOpen(false),
+    className: "mt-3 w-full min-h-[48px] rounded-2xl bg-teal-500 text-white font-medium"
+  }, "\uC644\uB8CC")), cur === "feeding" && /*#__PURE__*/React.createElement(FeedingTracker, null), cur === "sleep" && /*#__PURE__*/React.createElement(SleepTracker, null), cur === "diaper" && /*#__PURE__*/React.createElement(DiaperTracker, null), cur === "pump" && /*#__PURE__*/React.createElement(PumpTracker, null), cur === "solid" && /*#__PURE__*/React.createElement(SolidTracker, null), cur === "med" && /*#__PURE__*/React.createElement(MedTracker, null), cur === "growth" && /*#__PURE__*/React.createElement(GrowthTracker, null), cur === "health" && /*#__PURE__*/React.createElement(HealthLog, null), cur === "milestone" && /*#__PURE__*/React.createElement(DiaryTracker, null), cur === "prenatal" && /*#__PURE__*/React.createElement(PrenatalTracker, {
     openUpload: openUpload
   }), cur === "activity" && isAdmin && /*#__PURE__*/React.createElement(ActivityLog, null));
 };
@@ -5709,6 +5759,8 @@ const LegacyUploadModal = ({
   const [personInput, setPersonInput] = useState("");
   const [place, setPlace] = useState(""); // 장소/지역 (검색용)
   const [takenAt, setTakenAt] = useState(""); // 촬영 시각 (EXIF 우선)
+  const [found, setFound] = useState([]); // 사진마다 촬영정보에서 읽은 시각 (없으면 null) — 화면에 보여 준다
+  const [reading, setReading] = useState(false);
   const [shareOriginal, setShareOriginal] = useState(false);
   const [retry, setRetry] = useState(false);
   const locked = useRef(false);
@@ -5758,11 +5810,19 @@ const LegacyUploadModal = ({
     setFiles(list);
     setRetry(false);
     setTakenAt(toLocalInput(new Date()));
-    if (list[0]) {
-      // 첫 사진 EXIF에서 촬영일·GPS 자동 채우기
-      const m = await readPhotoMeta(list[0]);
-      if (selection.current === token && m.takenAt) setTakenAt(toLocalInput(m.takenAt));
+    setFound([]);
+    // 사진마다 촬영정보(EXIF)에서 찍은 시각을 읽는다. 첫 사진 시각은 위 칸에 채운다.
+    setReading(true);
+    const out = [];
+    for (const f of list) {
+      const m = await readPhotoMeta(f);
+      out.push(m.takenAt ? new Date(m.takenAt) : null);
     }
+    if (selection.current !== token) return;
+    setFound(out);
+    setReading(false);
+    const first = out.find(Boolean);
+    if (first) setTakenAt(toLocalInput(first));
   };
   const togglePerson = name => setPeople(p => p.includes(name) ? p.filter(x => x !== name) : [...p, name]);
   const addPerson = () => {
@@ -5816,7 +5876,9 @@ const LegacyUploadModal = ({
           people,
           place: place || "",
           gps: shareOriginal ? meta.gps || null : null,
-          takenAt: files.length === 1 && !retry ? takenDate : meta.takenAt || (file.lastModified ? new Date(file.lastModified) : takenDate),
+          // 한 장이면 위 칸(직접 고친 값 포함). 여러 장이면 사진마다 촬영정보, 없으면 위 칸 시각
+          // (예전엔 파일 수정 시각을 썼는데, 아이폰에선 그게 '지금' 이라 올린 날로 들어갔다)
+          takenAt: files.length === 1 && !retry ? takenDate : meta.takenAt || takenDate,
           vis,
           createdAt: TS(),
           ...up
@@ -5975,7 +6037,21 @@ const LegacyUploadModal = ({
     className: "text-[12px] text-slate-400"
   }, takenAt && ageTag(baby, fromLocalInput(takenAt)) && /*#__PURE__*/React.createElement("span", {
     className: "text-violet-500 font-medium mr-2"
-  }, "\uD83D\uDC76 ", ageTag(baby, fromLocalInput(takenAt))), "\uC5EC\uB7EC \uC7A5\uC740 \uAC01 \uC0AC\uC9C4\uC758 \uCD2C\uC601\uC815\uBCF4(EXIF)\uAC00 \uC788\uC73C\uBA74 \uC790\uB3D9 \uC801\uC6A9\uB3FC\uC694."), progress && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }, "\uD83D\uDC76 ", ageTag(baby, fromLocalInput(takenAt))), "\uC0AC\uC9C4\uC5D0 \uB4E4\uC5B4 \uC788\uB294 \uCD2C\uC601\uC815\uBCF4\uB85C \uB0A0\uC9DC\uB97C \uC790\uB3D9\uC73C\uB85C \uB123\uC5B4\uC694. \uD2C0\uB9AC\uBA74 \uC704\uC5D0\uC11C \uACE0\uCE58\uC138\uC694."), files.length > 0 && /*#__PURE__*/React.createElement("ul", {
+    className: "photo-dates text-[12px] space-y-0.5",
+    "aria-live": "polite"
+  }, reading && /*#__PURE__*/React.createElement("li", {
+    className: "text-slate-400"
+  }, "\uD83D\uDCF7 \uCC0D\uC740 \uB0A0\uC9DC \uC77D\uB294 \uC911\u2026"), !reading && found.length === files.length && files.map((f, i) => /*#__PURE__*/React.createElement("li", {
+    key: i,
+    className: found[i] ? "text-teal-700 dark:text-teal-300" : "text-amber-700 dark:text-amber-300"
+  }, files.length > 1 ? `${i + 1}번 · ` : "", found[i] ? /*#__PURE__*/React.createElement(React.Fragment, null, "\uD83D\uDCF7 ", found[i].toLocaleString("ko-KR", {
+    month: "long",
+    day: "numeric",
+    weekday: "short",
+    hour: "numeric",
+    minute: "2-digit"
+  }), " \uC5D0 \uCC0D\uC740 \uC0AC\uC9C4", ageTag(baby, found[i]) ? ` · ${ageTag(baby, found[i])}` : "") : /*#__PURE__*/React.createElement(React.Fragment, null, "\u26A0\uFE0F \uCD2C\uC601\uC815\uBCF4\uAC00 \uC5C6\uC5B4\uC694 \u2192 \uC704 '\uCD2C\uC601 \uC2DC\uAC01'\uC73C\uB85C \uB4E4\uC5B4\uAC00\uC694")))), progress && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     className: "flex justify-between text-xs text-slate-500 mb-1"
   }, /*#__PURE__*/React.createElement("span", null, "\uC5C5\uB85C\uB4DC \uC911 ", progress.done + 1, "/", progress.total), /*#__PURE__*/React.createElement("span", null, progress.pct, "%")), /*#__PURE__*/React.createElement("div", {
     className: "w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"
