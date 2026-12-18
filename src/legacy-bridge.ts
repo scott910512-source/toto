@@ -41,6 +41,7 @@ import {
 } from "@/lib/deskStore";
 import * as Album from "@/lib/album";
 import * as RecordTabs from "@/lib/recordTabs";
+import * as Dedupe from "@/lib/dedupe";
 import { escapeHtml, safeImgSrc, maskEmail } from "@/lib/html";
 
 export const TotoCore = {
@@ -78,6 +79,7 @@ export const TotoCore = {
   // 앨범 1차 — 역할·공개범위·크기 제한·태그·초대 (docs/앨범-설계.md §4)
   Album,
   RecordTabs,
+  Dedupe,
   // 인쇄 창처럼 HTML 을 직접 만드는 자리의 이스케이프
   escapeHtml, safeImgSrc, maskEmail,
 } as const;

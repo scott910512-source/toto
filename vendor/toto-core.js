@@ -446,7 +446,7 @@ var TotoCoreBundle = function(exports) {
   function createStore(sb, opts = {}) {
     var _a, _b, _c;
     const debounceMs = (_a = opts.debounceMs) != null ? _a : 120;
-    const setT = (_b = opts.setTimeoutFn) != null ? _b : (fn, ms) => setTimeout(fn, ms);
+    const setT = (_b = opts.setTimeoutFn) != null ? _b : (fn, ms2) => setTimeout(fn, ms2);
     const clearT = (_c = opts.clearTimeoutFn) != null ? _c : (id) => clearTimeout(id);
     let chanSeq = 0;
     const mapperOf = (name) => {
@@ -1507,9 +1507,9 @@ var TotoCoreBundle = function(exports) {
     if (expiresAt == null || expiresAt === "") return "만료 없음";
     const d = new Date(String(expiresAt));
     if (isNaN(d.getTime())) return "만료 없음";
-    const ms = d.getTime() - now.getTime();
-    if (ms <= 0) return "만료됨";
-    const days = Math.ceil(ms / 864e5);
+    const ms2 = d.getTime() - now.getTime();
+    if (ms2 <= 0) return "만료됨";
+    const days = Math.ceil(ms2 / 864e5);
     return `${d.getMonth() + 1}월 ${d.getDate()}일까지 (${days}일 남음)`;
   }
   function parseInviteInfo(data) {
@@ -1606,6 +1606,37 @@ var TotoCoreBundle = function(exports) {
     readPinned,
     tabsToShow,
     togglePinned
+  }, Symbol.toStringTag, { value: "Module" }));
+  const ms = (t) => {
+    if (t == null || t === "") return null;
+    const v = t instanceof Date ? t.getTime() : new Date(t).getTime();
+    return Number.isFinite(v) ? v : null;
+  };
+  function secondRange(t) {
+    const v = ms(t);
+    if (v == null) return null;
+    const start = Math.floor(v / 1e3) * 1e3;
+    return { from: new Date(start).toISOString(), to: new Date(start + 1e3).toISOString() };
+  }
+  function sameShape(a, b) {
+    if (!a.width || !a.height || !b.width || !b.height) return true;
+    const ra = a.width / a.height, rb = b.width / b.height;
+    return Math.abs(ra - rb) / Math.max(ra, rb) < 0.02;
+  }
+  function looksSame(a, b) {
+    const x = ms(a.takenAt), y = ms(b.takenAt);
+    if (x == null || y == null) return false;
+    return Math.floor(x / 1e3) === Math.floor(y / 1e3) && sameShape(a, b);
+  }
+  function findDup(c, existing) {
+    for (const e of existing || []) if (looksSame(c, e)) return e.id;
+    return null;
+  }
+  const Dedupe = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+    __proto__: null,
+    findDup,
+    looksSame,
+    secondRange
   }, Symbol.toStringTag, { value: "Module" }));
   const MAP = {
     "&": "&amp;",
@@ -1737,6 +1768,7 @@ var TotoCoreBundle = function(exports) {
     // 앨범 1차 — 역할·공개범위·크기 제한·태그·초대 (docs/앨범-설계.md §4)
     Album,
     RecordTabs,
+    Dedupe,
     // 인쇄 창처럼 HTML 을 직접 만드는 자리의 이스케이프
     escapeHtml,
     safeImgSrc,

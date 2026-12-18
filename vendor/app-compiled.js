@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v56";
+const APP_VERSION = "v57";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -5722,6 +5722,72 @@ const readPhotoMeta = async file => {
   return meta;
 };
 
+/* 같은 사진 두 번 올리기 막기 — 찍은 시각(촬영정보, 초 단위) + 사진 비율로 본다 (src/lib/dedupe.ts) */
+const DD = window.TotoCore.Dedupe;
+const imageSize = file => new Promise(resolve => {
+  try {
+    const u = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(u);
+      resolve({
+        width: img.naturalWidth || null,
+        height: img.naturalHeight || null
+      });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(u);
+      resolve({
+        width: null,
+        height: null
+      });
+    };
+    img.src = u;
+  } catch (e) {
+    resolve({
+      width: null,
+      height: null
+    });
+  }
+});
+/* 이미 올린 같은 사진의 id. 찍은 시각을 모르거나 조회가 실패하면 null (올리기를 막지 않는다) */
+const findUploadedDup = async (takenAt, size) => {
+  const r = DD.secondRange(takenAt);
+  if (!r) return null;
+  try {
+    const {
+      data,
+      error
+    } = await sb.from("media").select("id,captured_at,width,height").gte("captured_at", r.from).lt("captured_at", r.to).limit(10);
+    if (error || !Array.isArray(data)) return null;
+    return DD.findDup({
+      takenAt,
+      ...size
+    }, data.map(x => ({
+      id: x.id,
+      takenAt: x.captured_at,
+      width: x.width,
+      height: x.height
+    })));
+  } catch (e) {
+    return null;
+  }
+};
+/* 사진 묶음을 살펴 [이미 올렸음 | 이번에 두 번 골랐음 | null] 을 돌려준다 */
+const checkDups = async shots => {
+  const out = [];
+  for (let i = 0; i < shots.length; i++) {
+    const s = shots[i];
+    if (!s || !s.takenAt) {
+      out.push(null);
+      continue;
+    }
+    const twice = shots.slice(0, i).some(p => p && p.takenAt && DD.looksSame(s, p));
+    out.push(twice ? "batch" : (await findUploadedDup(s.takenAt, s)) ? "uploaded" : null);
+  }
+  return out;
+};
+
 /* ========================================================================
    18. 사진 업로드 모달
    ======================================================================== */
@@ -5760,6 +5826,8 @@ const LegacyUploadModal = ({
   const [place, setPlace] = useState(""); // 장소/지역 (검색용)
   const [takenAt, setTakenAt] = useState(""); // 촬영 시각 (EXIF 우선)
   const [found, setFound] = useState([]); // 사진마다 촬영정보에서 읽은 시각 (없으면 null) — 화면에 보여 준다
+  const [dups, setDups] = useState([]); // 사진마다 "uploaded"(이미 올림) · "batch"(두 번 고름) · null
+  const [force, setForce] = useState([]); // 중복이어도 '그래도 올리기' 를 고른 사진
   const [reading, setReading] = useState(false);
   const [shareOriginal, setShareOriginal] = useState(false);
   const [retry, setRetry] = useState(false);
@@ -5811,15 +5879,25 @@ const LegacyUploadModal = ({
     setRetry(false);
     setTakenAt(toLocalInput(new Date()));
     setFound([]);
+    setDups([]);
+    setForce([]);
     // 사진마다 촬영정보(EXIF)에서 찍은 시각을 읽는다. 첫 사진 시각은 위 칸에 채운다.
     setReading(true);
-    const out = [];
+    const out = [],
+      shots = [];
     for (const f of list) {
       const m = await readPhotoMeta(f);
-      out.push(m.takenAt ? new Date(m.takenAt) : null);
+      const at = m.takenAt ? new Date(m.takenAt) : null;
+      out.push(at);
+      shots.push(at ? {
+        takenAt: at,
+        ...(await imageSize(f))
+      } : null);
     }
+    const d = await checkDups(shots);
     if (selection.current !== token) return;
     setFound(out);
+    setDups(d);
     setReading(false);
     const first = out.find(Boolean);
     if (first) setTakenAt(toLocalInput(first));
@@ -5838,6 +5916,8 @@ const LegacyUploadModal = ({
     if (locked.current) return;
     locked.current = true;
     let completed = 0,
+      saved = 0,
+      skipped = 0,
       fellBack = null;
     setProgress({
       done: 0,
@@ -5847,6 +5927,12 @@ const LegacyUploadModal = ({
     const takenDate = fromLocalInput(takenAt);
     try {
       for (let i = 0; i < files.length; i++) {
+        // 이미 올린(또는 이번에 두 번 고른) 사진은 건너뛴다 — '그래도 올리기' 를 고르면 올린다
+        if (dups[i] && !force[i]) {
+          completed++;
+          skipped++;
+          continue;
+        }
         // 원본은 Storage 에 그대로, 화면용 축소본은 따로 생성
         const file = files[i];
         const meta = await readPhotoMeta(file);
@@ -5884,17 +5970,21 @@ const LegacyUploadModal = ({
           ...up
         });
         completed++;
+        saved++;
         setProgress({
           done: i,
           total: files.length,
           pct: 100
         });
       }
-      toast(`${files.length}장 업로드 완료!`, "success");
+      if (saved) toast(`${saved}장 업로드 완료!` + (skipped ? ` (같은 사진 ${skipped}장은 건너뜀)` : ""), "success");else toast(`이미 올린 사진이라 ${skipped}장 모두 건너뛰었어요.`, "info");
       if (fellBack) toast(`데스크탑에 못 올려 Supabase 에 원본을 저장했어요 (${fellBack})`, "error");
       onClose();
     } catch (e) {
       setFiles(files.slice(completed));
+      setFound(found.slice(completed));
+      setDups(dups.slice(completed));
+      setForce(force.slice(completed));
       setRetry(true);
       toast(completed + "장 저장됨 · " + errMsg(e), "error");
     } finally {
@@ -6051,7 +6141,18 @@ const LegacyUploadModal = ({
     weekday: "short",
     hour: "numeric",
     minute: "2-digit"
-  }), " \uC5D0 \uCC0D\uC740 \uC0AC\uC9C4", ageTag(baby, found[i]) ? ` · ${ageTag(baby, found[i])}` : "") : /*#__PURE__*/React.createElement(React.Fragment, null, "\u26A0\uFE0F \uCD2C\uC601\uC815\uBCF4\uAC00 \uC5C6\uC5B4\uC694 \u2192 \uC704 '\uCD2C\uC601 \uC2DC\uAC01'\uC73C\uB85C \uB4E4\uC5B4\uAC00\uC694")))), progress && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }), " \uC5D0 \uCC0D\uC740 \uC0AC\uC9C4", ageTag(baby, found[i]) ? ` · ${ageTag(baby, found[i])}` : "") : /*#__PURE__*/React.createElement(React.Fragment, null, "\u26A0\uFE0F \uCD2C\uC601\uC815\uBCF4\uAC00 \uC5C6\uC5B4\uC694 \u2192 \uC704 '\uCD2C\uC601 \uC2DC\uAC01'\uC73C\uB85C \uB4E4\uC5B4\uAC00\uC694"), dups[i] && /*#__PURE__*/React.createElement("span", {
+    className: "photo-dup flex items-center gap-2 mt-0.5 text-rose-600 dark:text-rose-300"
+  }, /*#__PURE__*/React.createElement("span", null, "\uD83D\uDD01 ", dups[i] === "batch" ? "위에서 이미 고른 사진이에요" : "이미 올린 사진 같아요", " \u2192 ", force[i] ? "그래도 올려요" : "건너뛰어요"), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    "aria-pressed": !!force[i],
+    onClick: () => setForce(f => {
+      const n = [...f];
+      n[i] = !n[i];
+      return n;
+    }),
+    className: "px-2 min-h-[44px] rounded-lg border border-rose-200 dark:border-rose-700 text-[12px]"
+  }, force[i] ? "건너뛰기" : "그래도 올리기"))))), progress && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     className: "flex justify-between text-xs text-slate-500 mb-1"
   }, /*#__PURE__*/React.createElement("span", null, "\uC5C5\uB85C\uB4DC \uC911 ", progress.done + 1, "/", progress.total), /*#__PURE__*/React.createElement("span", null, progress.pct, "%")), /*#__PURE__*/React.createElement("div", {
     className: "w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"
@@ -6341,6 +6442,10 @@ const AlbumUploadModal = ({
         const m = await readPhotoMeta(file);
         if (m.takenAt) it.takenAt = toLocalInput(m.takenAt);
         it.gps = m.gps || null;
+        it.shot = m.takenAt ? {
+          takenAt: new Date(m.takenAt),
+          ...(await imageSize(file))
+        } : null;
       } else if (kind === "video") {
         const m = await readVideoMeta(file);
         it.dur = m.duration;
@@ -6364,6 +6469,12 @@ const AlbumUploadModal = ({
       });
       out.push(it);
     }
+    // 같은 사진 두 번 막기 — 이미 올렸거나 이번에 두 번 고른 사진은 기본으로 건너뛴다
+    const d = await checkDups(out.map(x => x.err ? null : x.shot || null));
+    out.forEach((x, i) => {
+      x.dup = d[i];
+      x.force = false;
+    });
     if (selection.current !== token) return;
     setItems(out);
     setReading(false);
@@ -6443,8 +6554,14 @@ const AlbumUploadModal = ({
     return __fellBack;
   };
   const upload = async () => {
-    const todo = items.filter(it => !it.err && it.status !== "done");
+    const todo = items.filter(it => !it.err && it.status !== "done" && !(it.dup && !it.force));
+    const skipped = items.filter(it => !it.err && it.status !== "done" && it.dup && !it.force).length;
     if (!todo.length) {
+      if (skipped) {
+        toast(`이미 올린 사진이라 ${skipped}장 모두 건너뛰었어요.`, "info");
+        onClose();
+        return;
+      }
       toast(items.length ? "올릴 수 있는 파일이 없어요." : "사진이나 영상을 골라 주세요.", "error");
       return;
     }
@@ -6480,14 +6597,14 @@ const AlbumUploadModal = ({
     setBusy(false);
     if (fellBack) toast(`데스크탑에 못 올려 Supabase 에 원본을 저장했어요 (${fellBack})`, "error");
     if (!fail) {
-      toast(`${ok}개 올렸어요!`, "success");
+      toast(`${ok}개 올렸어요!` + (skipped ? ` (같은 사진 ${skipped}장은 건너뜀)` : ""), "success");
       onClose();
     } else toast(`${ok}개 저장 · ${fail}개 실패 — 실패한 것만 다시 올릴 수 있어요`, "error", {
       ms: 6000
     });
   };
   const failed = items.filter(it => it.status === "fail").length;
-  const pending = items.filter(it => !it.err && it.status !== "done").length;
+  const pending = items.filter(it => !it.err && it.status !== "done" && !(it.dup && !it.force)).length;
   return /*#__PURE__*/React.createElement(Modal, {
     open: open,
     onClose: () => {
@@ -6572,7 +6689,16 @@ const AlbumUploadModal = ({
       disabled: it.status === "done"
     }), /*#__PURE__*/React.createElement("p", {
       className: "text-[12px] text-violet-500 font-medium"
-    }, age ? `👶 ${age}` : " ")), it.status === "up" && /*#__PURE__*/React.createElement("div", {
+    }, age ? `👶 ${age}` : " "), it.dup && it.status !== "done" && /*#__PURE__*/React.createElement("div", {
+      className: "photo-dup flex items-center gap-2 text-[12px] text-rose-600 dark:text-rose-300"
+    }, /*#__PURE__*/React.createElement("span", null, "\uD83D\uDD01 ", it.dup === "batch" ? "위에서 이미 고른 사진" : "이미 올린 사진 같아요", " \u2192 ", it.force ? "그래도 올려요" : "건너뛰어요"), /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      "aria-pressed": !!it.force,
+      onClick: () => patch(it.id, {
+        force: !it.force
+      }),
+      className: "px-2 min-h-[44px] rounded-lg border border-rose-200 dark:border-rose-700"
+    }, it.force ? "건너뛰기" : "그래도 올리기"))), it.status === "up" && /*#__PURE__*/React.createElement("div", {
       className: "h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"
     }, /*#__PURE__*/React.createElement("div", {
       className: "h-full bg-teal-500 transition-all",

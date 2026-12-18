@@ -194,6 +194,9 @@ export function stubScript(seed: Seed = {}): string {
         return api;
       },
       in: function (c, vs) { rows = rows.filter(function (r) { return vs.indexOf(r[c]) >= 0; }); eqs[c] = vs; return api; },
+      // 시각 범위 (같은 사진 찾기가 쓴다) — 날짜 글자 모양이 달라도 시각으로 비교한다
+      gte: function (c, v) { rows = rows.filter(function (r) { return r[c] != null && new Date(r[c]).getTime() >= new Date(v).getTime(); }); return api; },
+      lt: function (c, v) { rows = rows.filter(function (r) { return r[c] != null && new Date(r[c]).getTime() < new Date(v).getTime(); }); return api; },
       order: function () { return api; },
       limit: function (n) { rows = rows.slice(0, n); return api; },
       maybeSingle: function () { noteRead(); var e = readErr(t); return Promise.resolve({ data: e ? null : (rows[0] || null), error: e }); },
