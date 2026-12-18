@@ -1638,6 +1638,88 @@ var TotoCoreBundle = function(exports) {
     looksSame,
     secondRange
   }, Symbol.toStringTag, { value: "Module" }));
+  const SLIDE_RANGES = [
+    { v: "all", l: "전체" },
+    { v: "7d", l: "최근 7일" },
+    { v: "30d", l: "최근 30일" },
+    { v: "month", l: "이번 달" },
+    { v: "custom", l: "직접 고르기" }
+  ];
+  const DEFAULT_SLIDE_OPTS = { range: "all", from: null, to: null, people: [], kind: "photo" };
+  const toMs = (v) => {
+    if (v == null || v === "") return null;
+    if (v instanceof Date) return Number.isFinite(v.getTime()) ? v.getTime() : null;
+    const o = v;
+    if (typeof o.toDate === "function") return o.toDate().getTime();
+    if (typeof o.seconds === "number") return o.seconds * 1e3;
+    const t = new Date(v).getTime();
+    return Number.isFinite(t) ? t : null;
+  };
+  const ymdStart = (s) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || "");
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]).getTime() : null;
+  };
+  function rangeBounds(o, now = /* @__PURE__ */ new Date()) {
+    const DAY = 864e5;
+    switch (o.range) {
+      case "7d":
+        return { from: now.getTime() - 7 * DAY, to: null };
+      case "30d":
+        return { from: now.getTime() - 30 * DAY, to: null };
+      case "month":
+        return { from: new Date(now.getFullYear(), now.getMonth(), 1).getTime(), to: null };
+      case "custom": {
+        const f = o.from ? ymdStart(o.from) : null;
+        const t = o.to ? ymdStart(o.to) : null;
+        return { from: f, to: t == null ? null : t + DAY };
+      }
+      default:
+        return { from: null, to: null };
+    }
+  }
+  const isVideoItem = (p) => p.type === "video";
+  function filterSlides(list, o, now = /* @__PURE__ */ new Date()) {
+    const { from, to } = rangeBounds(o, now);
+    const want = (o.people || []).filter(Boolean);
+    return (list || []).filter((p) => {
+      var _a;
+      if (o.kind === "photo" && isVideoItem(p)) return false;
+      if (from != null || to != null) {
+        const t = (_a = toMs(p.takenAt)) != null ? _a : toMs(p.createdAt);
+        if (t == null) return false;
+        if (from != null && t < from) return false;
+        if (to != null && t >= to) return false;
+      }
+      if (want.length) {
+        const has = p.people || [];
+        if (!want.some((w) => has.includes(w))) return false;
+      }
+      return true;
+    });
+  }
+  function peopleIn(list) {
+    const n = /* @__PURE__ */ new Map();
+    for (const p of list || []) for (const who of p.people || []) if (who) n.set(who, (n.get(who) || 0) + 1);
+    return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko")).map(([k]) => k);
+  }
+  function readSlideOpts(raw) {
+    const o = raw && typeof raw === "object" ? raw : {};
+    const range = SLIDE_RANGES.some((r) => r.v === o.range) ? o.range : "all";
+    const kind = o.kind === "all" ? "all" : "photo";
+    const people = Array.isArray(o.people) ? o.people.filter((x) => typeof x === "string" && !!x) : [];
+    const ymd2 = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+    return { range, kind, people, from: ymd2(o.from), to: ymd2(o.to) };
+  }
+  const Slides = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+    __proto__: null,
+    DEFAULT_SLIDE_OPTS,
+    SLIDE_RANGES,
+    filterSlides,
+    isVideoItem,
+    peopleIn,
+    rangeBounds,
+    readSlideOpts
+  }, Symbol.toStringTag, { value: "Module" }));
   const MAP = {
     "&": "&amp;",
     "<": "&lt;",
@@ -1769,6 +1851,7 @@ var TotoCoreBundle = function(exports) {
     Album,
     RecordTabs,
     Dedupe,
+    Slides,
     // 인쇄 창처럼 HTML 을 직접 만드는 자리의 이스케이프
     escapeHtml,
     safeImgSrc,

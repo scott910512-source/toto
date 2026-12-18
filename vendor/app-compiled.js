@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v57";
+const APP_VERSION = "v58";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -7630,6 +7630,7 @@ const ssSet = (k, v) => {
     localStorage.setItem(k, JSON.stringify(v));
   } catch (e) {}
 };
+const SL = window.TotoCore.Slides;
 const Slideshow = ({
   photos,
   onClose
@@ -7641,6 +7642,18 @@ const Slideshow = ({
   const toast = useToast();
   const baby = useBaby();
   const desk = useDesk();
+  const parent = useIsParent();
+  // 고르기 설정 — 기간 · 함께한 사람 · 사진만/영상 포함 (이 기기에 기억)
+  const [opts, setOpts] = useState(() => SL.readSlideOpts(ssGet("toto-ss-filter", null)));
+  const setOpt = patch => setOpts(o => {
+    const n = {
+      ...o,
+      ...patch
+    };
+    ssSet("toto-ss-filter", n);
+    return n;
+  });
+  const [muted, setMuted] = useState(true);
   const [sec, setSec] = useState(() => ssGet("toto-ss-sec", 7));
   const [order, setOrder] = useState(() => ssGet("toto-ss-order", "recent"));
   const [fit, setFit] = useState(() => ssGet("toto-ss-fit", "contain"));
@@ -7655,10 +7668,12 @@ const Slideshow = ({
   const hideT = useRef(null);
   const wakeRef = useRef(null);
 
-  // 전체공개 사진만 (초음파/나만보기 제외)
+  // 전체공개 사진만 (초음파/나만보기 제외) → 고르기 설정(기간·사람·영상)
   const base = useMemo(() => (photos || []).filter(p => !isPrivate(p) && p.category !== "ultrasound" && p.url), [photos]);
+  const people = useMemo(() => SL.peopleIn(base), [base]);
+  const picked = useMemo(() => SL.filterSlides(base, opts), [base, opts]);
   const deck = useMemo(() => {
-    let l = [...base].sort((a, b) => toDate(b.takenAt || b.createdAt) - toDate(a.takenAt || a.createdAt));
+    let l = [...picked].sort((a, b) => toDate(b.takenAt || b.createdAt) - toDate(a.takenAt || a.createdAt));
     if (order === "old") l.reverse();else if (order === "random") {
       for (let i = l.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -7666,11 +7681,47 @@ const Slideshow = ({
       }
     }
     return l.slice(0, 200);
-  }, [base, order]);
+  }, [picked, order]);
   useEffect(() => {
     if (idx >= deck.length && deck.length) setIdx(0);
   }, [deck.length, idx]);
   const cur = deck[idx];
+
+  /* 영상 — 부모는 원본을 받아 소리 없이 재생하고, 끝나면 다음으로 넘어간다.
+     원본을 못 받으면(초대 가족·데스크탑 꺼짐) 첫 장면을 사진처럼 보여 준다. */
+  const curIsVideo = !!cur && SL.isVideoItem(cur);
+  const [vsrc, setVsrc] = useState(null);
+  useEffect(() => {
+    setVsrc(null);
+    if (!cur || !curIsVideo || !parent || !cur.storagePath) return;
+    let alive = true,
+      objUrl = null;
+    (async () => {
+      try {
+        if (isDeskPath(cur.storagePath)) {
+          const {
+            blob,
+            original
+          } = await fetchOriginalBlob(cur, desk);
+          if (!original) return;
+          objUrl = URL.createObjectURL(blob);
+          if (alive) setVsrc(objUrl);
+        } else {
+          const u = await signOne(cur.storagePath);
+          if (alive && u) setVsrc(u);
+        }
+      } catch (e) {/* 첫 장면만 보여 준다 */}
+    })();
+    return () => {
+      alive = false;
+      if (objUrl) {
+        try {
+          URL.revokeObjectURL(objUrl);
+        } catch (e) {}
+      }
+    };
+  }, [cur && cur.id, curIsVideo, parent, desk.client]);
+  const playingVideo = curIsVideo && !!vsrc;
 
   // 그날 나이 (출생 전이면 D-, 출생 후면 "생후 N일" — 갤러리 카드와 같은 글자)
   const ddayOf = when => ageTag(baby, when);
@@ -7685,7 +7736,7 @@ const Slideshow = ({
 
   // 자동 전환 + 진행 게이지
   useEffect(() => {
-    if (!playing || deck.length <= 1) return;
+    if (!playing || deck.length <= 1 || playingVideo) return;
     const t0 = Date.now();
     const tick = setInterval(() => setProg(Math.min(1, (Date.now() - t0) / (sec * 1000))), 100);
     const next = setTimeout(() => go(1), sec * 1000);
@@ -7693,7 +7744,7 @@ const Slideshow = ({
       clearInterval(tick);
       clearTimeout(next);
     };
-  }, [idx, playing, deck.length, sec, go]);
+  }, [idx, playing, deck.length, sec, go, playingVideo]);
 
   // 다음 사진 미리 받아두기 (전환 시 흰 화면 방지)
   useEffect(() => {
@@ -7756,19 +7807,17 @@ const Slideshow = ({
     };
   }, [go, onClose]);
 
-  // UI 자동 숨김
+  /* 메뉴 자동 숨김 — 재생 중에는 손대지 않으면 2.5초 뒤 숨긴다 (사진이 바뀌어도 다시 나오지 않는다).
+     화면을 누르면 다시 나온다. 일시정지했거나 설정 창이 열려 있으면 계속 보인다. */
   const poke = useCallback(() => {
     setUi(true);
     clearTimeout(hideT.current);
-    hideT.current = setTimeout(() => {
-      setUi(false);
-      setPanel(false);
-    }, frame ? 3000 : 4500);
-  }, [frame]);
+    if (playing && !panel) hideT.current = setTimeout(() => setUi(false), frame ? 2000 : 2500);
+  }, [frame, playing, panel]);
   useEffect(() => {
     poke();
     return () => clearTimeout(hideT.current);
-  }, [poke, idx]);
+  }, [poke]);
   const save = (k, v, setter) => {
     setter(v);
     ssSet(k, v);
@@ -7820,7 +7869,7 @@ const Slideshow = ({
       className: "ss-empty"
     }, /*#__PURE__*/React.createElement(Spinner, null))));
   }
-  if (deck.length === 0 || !cur) {
+  if (base.length === 0) {
     return /*#__PURE__*/React.createElement(Portal, null, /*#__PURE__*/React.createElement("div", {
       className: "ss-root"
     }, /*#__PURE__*/React.createElement("div", {
@@ -7829,6 +7878,121 @@ const Slideshow = ({
       variant: "ghost",
       onClick: onClose
     }, "\uB2EB\uAE30"))));
+  }
+  const filterPanel = /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    className: "ss-row"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "ss-lb"
+  }, "\uAE30\uAC04"), /*#__PURE__*/React.createElement("div", {
+    className: "ss-chips"
+  }, SL.SLIDE_RANGES.map(r => /*#__PURE__*/React.createElement("button", {
+    key: r.v,
+    className: `ss-chip${opts.range === r.v ? " sel" : ""}`,
+    "aria-pressed": opts.range === r.v,
+    onClick: () => {
+      setOpt({
+        range: r.v
+      });
+      setIdx(0);
+    }
+  }, r.l))), opts.range === "custom" && /*#__PURE__*/React.createElement("div", {
+    className: "ss-dates"
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "date",
+    value: opts.from || "",
+    "aria-label": "\uC2DC\uC791 \uB0A0\uC9DC",
+    onChange: e => {
+      setOpt({
+        from: e.target.value || null
+      });
+      setIdx(0);
+    }
+  }), /*#__PURE__*/React.createElement("span", null, "~"), /*#__PURE__*/React.createElement("input", {
+    type: "date",
+    value: opts.to || "",
+    "aria-label": "\uB05D \uB0A0\uC9DC",
+    onChange: e => {
+      setOpt({
+        to: e.target.value || null
+      });
+      setIdx(0);
+    }
+  }))), people.length > 0 && /*#__PURE__*/React.createElement("div", {
+    className: "ss-row"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "ss-lb"
+  }, "\uD568\uAED8\uD55C \uC0AC\uB78C (\uC5EC\uB7EC \uBA85 \uACE0\uB974\uBA74 \uADF8\uC911 \uD55C \uBA85\uC774\uB77C\uB3C4 \uB098\uC628 \uC0AC\uC9C4)"), /*#__PURE__*/React.createElement("div", {
+    className: "ss-chips"
+  }, /*#__PURE__*/React.createElement("button", {
+    className: `ss-chip${!(opts.people || []).length ? " sel" : ""}`,
+    "aria-pressed": !(opts.people || []).length,
+    onClick: () => {
+      setOpt({
+        people: []
+      });
+      setIdx(0);
+    }
+  }, "\uBAA8\uB450"), people.map(who => {
+    const on = (opts.people || []).includes(who);
+    return /*#__PURE__*/React.createElement("button", {
+      key: who,
+      className: `ss-chip${on ? " sel" : ""}`,
+      "aria-pressed": on,
+      onClick: () => {
+        setOpt({
+          people: on ? opts.people.filter(x => x !== who) : [...(opts.people || []), who]
+        });
+        setIdx(0);
+      }
+    }, who);
+  }))), /*#__PURE__*/React.createElement("div", {
+    className: "ss-row"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "ss-lb"
+  }, "\uBCF4\uAE30"), /*#__PURE__*/React.createElement("div", {
+    className: "ss-chips"
+  }, [{
+    v: "photo",
+    l: "사진만"
+  }, {
+    v: "all",
+    l: "동영상 포함"
+  }].map(o => /*#__PURE__*/React.createElement("button", {
+    key: o.v,
+    className: `ss-chip${opts.kind === o.v ? " sel" : ""}`,
+    "aria-pressed": opts.kind === o.v,
+    onClick: () => {
+      setOpt({
+        kind: o.v
+      });
+      setIdx(0);
+    }
+  }, o.l)))));
+  if (deck.length === 0 || !cur) {
+    return /*#__PURE__*/React.createElement(Portal, null, /*#__PURE__*/React.createElement("div", {
+      className: "ss-root",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": "\uC2AC\uB77C\uC774\uB4DC\uC1FC"
+    }, /*#__PURE__*/React.createElement("button", {
+      className: "ss-close",
+      onClick: onClose,
+      "aria-label": "\uC2AC\uB77C\uC774\uB4DC\uC1FC \uB2EB\uAE30"
+    }, /*#__PURE__*/React.createElement("svg", {
+      viewBox: "0 0 24 24"
+    }, /*#__PURE__*/React.createElement("path", {
+      d: "M6 6l12 12M18 6L6 18"
+    }))), /*#__PURE__*/React.createElement("div", {
+      className: "ss-panel ss-panel-center"
+    }, /*#__PURE__*/React.createElement("h4", null, "\uACE0\uB978 \uC870\uAC74\uC5D0 \uB9DE\uB294 \uC0AC\uC9C4\uC774 \uC5C6\uC5B4\uC694"), filterPanel, /*#__PURE__*/React.createElement("button", {
+      className: "ss-chip",
+      onClick: () => {
+        setOpt({
+          ...SL.DEFAULT_SLIDE_OPTS
+        });
+        setIdx(0);
+      }
+    }, "\uC870\uAC74 \uBAA8\uB450 \uD480\uAE30"))));
   }
   const liked = isLikedBy(cur, user.uid);
   const RING = 97.4;
@@ -7851,13 +8015,34 @@ const Slideshow = ({
     className: "ss-vignette"
   }), /*#__PURE__*/React.createElement("div", {
     className: "ss-photowrap"
-  }, /*#__PURE__*/React.createElement("img", {
+  }, playingVideo ? /*#__PURE__*/React.createElement("video", {
+    key: cur.id,
+    src: vsrc,
+    poster: cur.url,
+    autoPlay: true,
+    muted: muted,
+    playsInline: true,
+    onEnded: () => {
+      if (playing) go(1);
+    },
+    className: `ss-photo ss-enter${fit === "cover" ? " ss-fill" : ""}`,
+    "aria-label": cur.caption || "영상"
+  }) : /*#__PURE__*/React.createElement("img", {
     key: cur.id,
     src: cur.url,
     alt: cur.caption || "사진",
     className: `ss-photo ss-enter${fit === "cover" ? " ss-fill" : ""}`
   })), /*#__PURE__*/React.createElement("div", {
-    className: uiCls
+    className: `ss-meta${ui ? "" : " low"}`
+  }, cur.caption && /*#__PURE__*/React.createElement("p", {
+    className: "ss-cap"
+  }, cur.caption), /*#__PURE__*/React.createElement("div", {
+    className: "ss-sub"
+  }, ddayOf(cur.takenAt || cur.createdAt) && /*#__PURE__*/React.createElement("span", {
+    className: "ss-dday"
+  }, ddayOf(cur.takenAt || cur.createdAt)), /*#__PURE__*/React.createElement("span", null, dotDate(cur.takenAt || cur.createdAt)), cur.uploaderName && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", null, "\xB7"), /*#__PURE__*/React.createElement("span", null, cur.uploaderName)), curIsVideo && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", null, "\xB7"), /*#__PURE__*/React.createElement("span", null, "\uD83C\uDFAC \uC601\uC0C1")))), /*#__PURE__*/React.createElement("div", {
+    className: uiCls,
+    "aria-hidden": !ui
   }, /*#__PURE__*/React.createElement("button", {
     className: "ss-close",
     onClick: onClose,
@@ -7885,15 +8070,7 @@ const Slideshow = ({
     r: "15.5",
     strokeDasharray: RING,
     strokeDashoffset: RING * (1 - prog)
-  }))), /*#__PURE__*/React.createElement("div", {
-    className: "ss-meta"
-  }, cur.caption && /*#__PURE__*/React.createElement("p", {
-    className: "ss-cap"
-  }, cur.caption), /*#__PURE__*/React.createElement("div", {
-    className: "ss-sub"
-  }, ddayOf(cur.takenAt || cur.createdAt) && /*#__PURE__*/React.createElement("span", {
-    className: "ss-dday"
-  }, ddayOf(cur.takenAt || cur.createdAt)), /*#__PURE__*/React.createElement("span", null, dotDate(cur.takenAt || cur.createdAt)), cur.uploaderName && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", null, "\xB7"), /*#__PURE__*/React.createElement("span", null, cur.uploaderName)))), !frame && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
+  }))), !frame && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
     className: "ss-side l",
     onClick: e => {
       e.stopPropagation();
@@ -7958,6 +8135,18 @@ const Slideshow = ({
     viewBox: "0 0 24 24"
   }, /*#__PURE__*/React.createElement("path", {
     d: "M5 4l10 8-10 8zM19 5v14"
+  }))), playingVideo && /*#__PURE__*/React.createElement("button", {
+    className: "ss-btn",
+    onClick: () => setMuted(m => !m),
+    "aria-label": muted ? "소리 켜기" : "소리 끄기"
+  }, muted ? /*#__PURE__*/React.createElement("svg", {
+    viewBox: "0 0 24 24"
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M11 5L6 9H2v6h4l5 4zM23 9l-6 6M17 9l6 6"
+  })) : /*#__PURE__*/React.createElement("svg", {
+    viewBox: "0 0 24 24"
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 010 7M19 5a10 10 0 010 14"
   }))), /*#__PURE__*/React.createElement("span", {
     className: "ss-sep"
   }), /*#__PURE__*/React.createElement("button", {
@@ -8011,7 +8200,7 @@ const Slideshow = ({
   })))), panel && !frame && /*#__PURE__*/React.createElement("div", {
     className: "ss-panel",
     onClick: e => e.stopPropagation()
-  }, /*#__PURE__*/React.createElement("h4", null, "\uC2AC\uB77C\uC774\uB4DC\uC1FC \uC124\uC815"), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("h4", null, "\uC2AC\uB77C\uC774\uB4DC\uC1FC \uC124\uC815 \xB7 ", deck.length, "\uC7A5"), filterPanel, /*#__PURE__*/React.createElement("div", {
     className: "ss-row"
   }, /*#__PURE__*/React.createElement("div", {
     className: "ss-lb"

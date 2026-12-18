@@ -42,6 +42,7 @@ import {
 import * as Album from "@/lib/album";
 import * as RecordTabs from "@/lib/recordTabs";
 import * as Dedupe from "@/lib/dedupe";
+import * as Slides from "@/lib/slideshow";
 import { escapeHtml, safeImgSrc, maskEmail } from "@/lib/html";
 
 export const TotoCore = {
@@ -80,6 +81,7 @@ export const TotoCore = {
   Album,
   RecordTabs,
   Dedupe,
+  Slides,
   // 인쇄 창처럼 HTML 을 직접 만드는 자리의 이스케이프
   escapeHtml, safeImgSrc, maskEmail,
 } as const;

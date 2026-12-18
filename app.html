@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=57"></script>
+  <script src="vendor/toto-core.js?v=58"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=57"></script>
+  <script src="vendor/toto-sql.js?v=58"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=57" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=58" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -218,6 +218,7 @@
 
     .ss-ui{position:absolute;inset:0;pointer-events:none;transition:opacity .45s ease}
     .ss-ui.ss-hide{opacity:0}
+    .ss-ui.ss-hide > *{pointer-events:none}
     .ss-ui > *{pointer-events:auto}
 
     .ss-meta{position:absolute;left:40px;bottom:38px;max-width:32%;text-shadow:0 2px 20px rgba(0,0,0,.85);color:#fff}
@@ -278,7 +279,7 @@
     .ss-thumb.cur{opacity:1;outline-color:#7dd3c0;transform:translateY(-3px)}
 
     .ss-panel{position:absolute;right:28px;bottom:104px;width:290px;padding:18px;color:#fff;
-      background:rgba(24,24,26,.82);backdrop-filter:blur(30px) saturate(1.5);
+      background:rgba(24,24,26,.93);backdrop-filter:blur(30px) saturate(1.5);
       border:1px solid rgba(255,255,255,.12);border-radius:20px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
     .ss-panel h4{margin:0 0 14px;font-size:14px;font-weight:600}
     .ss-row{margin-bottom:15px}
@@ -289,6 +290,12 @@
     .ss-chip:hover{background:rgba(255,255,255,.08)}
     .ss-chip.sel{background:#7dd3c0;border-color:#7dd3c0;color:#06312a;font-weight:600}
     .ss-note{font-size:11px;color:rgba(255,255,255,.4);margin:12px 0 0}
+    .ss-panel{max-height:calc(100vh - 140px);overflow-y:auto}
+    .ss-panel-center{left:50%!important;right:auto!important;top:50%;bottom:auto!important;transform:translate(-50%,-50%);width:min(340px,calc(100vw - 32px))!important}
+    .ss-dates{display:flex;align-items:center;gap:6px;margin-top:8px;color:rgba(255,255,255,.6)}
+    .ss-dates input{flex:1;min-width:0;min-height:40px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);color:#fff;color-scheme:dark;font-size:14px}
+    .ss-meta{transition:bottom .45s ease}
+    .ss-meta.low{bottom:calc(env(safe-area-inset-bottom) + 24px)!important}
 
     /* 세로(폰) */
     @media (orientation:portrait),(max-width:760px){
@@ -512,7 +519,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v57";
+  const APP_VERSION = "v58";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -5026,11 +5033,18 @@
   const ssGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
   const ssSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 
+  const SL = window.TotoCore.Slides;
+
   const Slideshow = ({ photos, onClose }) => {
     const { user, isAdmin } = useAuth();
     const toast = useToast();
     const baby = useBaby();
     const desk = useDesk();
+    const parent = useIsParent();
+    // 고르기 설정 — 기간 · 함께한 사람 · 사진만/영상 포함 (이 기기에 기억)
+    const [opts, setOpts] = useState(() => SL.readSlideOpts(ssGet("toto-ss-filter", null)));
+    const setOpt = (patch) => setOpts((o) => { const n = { ...o, ...patch }; ssSet("toto-ss-filter", n); return n; });
+    const [muted, setMuted] = useState(true);
 
     const [sec, setSec] = useState(() => ssGet("toto-ss-sec", 7));
     const [order, setOrder] = useState(() => ssGet("toto-ss-order", "recent"));
@@ -5046,17 +5060,44 @@
     const hideT = useRef(null);
     const wakeRef = useRef(null);
 
-    // 전체공개 사진만 (초음파/나만보기 제외)
+    // 전체공개 사진만 (초음파/나만보기 제외) → 고르기 설정(기간·사람·영상)
     const base = useMemo(() => (photos || []).filter((p) => !isPrivate(p) && p.category !== "ultrasound" && p.url), [photos]);
+    const people = useMemo(() => SL.peopleIn(base), [base]);
+    const picked = useMemo(() => SL.filterSlides(base, opts), [base, opts]);
     const deck = useMemo(() => {
-      let l = [...base].sort((a, b) => toDate(b.takenAt || b.createdAt) - toDate(a.takenAt || a.createdAt));
+      let l = [...picked].sort((a, b) => toDate(b.takenAt || b.createdAt) - toDate(a.takenAt || a.createdAt));
       if (order === "old") l.reverse();
       else if (order === "random") { for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; } }
       return l.slice(0, 200);
-    }, [base, order]);
+    }, [picked, order]);
 
     useEffect(() => { if (idx >= deck.length && deck.length) setIdx(0); }, [deck.length, idx]);
     const cur = deck[idx];
+
+    /* 영상 — 부모는 원본을 받아 소리 없이 재생하고, 끝나면 다음으로 넘어간다.
+       원본을 못 받으면(초대 가족·데스크탑 꺼짐) 첫 장면을 사진처럼 보여 준다. */
+    const curIsVideo = !!cur && SL.isVideoItem(cur);
+    const [vsrc, setVsrc] = useState(null);
+    useEffect(() => {
+      setVsrc(null);
+      if (!cur || !curIsVideo || !parent || !cur.storagePath) return;
+      let alive = true, objUrl = null;
+      (async () => {
+        try {
+          if (isDeskPath(cur.storagePath)) {
+            const { blob, original } = await fetchOriginalBlob(cur, desk);
+            if (!original) return;
+            objUrl = URL.createObjectURL(blob);
+            if (alive) setVsrc(objUrl);
+          } else {
+            const u = await signOne(cur.storagePath);
+            if (alive && u) setVsrc(u);
+          }
+        } catch (e) { /* 첫 장면만 보여 준다 */ }
+      })();
+      return () => { alive = false; if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (e) {} } };
+    }, [cur && cur.id, curIsVideo, parent, desk.client]);
+    const playingVideo = curIsVideo && !!vsrc;
 
     // 그날 나이 (출생 전이면 D-, 출생 후면 "생후 N일" — 갤러리 카드와 같은 글자)
     const ddayOf = (when) => ageTag(baby, when);
@@ -5069,12 +5110,12 @@
 
     // 자동 전환 + 진행 게이지
     useEffect(() => {
-      if (!playing || deck.length <= 1) return;
+      if (!playing || deck.length <= 1 || playingVideo) return;
       const t0 = Date.now();
       const tick = setInterval(() => setProg(Math.min(1, (Date.now() - t0) / (sec * 1000))), 100);
       const next = setTimeout(() => go(1), sec * 1000);
       return () => { clearInterval(tick); clearTimeout(next); };
-    }, [idx, playing, deck.length, sec, go]);
+    }, [idx, playing, deck.length, sec, go, playingVideo]);
 
     // 다음 사진 미리 받아두기 (전환 시 흰 화면 방지)
     useEffect(() => {
@@ -5129,13 +5170,14 @@
       };
     }, [go, onClose]);
 
-    // UI 자동 숨김
+    /* 메뉴 자동 숨김 — 재생 중에는 손대지 않으면 2.5초 뒤 숨긴다 (사진이 바뀌어도 다시 나오지 않는다).
+       화면을 누르면 다시 나온다. 일시정지했거나 설정 창이 열려 있으면 계속 보인다. */
     const poke = useCallback(() => {
       setUi(true);
       clearTimeout(hideT.current);
-      hideT.current = setTimeout(() => { setUi(false); setPanel(false); }, frame ? 3000 : 4500);
-    }, [frame]);
-    useEffect(() => { poke(); return () => clearTimeout(hideT.current); }, [poke, idx]);
+      if (playing && !panel) hideT.current = setTimeout(() => setUi(false), frame ? 2000 : 2500);
+    }, [frame, playing, panel]);
+    useEffect(() => { poke(); return () => clearTimeout(hideT.current); }, [poke]);
 
     const save = (k, v, setter) => { setter(v); ssSet(k, v); };
 
@@ -5171,13 +5213,74 @@
     if (!photos) {
       return <Portal><div className="ss-root"><div className="ss-empty"><Spinner /></div></div></Portal>;
     }
-    if (deck.length === 0 || !cur) {
+    if (base.length === 0) {
       return (
         <Portal>
           <div className="ss-root">
             <div className="ss-empty">
               <p>표시할 전체공개 사진이 없어요.</p>
               <Btn variant="ghost" onClick={onClose}>닫기</Btn>
+            </div>
+          </div>
+        </Portal>
+      );
+    }
+    const filterPanel = (
+      <>
+        <div className="ss-row">
+          <div className="ss-lb">기간</div>
+          <div className="ss-chips">
+            {SL.SLIDE_RANGES.map((r) => (
+              <button key={r.v} className={`ss-chip${opts.range === r.v ? " sel" : ""}`} aria-pressed={opts.range === r.v}
+                onClick={() => { setOpt({ range: r.v }); setIdx(0); }}>{r.l}</button>
+            ))}
+          </div>
+          {opts.range === "custom" && (
+            <div className="ss-dates">
+              <input type="date" value={opts.from || ""} aria-label="시작 날짜" onChange={(e) => { setOpt({ from: e.target.value || null }); setIdx(0); }} />
+              <span>~</span>
+              <input type="date" value={opts.to || ""} aria-label="끝 날짜" onChange={(e) => { setOpt({ to: e.target.value || null }); setIdx(0); }} />
+            </div>
+          )}
+        </div>
+        {people.length > 0 && (
+          <div className="ss-row">
+            <div className="ss-lb">함께한 사람 (여러 명 고르면 그중 한 명이라도 나온 사진)</div>
+            <div className="ss-chips">
+              <button className={`ss-chip${!(opts.people || []).length ? " sel" : ""}`} aria-pressed={!(opts.people || []).length}
+                onClick={() => { setOpt({ people: [] }); setIdx(0); }}>모두</button>
+              {people.map((who) => {
+                const on = (opts.people || []).includes(who);
+                return (
+                  <button key={who} className={`ss-chip${on ? " sel" : ""}`} aria-pressed={on}
+                    onClick={() => { setOpt({ people: on ? opts.people.filter((x) => x !== who) : [...(opts.people || []), who] }); setIdx(0); }}>{who}</button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        <div className="ss-row">
+          <div className="ss-lb">보기</div>
+          <div className="ss-chips">
+            {[{ v: "photo", l: "사진만" }, { v: "all", l: "동영상 포함" }].map((o) => (
+              <button key={o.v} className={`ss-chip${opts.kind === o.v ? " sel" : ""}`} aria-pressed={opts.kind === o.v}
+                onClick={() => { setOpt({ kind: o.v }); setIdx(0); }}>{o.l}</button>
+            ))}
+          </div>
+        </div>
+      </>
+    );
+    if (deck.length === 0 || !cur) {
+      return (
+        <Portal>
+          <div className="ss-root" role="dialog" aria-modal="true" aria-label="슬라이드쇼">
+            <button className="ss-close" onClick={onClose} aria-label="슬라이드쇼 닫기">
+              <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+            <div className="ss-panel ss-panel-center">
+              <h4>고른 조건에 맞는 사진이 없어요</h4>
+              {filterPanel}
+              <button className="ss-chip" onClick={() => { setOpt({ ...SL.DEFAULT_SLIDE_OPTS }); setIdx(0); }}>조건 모두 풀기</button>
             </div>
           </div>
         </Portal>
@@ -5196,11 +5299,28 @@
           <div className="ss-backdrop" style={{ backgroundImage: `url("${cur.url}")` }} />
           <div className="ss-vignette" />
           <div className="ss-photowrap">
-            <img key={cur.id} src={cur.url} alt={cur.caption || "사진"}
-              className={`ss-photo ss-enter${fit === "cover" ? " ss-fill" : ""}`} />
+            {playingVideo ? (
+              <video key={cur.id} src={vsrc} poster={cur.url} autoPlay muted={muted} playsInline
+                onEnded={() => { if (playing) go(1); }}
+                className={`ss-photo ss-enter${fit === "cover" ? " ss-fill" : ""}`} aria-label={cur.caption || "영상"} />
+            ) : (
+              <img key={cur.id} src={cur.url} alt={cur.caption || "사진"}
+                className={`ss-photo ss-enter${fit === "cover" ? " ss-fill" : ""}`} />
+            )}
           </div>
 
-          <div className={uiCls}>
+          {/* 날짜·생후 N일은 메뉴를 숨겨도 남긴다 (메뉴가 숨으면 아래로 내려간다) */}
+          <div className={`ss-meta${ui ? "" : " low"}`}>
+            {cur.caption && <p className="ss-cap">{cur.caption}</p>}
+            <div className="ss-sub">
+              {ddayOf(cur.takenAt || cur.createdAt) && <span className="ss-dday">{ddayOf(cur.takenAt || cur.createdAt)}</span>}
+              <span>{dotDate(cur.takenAt || cur.createdAt)}</span>
+              {cur.uploaderName && <><span>·</span><span>{cur.uploaderName}</span></>}
+              {curIsVideo && <><span>·</span><span>🎬 영상</span></>}
+            </div>
+          </div>
+
+          <div className={uiCls} aria-hidden={!ui}>
             <button className="ss-close" onClick={onClose} aria-label="슬라이드쇼 닫기">
               <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
@@ -5215,14 +5335,6 @@
               </div>
             )}
 
-            <div className="ss-meta">
-              {cur.caption && <p className="ss-cap">{cur.caption}</p>}
-              <div className="ss-sub">
-                {ddayOf(cur.takenAt || cur.createdAt) && <span className="ss-dday">{ddayOf(cur.takenAt || cur.createdAt)}</span>}
-                <span>{dotDate(cur.takenAt || cur.createdAt)}</span>
-                {cur.uploaderName && <><span>·</span><span>{cur.uploaderName}</span></>}
-              </div>
-            </div>
 
             {!frame && (
               <>
@@ -5254,6 +5366,13 @@
               <button className="ss-btn" onClick={() => go(1)} aria-label="다음">
                 <svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8zM19 5v14" /></svg>
               </button>
+              {playingVideo && (
+                <button className="ss-btn" onClick={() => setMuted((m) => !m)} aria-label={muted ? "소리 켜기" : "소리 끄기"}>
+                  {muted
+                    ? <svg viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4zM23 9l-6 6M17 9l6 6" /></svg>
+                    : <svg viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 010 7M19 5a10 10 0 010 14" /></svg>}
+                </button>
+              )}
               <span className="ss-sep" />
               <button className={`ss-btn${liked ? " on" : ""}`} onClick={like} aria-label={liked ? "좋아요 취소" : "좋아요"}>
                 <svg viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 000-7.8z" /></svg>
@@ -5274,7 +5393,8 @@
 
             {panel && !frame && (
               <div className="ss-panel" onClick={(e) => e.stopPropagation()}>
-                <h4>슬라이드쇼 설정</h4>
+                <h4>슬라이드쇼 설정 · {deck.length}장</h4>
+                {filterPanel}
                 <div className="ss-row">
                   <div className="ss-lb">전환 시간</div>
                   <div className="ss-chips">
@@ -8041,7 +8161,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=57"></script>
+  <script src="vendor/app-compiled.js?v=58"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

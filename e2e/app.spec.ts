@@ -152,11 +152,10 @@ test.describe("갤러리 · 슬라이드쇼", () => {
     await page.getByRole("button", { name: /슬라이드쇼/ }).first().click({ force: true });
     await expect(page.locator(".ss-root")).toBeVisible();
 
-    // 조작 막대는 4.5초 뒤 흐려지지만(opacity:0) 자리와 클릭은 살아 있다.
-    // 그래서 다시 띄우지 않고 그대로 누른다 — 전체화면 덮개를 클릭하려 하면
-    // Playwright 가 "가려져 있다" 며 30초를 기다려 테스트가 흔들렸다.
+    // 재생 중엔 조작 막대가 숨고, 숨은 동안엔 눌리지 않는다 — 마우스를 움직여 다시 띄운 뒤 누른다
     const like = page.locator('.ss-bar button[aria-label*="좋아요"]').first();
     await expect(like).toHaveCount(1, { timeout: 15_000 });
+    await page.mouse.move(20, 20); await page.mouse.move(40, 40);
     await like.click({ force: true });
     await page.waitForTimeout(600);
     const c = (await calls(page)) as Array<{ op: string; fn?: string }>;
