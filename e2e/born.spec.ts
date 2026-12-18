@@ -108,6 +108,7 @@ test("8) 태어났어요 창에서 몸무게·키·머리둘레를 넣으면 그
   await boot(page, { birthDate: "" });
   await page.getByRole("button", { name: /태어났어요/ }).click();
   const dlg = page.getByRole("dialog", { name: /태어났어요/ });
+  await expect(dlg.getByLabel("출생일")).toHaveValue(today());   // 미리 채우기가 끝난 뒤에 입력한다
   await dlg.getByLabel(/출생 시각/).fill("03:20");
   await dlg.getByLabel("몸무게 (kg)").fill("3.24");
   await dlg.getByLabel("키 (cm)").fill("50.5");
@@ -123,7 +124,10 @@ test("9) 몸무게 단위를 틀리면(g 로 적음) 저장하지 않고 알려�
   await boot(page, { birthDate: "" });
   await page.getByRole("button", { name: /태어났어요/ }).click();
   const dlg = page.getByRole("dialog", { name: /태어났어요/ });
+  // 창이 열리며 날짜·시각을 미리 채우는 중에 입력하면 지워질 수 있다 (WebKit 에서 가끔) — 채워진 뒤에 넣는다
+  await expect(dlg.getByLabel("출생일")).toHaveValue(today());
   await dlg.getByLabel("몸무게 (kg)").fill("3240");
+  await expect(dlg.getByLabel("몸무게 (kg)")).toHaveValue("3240");
   await dlg.getByRole("button", { name: /출생 기록 저장/ }).click();
   await expect(dlg.getByRole("alert")).toContainText("몸무게가 이상해요");
   expect(await familyPatch(page)).toHaveLength(0);
