@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=55"></script>
+  <script src="vendor/toto-core.js?v=56"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=55"></script>
+  <script src="vendor/toto-sql.js?v=56"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=55" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=56" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -512,7 +512,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v55";
+  const APP_VERSION = "v56";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -6980,7 +6980,11 @@
       } catch (e) { toast(errMsg(e), "error"); }
       finally { setBusy(false); }
     };
-    const msg = `또또 가족 앱에 초대합니다 👶\n\n${url}\n\n1) 위 주소 열고 [가입하기]\n2) 초대코드 입력: ${code || "(코드를 받아주세요)"}\n3) 이메일·비밀번호 정하고 가입\n\n가입 후 제가 승인하면 바로 사진을 보실 수 있어요.`;
+    // 가입 링크 — 열면 가입 화면이 뜨고 초대코드가 이미 들어가 있다 (앱 주소?invite=코드)
+    const link = code ? AL.inviteLink(location.origin, location.pathname, code) : "";
+    const msg = code
+      ? `또또 가족 앱에 초대합니다 👶\n\n${link}\n\n1) 위 링크를 열면 가입 화면에 초대코드(${code})가 이미 들어가 있어요\n2) 이메일·비밀번호 정하고 가입\n\n가입 후 제가 승인하면 바로 사진을 보실 수 있어요.`
+      : `또또 가족 앱에 초대합니다 👶\n\n${url}`;
     const copy = async (t) => {
       try { await navigator.clipboard.writeText(t); toast("복사했어요. 붙여넣기 하세요!", "success"); }
       catch (e) { toast("복사가 안 되면 주소를 길게 눌러 복사해주세요.", "error"); }
@@ -6995,8 +6999,8 @@
           <div className="bg-teal-50 dark:bg-teal-900/20 rounded-2xl p-4">
             <p className="text-sm font-bold text-teal-700 dark:text-teal-300 mb-1">초대는 3단계예요</p>
             <ol className="text-sm text-slate-600 dark:text-slate-300 space-y-1 list-decimal pl-4">
-              <li>아래 버튼으로 주소를 보내주세요</li>
-              <li>가족이 <b>가입하기</b> → <b>초대코드 입력</b> → 이메일·비밀번호 등록</li>
+              <li>아래 <b>가입 링크</b>를 보내주세요</li>
+              <li>가족이 링크를 열면 초대코드가 이미 들어가 있어요 → 이메일·비밀번호 등록</li>
               <li>여기 <b>계정 관리</b> 에서 <b>승인</b> 하고 등급 지정</li>
             </ol>
           </div>
@@ -7014,10 +7018,11 @@
             이 코드를 넣고 가입해야 <b>우리 아기</b> 기록에 합류합니다.
             코드 없이 가입하면 그분의 <b>새 아기 수첩</b>이 따로 만들어져요.
           </p>
-          <Field label="앱 주소">
+          <Field label="가입 링크 (초대코드가 들어가 있어요)">
             <div className="flex gap-2">
-              <input className={inputCls + " flex-1 text-xs"} value={url} readOnly onFocus={(e) => e.target.select()} />
-              <Btn variant="ghost" className="px-3 text-sm" onClick={() => copy(url)}>복사</Btn>
+              <input className={inputCls + " flex-1 text-xs"} value={link || "초대코드를 불러오는 중…"} readOnly onFocus={(e) => e.target.select()}
+                aria-label="초대코드가 들어간 가입 링크" />
+              <Btn variant="ghost" className="px-3 text-sm" onClick={() => link && copy(link)} disabled={!link}>링크 복사</Btn>
             </div>
           </Field>
           <Btn onClick={share} className="w-full">💌 초대 메시지 보내기</Btn>
@@ -7969,7 +7974,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=55"></script>
+  <script src="vendor/app-compiled.js?v=56"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

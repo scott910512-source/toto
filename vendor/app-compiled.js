@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v55";
+const APP_VERSION = "v56";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -10448,7 +10448,9 @@ const AddAccountModal = ({
       setBusy(false);
     }
   };
-  const msg = `또또 가족 앱에 초대합니다 👶\n\n${url}\n\n1) 위 주소 열고 [가입하기]\n2) 초대코드 입력: ${code || "(코드를 받아주세요)"}\n3) 이메일·비밀번호 정하고 가입\n\n가입 후 제가 승인하면 바로 사진을 보실 수 있어요.`;
+  // 가입 링크 — 열면 가입 화면이 뜨고 초대코드가 이미 들어가 있다 (앱 주소?invite=코드)
+  const link = code ? AL.inviteLink(location.origin, location.pathname, code) : "";
+  const msg = code ? `또또 가족 앱에 초대합니다 👶\n\n${link}\n\n1) 위 링크를 열면 가입 화면에 초대코드(${code})가 이미 들어가 있어요\n2) 이메일·비밀번호 정하고 가입\n\n가입 후 제가 승인하면 바로 사진을 보실 수 있어요.` : `또또 가족 앱에 초대합니다 👶\n\n${url}`;
   const copy = async t => {
     try {
       await navigator.clipboard.writeText(t);
@@ -10481,7 +10483,7 @@ const AddAccountModal = ({
     className: "text-sm font-bold text-teal-700 dark:text-teal-300 mb-1"
   }, "\uCD08\uB300\uB294 3\uB2E8\uACC4\uC608\uC694"), /*#__PURE__*/React.createElement("ol", {
     className: "text-sm text-slate-600 dark:text-slate-300 space-y-1 list-decimal pl-4"
-  }, /*#__PURE__*/React.createElement("li", null, "\uC544\uB798 \uBC84\uD2BC\uC73C\uB85C \uC8FC\uC18C\uB97C \uBCF4\uB0B4\uC8FC\uC138\uC694"), /*#__PURE__*/React.createElement("li", null, "\uAC00\uC871\uC774 ", /*#__PURE__*/React.createElement("b", null, "\uAC00\uC785\uD558\uAE30"), " \u2192 ", /*#__PURE__*/React.createElement("b", null, "\uCD08\uB300\uCF54\uB4DC \uC785\uB825"), " \u2192 \uC774\uBA54\uC77C\xB7\uBE44\uBC00\uBC88\uD638 \uB4F1\uB85D"), /*#__PURE__*/React.createElement("li", null, "\uC5EC\uAE30 ", /*#__PURE__*/React.createElement("b", null, "\uACC4\uC815 \uAD00\uB9AC"), " \uC5D0\uC11C ", /*#__PURE__*/React.createElement("b", null, "\uC2B9\uC778"), " \uD558\uACE0 \uB4F1\uAE09 \uC9C0\uC815"))), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("li", null, "\uC544\uB798 ", /*#__PURE__*/React.createElement("b", null, "\uAC00\uC785 \uB9C1\uD06C"), "\uB97C \uBCF4\uB0B4\uC8FC\uC138\uC694"), /*#__PURE__*/React.createElement("li", null, "\uAC00\uC871\uC774 \uB9C1\uD06C\uB97C \uC5F4\uBA74 \uCD08\uB300\uCF54\uB4DC\uAC00 \uC774\uBBF8 \uB4E4\uC5B4\uAC00 \uC788\uC5B4\uC694 \u2192 \uC774\uBA54\uC77C\xB7\uBE44\uBC00\uBC88\uD638 \uB4F1\uB85D"), /*#__PURE__*/React.createElement("li", null, "\uC5EC\uAE30 ", /*#__PURE__*/React.createElement("b", null, "\uACC4\uC815 \uAD00\uB9AC"), " \uC5D0\uC11C ", /*#__PURE__*/React.createElement("b", null, "\uC2B9\uC778"), " \uD558\uACE0 \uB4F1\uAE09 \uC9C0\uC815"))), /*#__PURE__*/React.createElement("div", {
     className: "bg-slate-900 dark:bg-slate-950 rounded-2xl p-4 text-center"
   }, /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400 mb-1.5"
@@ -10500,19 +10502,21 @@ const AddAccountModal = ({
   }, "\uC0C8\uB85C \uB9CC\uB4E4\uAE30"))), /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400 leading-relaxed -mt-1"
   }, "\uC774 \uCF54\uB4DC\uB97C \uB123\uACE0 \uAC00\uC785\uD574\uC57C ", /*#__PURE__*/React.createElement("b", null, "\uC6B0\uB9AC \uC544\uAE30"), " \uAE30\uB85D\uC5D0 \uD569\uB958\uD569\uB2C8\uB2E4. \uCF54\uB4DC \uC5C6\uC774 \uAC00\uC785\uD558\uBA74 \uADF8\uBD84\uC758 ", /*#__PURE__*/React.createElement("b", null, "\uC0C8 \uC544\uAE30 \uC218\uCCA9"), "\uC774 \uB530\uB85C \uB9CC\uB4E4\uC5B4\uC838\uC694."), /*#__PURE__*/React.createElement(Field, {
-    label: "\uC571 \uC8FC\uC18C"
+    label: "\uAC00\uC785 \uB9C1\uD06C (\uCD08\uB300\uCF54\uB4DC\uAC00 \uB4E4\uC5B4\uAC00 \uC788\uC5B4\uC694)"
   }, /*#__PURE__*/React.createElement("div", {
     className: "flex gap-2"
   }, /*#__PURE__*/React.createElement("input", {
     className: inputCls + " flex-1 text-xs",
-    value: url,
+    value: link || "초대코드를 불러오는 중…",
     readOnly: true,
-    onFocus: e => e.target.select()
+    onFocus: e => e.target.select(),
+    "aria-label": "\uCD08\uB300\uCF54\uB4DC\uAC00 \uB4E4\uC5B4\uAC04 \uAC00\uC785 \uB9C1\uD06C"
   }), /*#__PURE__*/React.createElement(Btn, {
     variant: "ghost",
     className: "px-3 text-sm",
-    onClick: () => copy(url)
-  }, "\uBCF5\uC0AC"))), /*#__PURE__*/React.createElement(Btn, {
+    onClick: () => link && copy(link),
+    disabled: !link
+  }, "\uB9C1\uD06C \uBCF5\uC0AC"))), /*#__PURE__*/React.createElement(Btn, {
     onClick: share,
     className: "w-full"
   }, "\uD83D\uDC8C \uCD08\uB300 \uBA54\uC2DC\uC9C0 \uBCF4\uB0B4\uAE30"), /*#__PURE__*/React.createElement("p", {

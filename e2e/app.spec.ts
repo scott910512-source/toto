@@ -188,6 +188,18 @@ test.describe("설정 · 가족", () => {
     }
   });
 
+  test("15-b) 초대 창에서 초대코드가 들어간 가입 링크를 복사한다", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
+    await open(page, { role: "admin" });
+    await go(page, "#/more/family", 1200);
+    await page.getByRole("button", { name: /가족 초대/ }).click();
+    const dlg = page.getByRole("dialog", { name: "가족 초대" });
+    const link = dlg.getByLabel("초대코드가 들어간 가입 링크");
+    await expect(link).toHaveValue(/\/app\.html\?invite=AB3K9Z$/);
+    await dlg.getByRole("button", { name: "링크 복사" }).click();
+    await expect(page.getByText("복사했어요").first()).toBeVisible();
+  });
+
   test("16) D-day 위젯 코드를 우리 아기 값으로 만들어 준다", async ({ page }) => {
     await open(page, { role: "admin", babyName: "또또", dueDate: FUTURE_DUE });
     await go(page, "#/more/widget", 1400);
