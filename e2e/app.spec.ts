@@ -159,10 +159,8 @@ test.describe("갤러리 · 슬라이드쇼", () => {
     // 재생 중엔 조작 막대가 숨고, 숨은 동안엔 눌리지 않는다 — 마우스를 움직여 다시 띄운 뒤 누른다
     const like = page.locator('.ss-bar button[aria-label*="좋아요"]').first();
     await expect(like).toHaveCount(1, { timeout: 15_000 });
-    await expect(async () => {
-      await page.locator(".ss-root").dispatchEvent("mousemove");
-      await like.click({ timeout: 1500 });
-    }).toPass({ timeout: 15_000 });
+    await page.locator(".ss-root").dispatchEvent("mousemove");
+    await like.dispatchEvent("click");   // WebKit 은 재생 중 막대를 "멈춰 있다" 고 안 봐서 click() 이 기다리기만 한다
     await page.waitForTimeout(600);
     const c = (await calls(page)) as Array<{ op: string; fn?: string }>;
     expect(c.some((x) => x.op === "rpc" && x.fn === "toggle_like")).toBe(true);

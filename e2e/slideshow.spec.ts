@@ -36,8 +36,11 @@ const showMenu = async (page: Page) => {
 const tapUi = async (page: Page, name: string) => {
   await expect(async () => {
     await page.locator(".ss-root").dispatchEvent("mousemove");
-    await page.locator(".ss-ui").getByRole("button", { name, exact: true }).click({ timeout: 1500 });
-  }).toPass({ timeout: 15_000 });
+    await expect(ui(page)).not.toHaveClass(/ss-hide/, { timeout: 500 });
+  }).toPass({ timeout: 10_000 });
+  // WebKit 은 재생 중 막대가 "멈춰 있다" 고 보지 않아 click() 이 끝없이 기다린다 — 클릭 이벤트를 직접 보낸다.
+  // (숨은 버튼이 안 눌리는 건 1번 테스트의 pointer-events 검사가 맡는다)
+  await page.locator(".ss-ui").getByRole("button", { name, exact: true }).dispatchEvent("click");
 };
 const openSettings = async (page: Page) => {
   await tapUi(page, "설정");
@@ -69,13 +72,13 @@ test("3) 함께한 사람으로 고른다 — 여러 명 고르면 그중 한 �
   await openSettings(page);
   const panel = page.locator(".ss-panel");
   await expect(panel.locator("h4")).toContainText("3장");          // 사진만(영상 1개 빠짐)
-  await panel.getByRole("button", { name: "할머니" }).click();
+  await panel.getByRole("button", { name: "할머니" }).dispatchEvent("click");
   await expect(panel.locator("h4")).toContainText("2장");
-  await panel.getByRole("button", { name: "엄마" }).click();
+  await panel.getByRole("button", { name: "엄마" }).dispatchEvent("click");
   await expect(panel.locator("h4")).toContainText("2장");          // m0·m1 (m2 는 영상이라 빠짐)
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("toto-ss-filter") || "{}"));
   expect(saved.people).toEqual(["할머니", "엄마"]);
-  await panel.getByRole("button", { name: "모두" }).click();
+  await panel.getByRole("button", { name: "모두" }).dispatchEvent("click");
   await expect(panel.locator("h4")).toContainText("3장");
 });
 
@@ -84,7 +87,7 @@ test("4) 사진만 / 동영상 포함", async ({ page }) => {
   await openSettings(page);
   const panel = page.locator(".ss-panel");
   await expect(panel.getByRole("button", { name: "사진만" })).toHaveAttribute("aria-pressed", "true");
-  await panel.getByRole("button", { name: "동영상 포함" }).click();
+  await panel.getByRole("button", { name: "동영상 포함" }).dispatchEvent("click");
   await expect(panel.locator("h4")).toContainText("4장");
 });
 
@@ -92,10 +95,10 @@ test("5) 기간을 직접 골라 맞는 사진이 없으면 알려 주고, 조�
   await openShow(page);
   await openSettings(page);
   const panel = page.locator(".ss-panel");
-  await panel.getByRole("button", { name: "직접 고르기" }).click();
+  await panel.getByRole("button", { name: "직접 고르기" }).dispatchEvent("click");
   await panel.getByLabel("시작 날짜").fill("2020-01-01");
   await panel.getByLabel("끝 날짜").fill("2020-01-02");
   await expect(page.getByText("고른 조건에 맞는 사진이 없어요")).toBeVisible();
-  await page.getByRole("button", { name: "조건 모두 풀기" }).click();
+  await page.getByRole("button", { name: "조건 모두 풀기" }).dispatchEvent("click");
   await expect(page.locator(".ss-photo")).toBeVisible();
 });

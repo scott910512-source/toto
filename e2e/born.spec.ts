@@ -110,8 +110,14 @@ test("8) 태어났어요 창에서 몸무게·키·머리둘레를 넣으면 그
   const dlg = page.getByRole("dialog", { name: /태어났어요/ });
   await expect(dlg.getByLabel("출생일")).toHaveValue(today());   // 미리 채우기가 끝난 뒤에 입력한다
   await dlg.getByLabel(/출생 시각/).fill("03:20");
-  await dlg.getByLabel("몸무게 (kg)").fill("3.24");
-  await dlg.getByLabel("키 (cm)").fill("50.5");
+  // WebKit 은 창이 열린 직후 입력이 지워질 때가 있어, 값이 남을 때까지 다시 넣는다
+  for (const [label, v] of [["몸무게 (kg)", "3.24"], ["키 (cm)", "50.5"]] as const) {
+    const el = dlg.getByLabel(label);
+    await expect(async () => {
+      await el.fill(v);
+      await expect(el).toHaveValue(v, { timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
+  }
   await dlg.getByRole("button", { name: /출생 기록 저장/ }).click();
   await expect.poll(async () => (await familyPatch(page)).length).toBe(1);
   const g = (await calls(page)).filter((c) => c.op === "insert" && c.t === "records" && c.row?.type === "growth");
