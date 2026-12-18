@@ -23,7 +23,13 @@ async function openShow(page: Page, seed: Seed = SEED) {
   await expect(page.locator(".ss-root")).toBeVisible();
 }
 const ui = (page: Page) => page.locator(".ss-ui");
-const showMenu = async (page: Page) => { await page.mouse.move(30, 30); await page.mouse.move(60, 60); await expect(ui(page)).not.toHaveClass(/ss-hide/); };
+// 메뉴 다시 띄우기 — 터치 기기(WebKit iPhone)에선 mouse.move 가 안 먹으니 이벤트를 직접 보낸다
+const showMenu = async (page: Page) => {
+  await expect(async () => {
+    await page.locator(".ss-root").dispatchEvent("mousemove");
+    await expect(ui(page)).not.toHaveClass(/ss-hide/, { timeout: 500 });
+  }).toPass({ timeout: 8000 });
+};
 const openSettings = async (page: Page) => {
   await showMenu(page);
   await page.getByRole("button", { name: "설정" }).click();
