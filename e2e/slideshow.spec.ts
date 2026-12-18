@@ -4,6 +4,8 @@ import { serveVendorLocally } from "./fixtures/offline";
 
 /* 슬라이드쇼 — 재생 중 메뉴 숨김 · 고르기(기간·함께한 사람·사진만/영상 포함) */
 
+test.describe.configure({ timeout: 60_000 });
+
 const SEED: Seed = {
   role: "admin", birthDate: "2026-12-08", photos: 4, privatePhotos: 0,
   mediaPatch: {
@@ -30,9 +32,15 @@ const showMenu = async (page: Page) => {
     await expect(ui(page)).not.toHaveClass(/ss-hide/, { timeout: 500 });
   }).toPass({ timeout: 8000 });
 };
+// 메뉴 버튼 누르기 — 재생 중엔 2.5초 뒤 다시 숨으니(느린 WebKit 에선 클릭 전에 숨기도) 띄우고 누르기를 되풀이
+const tapUi = async (page: Page, name: string) => {
+  await expect(async () => {
+    await page.locator(".ss-root").dispatchEvent("mousemove");
+    await page.locator(".ss-ui").getByRole("button", { name, exact: true }).click({ timeout: 1500 });
+  }).toPass({ timeout: 15_000 });
+};
 const openSettings = async (page: Page) => {
-  await showMenu(page);
-  await page.getByRole("button", { name: "설정" }).click();
+  await tapUi(page, "설정");
   await expect(page.locator(".ss-panel")).toBeVisible();
 };
 
@@ -51,8 +59,7 @@ test("1) 재생 중엔 메뉴가 숨고, 사진이 바뀌어도 다시 나오지
 
 test("2) 일시정지하면 메뉴가 계속 보인다", async ({ page }) => {
   await openShow(page);
-  await showMenu(page);
-  await page.getByRole("button", { name: "일시정지" }).click();
+  await tapUi(page, "일시정지");
   await page.waitForTimeout(3500);
   await expect(ui(page)).not.toHaveClass(/ss-hide/);
 });

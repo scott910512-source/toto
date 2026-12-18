@@ -139,8 +139,10 @@ test.describe("갤러리 · 슬라이드쇼", () => {
     await expect(page.locator(".ss-root")).toBeVisible();
     await expect(page.locator(".ss-backdrop")).toBeVisible();
     // 재생 중엔 메뉴가 숨으며(aria-hidden) 접근성 트리에서도 빠진다 — 먼저 다시 띄운다
-    await page.locator(".ss-root").dispatchEvent("mousemove");
-    await expect(page.getByRole("button", { name: "액자 모드" })).toBeVisible();
+    await expect(async () => {
+      await page.locator(".ss-root").dispatchEvent("mousemove");
+      await expect(page.getByRole("button", { name: "액자 모드" })).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
   });
 
   test("12) 좋아요는 DB 함수로 처리한다 (남의 사진에도 눌러야 하므로)", async ({ page }) => {
@@ -157,8 +159,10 @@ test.describe("갤러리 · 슬라이드쇼", () => {
     // 재생 중엔 조작 막대가 숨고, 숨은 동안엔 눌리지 않는다 — 마우스를 움직여 다시 띄운 뒤 누른다
     const like = page.locator('.ss-bar button[aria-label*="좋아요"]').first();
     await expect(like).toHaveCount(1, { timeout: 15_000 });
-    await page.locator(".ss-root").dispatchEvent("mousemove");
-    await like.click({ force: true });
+    await expect(async () => {
+      await page.locator(".ss-root").dispatchEvent("mousemove");
+      await like.click({ timeout: 1500 });
+    }).toPass({ timeout: 15_000 });
     await page.waitForTimeout(600);
     const c = (await calls(page)) as Array<{ op: string; fn?: string }>;
     expect(c.some((x) => x.op === "rpc" && x.fn === "toggle_like")).toBe(true);
