@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v62";
+const APP_VERSION = "v63";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -5472,6 +5472,8 @@ const Records = ({
    17. 이미지 압축 → base64 데이터URL (Firestore 무료 저장용) — 시니어 검토 #5
       Firestore 문서 1MB 한도 안에 들어가도록 화질/크기를 점진 축소
    ======================================================================== */
+// 한 번에 고를 수 있는 사진·영상 수 (예전 5장·10개 → 일괄 등록용으로 50)
+const MAX_ALBUM_FILES = 50;
 const MAX_PHOTO_BYTES = 900 * 1024; // base64 길이 상한 (1MB 한도 대비 여유)
 const compressToDataURL = file => new Promise((resolve, reject) => {
   const img = new Image();
@@ -5881,8 +5883,10 @@ const LegacyUploadModal = ({
     });
   }, [files]);
   const pick = async e => {
-    const list = Array.from(e.target.files || []).slice(0, 5); // 최대 5장
+    const all = Array.from(e.target.files || []);
+    const list = all.slice(0, MAX_ALBUM_FILES); // 한 번에 50장 (예전엔 5장)
     if (!list.length) return;
+    if (all.length > list.length) toast(`한 번에 ${MAX_ALBUM_FILES}장까지예요. 앞의 ${MAX_ALBUM_FILES}장만 골랐어요.`, "info");
     const token = ++selection.current;
     setFiles(list);
     setRetry(false);
@@ -6044,7 +6048,7 @@ const LegacyUploadModal = ({
     className: "text-sm"
   }, "\uC0AC\uC9C4 \uCD2C\uC601"))), /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400 text-center"
-  }, "\uCD5C\uB300 5\uC7A5\uAE4C\uC9C0 \uC5C5\uB85C\uB4DC\uD560 \uC218 \uC788\uC5B4\uC694"), previews.length > 0 && /*#__PURE__*/React.createElement("div", {
+  }, "\uD55C \uBC88\uC5D0 ", MAX_ALBUM_FILES, "\uC7A5\uAE4C\uC9C0 \uC62C\uB9B4 \uC218 \uC788\uC5B4\uC694"), previews.length > 0 && /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-3 gap-2"
   }, previews.map((src, i) => /*#__PURE__*/React.createElement("img", {
     key: src,
@@ -6379,7 +6383,6 @@ const TagPicker = ({
     className: "whitespace-nowrap px-3 min-h-[44px] rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-sm"
   }, "\uCD94\uAC00")));
 };
-const MAX_ALBUM_FILES = 10;
 const AlbumUploadModal = ({
   open,
   onClose,
@@ -6491,7 +6494,7 @@ const AlbumUploadModal = ({
     if (bad.length) toast(bad[0].err + (bad.length > 1 ? ` 외 ${bad.length - 1}개` : ""), "error", {
       ms: 6000
     });
-    if (list.length > MAX_ALBUM_FILES) toast(`한 번에 ${MAX_ALBUM_FILES}개까지 올릴 수 있어요.`, "info");
+    if (list.length > MAX_ALBUM_FILES) toast(`한 번에 ${MAX_ALBUM_FILES}개까지예요. 앞의 ${MAX_ALBUM_FILES}개만 골랐어요.`, "info");
   };
   useEffect(() => {
     if (!open) return;
