@@ -47,7 +47,7 @@ test("2) 006 적용 전: 가리면 '나만보기'(관리자·올린 사람만) �
 });
 
 test("3) 관리자가 아니면 가리기 버튼이 없다", async ({ page }) => {
-  await open(page, { role: "member", photos: 2, privatePhotos: 0 });
+  await open(page, { role: "parent", photos: 2, privatePhotos: 0 });
   await expect(page.getByRole("button", { name: /사진 가리기/ })).toHaveCount(0);
 });
 
