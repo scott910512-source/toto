@@ -24,6 +24,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { createBackup } from "./backup.mjs";
 
 export const VERSION = "1.1.0";
@@ -371,7 +372,8 @@ export function createServer(cfg) {
 /* ── 환경변수로 켜기 (docker · 직접 실행 · 홈어시스턴트 애드온 공용) ── */
 export function startFromEnv(env = process.env) {
   const server = createServer({
-    dataDir: env.DATA_DIR || "/data",
+    // Docker 는 DATA_DIR=/data. Docker 없이(Windows node) 돌릴 땐 .env 의 PHOTO_DIR 을 그대로 쓴다
+    dataDir: env.DATA_DIR || env.PHOTO_DIR || "/data",
     supabaseUrl: env.SUPABASE_URL,
     anonKey: env.SUPABASE_ANON_KEY,
     allowedOrigins: (env.ALLOWED_ORIGINS || "https://scott910512-source.github.io").split(","),
@@ -385,7 +387,7 @@ export function startFromEnv(env = process.env) {
   });
   const port = Number(env.PORT || 8787);
   server.listen(port, () => {
-    console.log(`또또 데스크탑 저장소 v${VERSION} · 포트 ${port} · 폴더 ${env.DATA_DIR || "/data"}`);
+    console.log(`또또 데스크탑 저장소 v${VERSION} · 포트 ${port} · 폴더 ${env.DATA_DIR || env.PHOTO_DIR || "/data"}`);
     const b = server.backup.status();
     console.log(b.enabled ? `백업 켜짐 · 매일 ${b.at} · ${b.keepDays}일 보관 · 다음 ${b.nextRunAt}` : "백업 꺼짐 (TOTO_BACKUP_EMAIL/PASSWORD 없음)");
     server.backup.start();
@@ -396,6 +398,7 @@ export function startFromEnv(env = process.env) {
 }
 
 /* ── 직접 실행 ─────────────────────────────────────────────────────── */
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+// Windows 경로(D:\…)도 맞게 비교하려면 pathToFileURL 로 바꾼다 (file:// + 경로 이어 붙이기는 Windows 에서 어긋난다)
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   startFromEnv(process.env);
 }

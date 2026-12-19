@@ -24,11 +24,15 @@
 
 ## 1단계 — 지금: 윈도우 데스크탑 `D:\toto-photos`
 
-### 1-1. 준비 (한 번만)
-1. **Docker Desktop** 설치 → 재부팅 → Settings → General → **Start Docker Desktop when you sign in** 켜기
-   - 설치 중 WSL 2 쓰라고 하면 그대로.
-   - 홈어시스턴트를 VirtualBox VM 으로 돌린다면 설치 후 HA 가 잘 켜지는지 확인.
-2. 폴더 만들기: `D:\toto-photos` (한글 경로는 Docker 에서 가끔 말썽이라 영문으로)
+### 1-1. 준비 (한 번만) — Docker 없이 Node.js 로
+이 집 윈도우는 버전이 낮아 **Docker Desktop 이 설치되지 않는다** (2026-12-19 확인: Win10 22H2 / Win11 23H2 이상 필요).
+저장소 서버는 다른 프로그램이 필요 없는 Node.js 파일 하나라 **Node.js 만 깔면** 된다.
+
+1. **Node.js LTS** 설치: https://nodejs.org → 왼쪽 **LTS** 버튼 → 받은 `.msi` 실행 → 계속 Next (기본값 그대로)
+   - 확인: PowerShell 에서 `node -v` → `v22…` 같은 숫자 (20.6 이상이면 됨)
+2. 폴더 만들기: `D:\toto-photos` (영문 경로로)
+
+> 나중에 윈도우를 업데이트해서 Docker 를 쓰고 싶으면 1-4 의 "Docker 로" 를 보면 된다. 사진 폴더는 그대로 쓴다.
 
 ### 1-2. 서버 받기 (PowerShell)
 ```powershell
@@ -39,8 +43,9 @@ cd D:\toto-src\desktop-store
 > `git` 이 없으면 아래 ZIP 을 받아 `D:\toto-src` 에 풀기 (기본 브랜치엔 이 서버가 없으니 꼭 이 주소로)
 > `https://github.com/scott910512-source/toto/archive/refs/heads/claude/baby-care-firebase-app-QPyK0.zip`
 
-### 1-3. `.env` (메모장: `notepad .env`)
+### 1-3. `.env` (메모장: `notepad .env` → "새로 만들까요?" 예)
 ```
+# toto (첫 줄은 이 주석 그대로 — 메모장이 파일 맨 앞에 붙이는 표식이 설정을 망가뜨리지 않게)
 SUPABASE_URL=https://cuxcxzqfcnofmuusxsvo.supabase.co
 SUPABASE_ANON_KEY=sb_publishable_WlMyDul_E3NJqsD1PmUSGA_wtqjeJAT
 PHOTO_DIR=D:/toto-photos
@@ -52,12 +57,22 @@ ALLOWED_ORIGINS=https://scott910512-source.github.io
 - 매일 백업까지 원하면 `TOTO_BACKUP_EMAIL` · `TOTO_BACKUP_PASSWORD` 추가 (→ `desktop-store/README.md` 5장). 이 비밀번호는 **이 컴퓨터 `.env` 에만**.
 
 ### 1-4. 실행 · 확인
+**Docker 없이 (지금 이 PC)**
+1. 탐색기에서 `D:\toto-src\desktop-store\windows\start-toto-store.bat` 더블클릭
+   → 검은 창에 `또또 데스크탑 저장소 v… · 포트 8787 · 폴더 D:/toto-photos` 가 보이면 성공. **이 창은 닫지 말고 최소화.**
+   (서버가 죽으면 5초 뒤 알아서 다시 켠다)
+2. 확인: 브라우저에서 `http://localhost:8787/health` → `{"ok":true,"version":"1.1.0"}`
+3. **켤 때 자동 시작**: `Win + R` → `shell:startup` 입력 → 열린 폴더에
+   `start-toto-store.bat` 의 **바로가기**를 만들어 넣기 (파일을 오른쪽 클릭 → 바로 가기 만들기 → 그 바로가기를 옮기기)
+   - 윈도우가 로그인돼 있어야 돈다 (홈어시스턴트 때문에 어차피 켜 두는 PC).
+   - 윈도우 방화벽이 물으면 **허용** (Tailscale 이 이 PC 안에서 붙으므로 "개인 네트워크"만 허용해도 된다).
+
+**Docker 로 (윈도우 업데이트 후 · 또는 다른 PC)**
 ```powershell
 docker compose up -d --build
 Invoke-WebRequest http://localhost:8787/health | Select -Expand Content
-#  → {"ok":true,"version":"1.1.0"}
 ```
-컴퓨터를 껐다 켜도 Docker 가 다시 띄운다 (`restart: unless-stopped`).
+컴퓨터를 껐다 켜도 Docker 가 다시 띄운다 (`restart: unless-stopped`). 둘을 **동시에 켜지는 말 것** (포트 8787 충돌).
 
 ### 1-5. 밖에서 들어올 https 주소 — Tailscale Funnel (무료)
 1. https://tailscale.com/download 설치 · 로그인
@@ -126,6 +141,7 @@ https 는 Tailscale(`tailscale funnel --bg 8787`) 그대로.
    ```powershell
    cd D:\toto-src\desktop-store; docker compose stop
    ```
+   - Docker 없이 돌리고 있으면: 검은 창(toto photo store)을 닫고, `shell:startup` 의 바로가기도 지운다.
    - 이 사이에 올린 사진은 원본이 Supabase 로 간다 → 나중에 🚚 로 옮기면 됨.
 2. `D:\toto-photos` **안의 모든 것**(가족id 폴더 · `mirror/` · `backups/` · `*.meta.json` 포함)을
    새 디스크의 `data_dir`(`/media/toto` 또는 `/mnt/ssd/toto`) **바로 아래로** 복사.
@@ -141,12 +157,12 @@ https 는 Tailscale(`tailscale funnel --bg 8787`) 그대로.
 - 주소를 Tailscale 기기 이름만 바꿔 **같은 주소**로 만들면 앱은 손댈 것도 없다.
 
 ### 2-E. 정리
-- 1~2주 써 보고 이상 없으면 윈도우 쪽 `docker compose down` · Tailscale Funnel 끄기 (`tailscale funnel reset`)
+- 1~2주 써 보고 이상 없으면 윈도우 쪽 서버 끄기 (검은 창 닫기 · `shell:startup` 바로가기 삭제, Docker 였다면 `docker compose down`) · Tailscale Funnel 끄기 (`tailscale funnel reset`)
 - `D:\toto-photos` 는 **바로 지우지 말고** 한동안 백업으로 둔다.
 - 1-7 의 주간 복사를 미니 PC 쪽으로 다시 설정 (`rsync -a /media/toto/ /media/usb-backup/toto/`).
 
 ### 문제가 생기면 (되돌리기)
-- 새 서버가 안 뜨면 앱 주소만 예전 주소로 돌리고 윈도우에서 `docker compose start`. 원본은 그대로 있다.
+- 새 서버가 안 뜨면 앱 주소만 예전 주소로 돌리고 윈도우에서 `start-toto-store.bat` 다시 실행 (Docker 였다면 `docker compose start`). 원본은 그대로 있다.
 - 앱이 "데스크탑이 꺼져 있어요" 라고 해도 사진 보기는 계속 된다 (미리보기는 Supabase).
 
 ---
@@ -158,5 +174,6 @@ https 는 Tailscale(`tailscale funnel --bg 8787`) 그대로.
 | `desktop-store/README.md` | 서버 설명 · 백업 · 서버 명세 |
 | `desktop-store/ha-addon/DOCS.md` | 홈어시스턴트 애드온 설치 |
 | `desktop-store/.env.example` | 설정 견본 |
+| `desktop-store/windows/start-toto-store.bat` | Docker 없이 윈도우에서 켜기 (Node.js) |
 | `app.html` `PREVIEW_PX` | 화면용 미리보기 크기 (1280) |
 | `src/lib/deskStore.ts` | 앱 ↔ 저장소 통신 |

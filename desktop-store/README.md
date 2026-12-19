@@ -65,6 +65,9 @@ curl http://localhost:8787/health
 #    (사용량·여유 공간은 앱이 부모 계정 토큰을 붙여 물을 때만 나옵니다)
 ```
 
+**Docker 가 안 깔리는 윈도우**(Win10 22H2 / Win11 23H2 미만)면 Node.js LTS 만 깔고
+`windows/start-toto-store.bat` 을 실행하세요 (`.env` 의 `PHOTO_DIR` 을 그대로 씁니다). 자세히: `docs/미니PC-이전.md`.
+
 Windows 에서 `git` 이 없으면 GitHub 에서 **Code → Download ZIP** 으로 받아
 `desktop-store` 폴더만 써도 됩니다. PowerShell 에서 `curl` 대신
 `Invoke-WebRequest http://localhost:8787/health | Select -Expand Content`.
