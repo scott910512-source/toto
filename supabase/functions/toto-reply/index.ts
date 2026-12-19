@@ -231,9 +231,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, n
     });
     return { g: r, gj: (await r.json().catch(() => null)) as GResp };
   };
-  // 생각 끄기(빠르고 싸다)를 먼저, 모델이 그 설정을 거절하면 설정 없이 한 번 더
-  let { g, gj } = await callGemini(true);
-  if (!g.ok && g.status === 400 && /thinking/i.test(String(gj?.error?.message || ""))) ({ g, gj } = await callGemini(false));
+  /* thinkingBudget:0(생각 끄기)은 2.x 모델만 받는다. 3.x 는 "invalid argument" 로
+     거절한다. 2.x 는 끄고 부르고, 그래도 400 이면 설정 없이 한 번 더 */
+  const canTurnOffThinking = /^gemini-2\./.test(model);
+  let { g, gj } = await callGemini(canTurnOffThinking);
+  if (!g.ok && g.status === 400 && canTurnOffThinking) ({ g, gj } = await callGemini(false));
   if (!g.ok) return json(502, { error: "gemini", message: (gj && gj.error && gj.error.message) || `Gemini 오류 (HTTP ${g.status})` }, cors);
   const text = cleanReply((gj?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join(""), babyName);
   if (!text) return json(502, { error: "gemini", message: "답장이 비어 있어요" }, cors);
