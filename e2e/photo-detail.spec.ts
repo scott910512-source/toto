@@ -61,7 +61,8 @@ test.describe("넘기기", () => {
 
   test("4) 손가락으로 밀면 사진이 따라오고, 놓으면 다음·이전 사진으로 넘어간다", async ({ page }) => {
     const viewer = await openPhoto(page);
-    test.skip(await page.evaluate(() => typeof Touch === "undefined"), "이 브라우저는 Touch 를 직접 만들 수 없다");
+    // WebKit 은 Touch 가 있어도 직접 만들면 "Illegal constructor" — 그 브라우저에선 건너뛴다
+    test.skip(await page.evaluate(() => { try { new Touch({ identifier: 1, target: document.body }); return false; } catch { return true; } }), "이 브라우저는 Touch 를 직접 만들 수 없다");
     await expect(viewer.getByText(/^1 \/ 3$/)).toBeVisible();
     const swipe = (from: number, to: number) => page.evaluate(({ a, b }) => {
       const el = document.querySelector('[aria-label="사진 상세"] .overflow-hidden') as HTMLElement;
