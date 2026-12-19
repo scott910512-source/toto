@@ -3,6 +3,20 @@
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
 
+create or replace function public.is_family_owner()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.is_admin() and coalesce(
+    (select f.created_by is null or f.created_by = auth.uid()
+       from public.families f where f.id = public.my_family_id()), false);
+$$;
+
+create or replace function public.family_role_info()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('owner', public.is_family_owner());
+$$;
+
 create or replace function public.guard_profile_escalation()
 returns trigger
 language plpgsql
@@ -25,6 +39,15 @@ begin
   end if;
   if new.family_id is distinct from old.family_id then
     raise exception '소속 가족은 여기서 변경할 수 없습니다.';
+  end if;
+  if new.id <> auth.uid() and not public.is_family_owner() then
+    if old.role in ('admin', 'parent') and coalesce(old.approved, false) then
+      raise exception '관리자·부모 계정은 총관리자만 바꿀 수 있어요.';
+    end if;
+    if (new.role is distinct from old.role or (coalesce(new.approved, false) and not coalesce(old.approved, false)))
+       and new.role not in ('family', 'gallery_only') then
+      raise exception '관람전용·가족으로만 승인할 수 있어요. 관리자·부모 지정은 총관리자만 해요.';
+    end if;
   end if;
   if new.id = auth.uid()
      and old.role = 'admin'
@@ -79,20 +102,3 @@ create policy media_delete_owner on public.media
     family_id = public.my_family_id() and public.can_upload()
     and (coalesce(vis, 'public') <> 'private' or uploaded_by = auth.uid() or public.is_admin())
   );
-
-create or replace function public.toggle_like(p_media uuid)
-returns uuid[]
-language plpgsql security definer set search_path = public as $$
-declare v uuid[];
-begin
-  if not public.can_view() then raise exception '권한이 없습니다.'; end if;
-  update public.media
-     set liked_by = case
-       when auth.uid() = any(coalesce(liked_by,'{}')) then array_remove(liked_by, auth.uid())
-       else array_append(coalesce(liked_by,'{}'), auth.uid()) end
-   where id = p_media and family_id = public.my_family_id()
-     and public.can_see_media_vis(vis, uploaded_by)
-   returning liked_by into v;
-  if v is null then raise exception '사진을 찾을 수 없습니다.'; end if;
-  return v;
-end; $$;

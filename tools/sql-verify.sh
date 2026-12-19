@@ -289,6 +289,31 @@ expect "album_features() → version 6 (로그인 전에도)" "$(askq "" "select
 expect "버킷 크기 제한 100 MiB"                       "$(run -At -d "$DB" -c "select file_size_limit from storage.buckets where id = 'family-media'")" 104857600
 expect "버킷 형식 제한에 영상(mov) 포함"              "$(run -At -d "$DB" -c "select ('video/quicktime' = any(allowed_mime_types))::text from storage.buckets where id = 'family-media'")" true
 
+echo "▶ 006 · 총관리자(가족 만든 아빠)만 관리자·부모 지정 — 엄마도 관리자일 때"
+run -d "$DB" -c "update public.families set created_by = '$A_ADMIN' where id = '$FA'" \
+    -c "update public.profiles set role = 'admin' where id = '$A_PARENT'" >/dev/null
+prof() { # prof <id> <set 절> → 바뀐 줄 수
+  echo "with u as (update public.profiles set $2 where id = '$1' returning 1) select count(*) from u"
+}
+expect "family_role_info: 아빠는 총관리자"            "$(askq "$A_ADMIN"  "select public.family_role_info() ->> 'owner'")" true
+expect "family_role_info: 엄마(관리자)는 아님"        "$(askq "$A_PARENT" "select public.family_role_info() ->> 'owner'")" false
+expect "엄마는 대기 계정을 관람전용으로 승인한다"     "$(askq "$A_PARENT" "$(prof $A_PENDING "approved = true, role = 'gallery_only'")")" 1
+expect "엄마는 대기 계정을 가족으로 승인한다"         "$(askq "$A_PARENT" "$(prof $A_PENDING "approved = true, role = 'family'")")" 1
+expect "엄마는 대기 계정을 부모로 승인 못 한다"       "$(askq "$A_PARENT" "$(prof $A_PENDING "approved = true, role = 'parent'")")" ERR:P0001
+expect "엄마는 대기 계정을 관리자로 승인 못 한다"     "$(askq "$A_PARENT" "$(prof $A_PENDING "approved = true, role = 'admin'")")" ERR:P0001
+expect "엄마는 친척을 관리자로 못 올린다"             "$(askq "$A_PARENT" "$(prof $A_FAMILY "role = 'admin'")")" ERR:P0001
+expect "엄마는 친척을 관람전용으로 바꾼다"            "$(askq "$A_PARENT" "$(prof $A_FAMILY "role = 'gallery_only'")")" 1
+expect "엄마는 친척을 차단한다"                       "$(askq "$A_PARENT" "$(prof $A_FAMILY "disabled = true")")" 1
+expect "엄마는 아빠 등급을 못 바꾼다"                 "$(askq "$A_PARENT" "$(prof $A_ADMIN "role = 'gallery_only'")")" ERR:P0001
+expect "엄마는 아빠를 차단 못 한다"                   "$(askq "$A_PARENT" "$(prof $A_ADMIN "disabled = true")")" ERR:P0001
+expect "엄마도 닉네임은 바꾼다 (권한 아닌 수정)"      "$(askq "$A_PARENT" "$(prof $A_ADMIN "display_name = display_name")")" 1
+expect "아빠는 대기 계정을 부모로 승인한다"           "$(askq "$A_ADMIN"  "$(prof $A_PENDING "approved = true, role = 'parent'")")" 1
+expect "아빠는 엄마 등급을 바꾼다"                   "$(askq "$A_ADMIN"  "$(prof $A_PARENT "role = 'parent'")")" 1
+expect "다른집 관리자는 또또네 계정을 못 바꾼다"      "$(askq "$B_ADMIN"  "$(prof $A_PENDING "approved = true, role = 'gallery_only'")")" 0
+run -d "$DB" -c "update public.families set created_by = null where id = '$FA'" >/dev/null
+expect "만든 사람이 비어 있으면 예전처럼 관리자 모두 총관리자" "$(askq "$A_PARENT" "$(prof $A_PENDING "approved = true, role = 'parent'")")" 1
+run -d "$DB" -c "update public.profiles set role = 'parent' where id = '$A_PARENT'" >/dev/null
+
 echo "▶ 006 · 휴대폰용 짧은 SQL 도 같은 결과인지 (006-compact · 조각을 차례로 다시 실행)"
 runf supabase/migrations/006-compact.sql
 for f in supabase/migrations/mobile/006-*.sql; do runf "$f"; done

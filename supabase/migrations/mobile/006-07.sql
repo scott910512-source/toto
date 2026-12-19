@@ -11,6 +11,7 @@ begin
   end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
     execute 'grant execute on function public.album_features() to authenticated';
+    execute 'grant execute on function public.family_role_info() to authenticated';
     execute 'grant execute on function public.invite_info() to authenticated';
     execute 'grant execute on function public.revoke_invite() to authenticated';
     execute 'grant execute on function public.reset_invite_code(int) to authenticated';

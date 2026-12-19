@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v60";
+const APP_VERSION = "v61";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -9504,7 +9504,9 @@ const DbFixCard = () => {
         p_code: ""
       }), probe("can_read_media_path", {
         p: ""
-      }), probe("album_features", undefined)]);
+      }),
+      // 006 에 나중에 더한 family_role_info 로 묻는다 — 예전 006 만 적용했으면 다시 실행하라고 보인다
+      probe("family_role_info", undefined)]);
       // 006 이 막 적용됐으면 앱 전체가 새 기능을 쓰도록 다시 묻는다
       if (s006 === true) albumFeat.probe(true);
       if (alive) setApplied({
@@ -10121,6 +10123,26 @@ const Settings = ({
     }))));
     return () => unsub();
   }, [isAdmin]);
+
+  /* 총관리자(가족을 만든 사람)만 관리자·부모를 지정한다. 다른 관리자(예: 엄마)는
+     관람전용·가족으로만. 실제로 막는 건 DB 트리거이고, 여기선 버튼만 고른다.
+     함수가 없으면(006 적용 전) 예전처럼 모두 총관리자. */
+  const [owner, setOwner] = useState(true);
+  useEffect(() => {
+    if (!isAdmin) return;
+    let alive = true;
+    sb.rpc("family_role_info").then(({
+      data,
+      error
+    }) => {
+      if (alive && !error && data && typeof data.owner === "boolean") setOwner(data.owner);
+    }, () => {});
+    return () => {
+      alive = false;
+    };
+  }, [isAdmin]);
+  const roleKey = u => u.roleDb === "family" ? "family" : u.role; // 화면에선 가족도 viewer 라 DB 이름으로 가른다
+  const lockedForMe = u => !owner && u.approved !== false && (u.role === "admin" || u.role === "member");
   const saveBaby = async () => {
     try {
       const {
@@ -10588,10 +10610,12 @@ const Settings = ({
     className: "font-bold text-slate-800 dark:text-white"
   }, "\uACC4\uC815 \uAD00\uB9AC ", /*#__PURE__*/React.createElement("span", {
     className: "text-[12px] font-normal text-slate-400"
-  }, "(\uCD1D\uAD00\uB9AC\uC790=\uC5C4\uB9C8\xB7\uC544\uBE60)")), /*#__PURE__*/React.createElement(Btn, {
+  }, owner ? "(총관리자)" : "(관람전용·가족만 승인)")), /*#__PURE__*/React.createElement(Btn, {
     onClick: () => setAddOpen(true),
     className: "text-sm py-2 px-3"
-  }, "\uD83D\uDC8C \uAC00\uC871 \uCD08\uB300")), albumReady && /*#__PURE__*/React.createElement(InviteManager, null), !users ? /*#__PURE__*/React.createElement(Spinner, null) : /*#__PURE__*/React.createElement("ul", {
+  }, "\uD83D\uDC8C \uAC00\uC871 \uCD08\uB300")), albumReady && /*#__PURE__*/React.createElement(InviteManager, null), !owner && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-700/50 rounded-lg px-3 py-2"
+  }, "\uC0C8 \uAC00\uC871\uC740 ", /*#__PURE__*/React.createElement("b", null, "\uAD00\uB78C\uC804\uC6A9"), "\uC774\uB098 ", /*#__PURE__*/React.createElement("b", null, "\uAC00\uC871"), "\uC73C\uB85C\uB9CC \uC2B9\uC778\uD560 \uC218 \uC788\uC5B4\uC694. \uAD00\uB9AC\uC790\xB7\uAD6C\uC131\uC6D0(\uBD80\uBAA8) \uC9C0\uC815\uC740 \uCD1D\uAD00\uB9AC\uC790\uB9CC \uD574\uC694."), !users ? /*#__PURE__*/React.createElement(Spinner, null) : /*#__PURE__*/React.createElement("ul", {
     className: "space-y-2"
   }, [...users].sort((a, b) => (a.approved === false ? -1 : 1) - (b.approved === false ? -1 : 1)).map(u => {
     const pending = u.approved === false && u.role !== "admin";
@@ -10614,7 +10638,7 @@ const Settings = ({
       className: "text-slate-300"
     }, "#", (u.uid || "").slice(-4)))), /*#__PURE__*/React.createElement("span", {
       className: `text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${pending ? "bg-amber-200 text-amber-700" : u.role === "admin" ? "bg-violet-100 text-violet-600 dark:bg-violet-900/40" : u.role === "viewer" ? "bg-amber-100 text-amber-600 dark:bg-amber-900/40" : "bg-slate-100 text-slate-500 dark:bg-slate-700"}`
-    }, pending ? "승인대기" : roleLabel(u.role))), /*#__PURE__*/React.createElement("div", {
+    }, pending ? "승인대기" : roleLabel(roleKey(u)))), /*#__PURE__*/React.createElement("div", {
       className: "flex items-center justify-between mt-1"
     }, /*#__PURE__*/React.createElement("p", {
       className: "text-[12px] text-slate-400"
@@ -10627,6 +10651,9 @@ const Settings = ({
       onClick: () => approveUser(u, "viewer"),
       className: "text-xs px-3 min-h-[44px] rounded-lg bg-teal-500 text-white font-medium"
     }, "\u2713 \uAD00\uB78C\uC804\uC6A9 \uC2B9\uC778"), /*#__PURE__*/React.createElement("button", {
+      onClick: () => approveUser(u, "family"),
+      className: "text-xs px-3 min-h-[44px] rounded-lg bg-sky-500 text-white font-medium"
+    }, "\u2713 \uAC00\uC871 \uC2B9\uC778"), owner && /*#__PURE__*/React.createElement("button", {
       onClick: () => approveUser(u, "member"),
       className: "text-xs px-3 min-h-[44px] rounded-lg bg-violet-400 text-white font-medium"
     }, "\u2713 \uAD6C\uC131\uC6D0 \uC2B9\uC778"), /*#__PURE__*/React.createElement("button", {
@@ -10641,21 +10668,24 @@ const Settings = ({
       className: "block text-[12px] text-slate-400 mb-1"
     }, "\uB4F1\uAE09"), u.role === "admin" ? /*#__PURE__*/React.createElement("span", {
       className: "inline-block text-xs px-3 py-1.5 rounded-lg bg-violet-100 text-violet-600 dark:bg-violet-900/40"
-    }, "\uD83D\uDC51 \uAD00\uB9AC\uC790 (\uACE0\uC815)") : /*#__PURE__*/React.createElement("div", {
-      className: "flex gap-1.5"
-    }, ["viewer", "member", "admin"].map(r => /*#__PURE__*/React.createElement("button", {
+    }, "\uD83D\uDC51 \uAD00\uB9AC\uC790 (\uACE0\uC815)") : lockedForMe(u) ? /*#__PURE__*/React.createElement("span", {
+      className: "inline-block text-xs px-3 py-1.5 rounded-lg bg-slate-100 text-slate-500 dark:bg-slate-700"
+    }, roleLabel(roleKey(u)), " \xB7 \uCD1D\uAD00\uB9AC\uC790\uB9CC \uBC14\uAFC0 \uC218 \uC788\uC5B4\uC694") : /*#__PURE__*/React.createElement("div", {
+      className: "flex flex-wrap gap-1.5"
+    }, (owner ? ["viewer", "family", "member", "admin"] : ["viewer", "family"]).map(r => /*#__PURE__*/React.createElement("button", {
       key: r,
       onClick: () => setRole(u, r),
-      className: `text-xs px-3 min-h-[44px] rounded-lg border ${u.role === r ? "bg-teal-500 border-teal-500 text-white" : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`
+      "aria-pressed": roleKey(u) === r,
+      className: `text-xs px-3 min-h-[44px] rounded-lg border ${roleKey(u) === r ? "bg-teal-500 border-teal-500 text-white" : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`
     }, roleLabel(r))))), /*#__PURE__*/React.createElement("div", {
       className: "flex flex-wrap gap-1.5 mt-2"
     }, /*#__PURE__*/React.createElement("button", {
       onClick: () => resetPw(u),
       className: "text-xs px-3 min-h-[44px] rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
-    }, "\uBE44\uBC88 \uC7AC\uC124\uC815"), (u.role !== "admin" || u.disabled) && /*#__PURE__*/React.createElement("button", {
+    }, "\uBE44\uBC88 \uC7AC\uC124\uC815"), (u.role !== "admin" || u.disabled) && !lockedForMe(u) && /*#__PURE__*/React.createElement("button", {
       onClick: () => toggleDisabled(u),
       className: "text-xs px-3 min-h-[44px] rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
-    }, u.disabled ? "차단 해제" : "차단"), u.uid !== user.uid && /*#__PURE__*/React.createElement("button", {
+    }, u.disabled ? "차단 해제" : "차단"), u.uid !== user.uid && !lockedForMe(u) && /*#__PURE__*/React.createElement("button", {
       onClick: () => deleteUser(u),
       className: "text-xs px-3 min-h-[44px] rounded-lg bg-rose-100 text-rose-600 dark:bg-rose-900/40"
     }, "\uD83D\uDDD1\uFE0F \uC0AD\uC81C"))));

@@ -78,7 +78,7 @@ export function crlGuide(week: number | string | null | undefined): { ok: boolea
 /* 계정 등급 이름. DB 는 admin/parent/family/gallery_only 를 쓰지만
    화면은 Firebase 시절 이름(admin/member/viewer)을 쓴다. */
 export const ROLE_LABEL: Record<string, string> = {
-  admin: "관리자", member: "구성원", viewer: "관람전용",
+  admin: "관리자", member: "구성원", viewer: "관람전용", family: "가족",
 };
 
 /** 모르는 역할은 가장 흔한 '구성원' 으로 적는다 (빈 칸을 보여주지 않게) */

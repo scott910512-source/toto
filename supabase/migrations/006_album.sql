@@ -9,6 +9,8 @@
 --  · 초대코드에 만료일을 붙이고, 취소할 수 있게 한다
 --  · 태그·영상 길이 칸, 사진 20MB·영상 100MB·60초 제한, 버킷 형식 제한
 --  · 앱이 "006 이 적용됐나" 를 물어볼 수 있는 album_features()
+--  · 총관리자(가족을 만든 사람)만 관리자·부모를 지정한다. 다른 관리자(예: 엄마)는
+--    관람전용·가족으로만 승인·변경하고, 관리자·부모 계정은 건드리지 못한다
 --
 --  기존 테이블·사진·파일을 지우거나 바꾸지 않습니다. 여러 번 실행해도 안전합니다.
 --  기존 사진의 공개 범위 기본값('public')도 그대로 둡니다 — '부모만' 기본은 앱이 넣습니다.
@@ -190,7 +192,25 @@ language sql stable security definer set search_path = public as $$
                      from public.profiles where id = auth.uid()), false);
 $$;
 
+-- 총관리자 = 가족을 만든 사람(families.created_by).
+-- 만든 사람이 비어 있으면(옛 데이터·계정 삭제) 예전처럼 모든 관리자를 총관리자로 본다 — 잠기지 않게.
+create or replace function public.is_family_owner()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.is_admin() and coalesce(
+    (select f.created_by is null or f.created_by = auth.uid()
+       from public.families f where f.id = public.my_family_id()), false);
+$$;
+
+-- 앱이 계정 관리 화면에서 버튼을 고를 때 묻는다 (막는 건 아래 트리거)
+create or replace function public.family_role_info()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('owner', public.is_family_owner());
+$$;
+
 -- 본인이 차단을 스스로 풀지 못하게: 004 의 자기 강등 차단에 disabled 를 더한다
+-- + 총관리자가 아닌 관리자는 관람전용·가족으로만 승인·변경한다
 create or replace function public.guard_profile_escalation()
 returns trigger
 language plpgsql
@@ -216,6 +236,16 @@ begin
 
   if new.family_id is distinct from old.family_id then
     raise exception '소속 가족은 여기서 변경할 수 없습니다.';
+  end if;
+
+  if new.id <> auth.uid() and not public.is_family_owner() then
+    if old.role in ('admin', 'parent') and coalesce(old.approved, false) then
+      raise exception '관리자·부모 계정은 총관리자만 바꿀 수 있어요.';
+    end if;
+    if (new.role is distinct from old.role or (coalesce(new.approved, false) and not coalesce(old.approved, false)))
+       and new.role not in ('family', 'gallery_only') then
+      raise exception '관람전용·가족으로만 승인할 수 있어요. 관리자·부모 지정은 총관리자만 해요.';
+    end if;
   end if;
 
   if new.id = auth.uid()
@@ -591,6 +621,7 @@ begin
   end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
     execute 'grant execute on function public.album_features() to authenticated';
+    execute 'grant execute on function public.family_role_info() to authenticated';
     execute 'grant execute on function public.invite_info() to authenticated';
     execute 'grant execute on function public.revoke_invite() to authenticated';
     execute 'grant execute on function public.reset_invite_code(int) to authenticated';
@@ -600,6 +631,7 @@ end $grants$;
 -- ============================================================================
 --  확인:
 --    select public.album_features();                     -- {"version": 6}
+--    select id, created_by from public.families;         -- created_by = 총관리자
 --    select id, name, invite_code, invite_expires_at from public.families;
 --    select conname from pg_constraint where conrelid = 'public.media'::regclass;
 --    select id, file_size_limit, allowed_mime_types from storage.buckets;

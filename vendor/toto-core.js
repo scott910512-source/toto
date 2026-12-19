@@ -1221,7 +1221,8 @@ var TotoCoreBundle = function(exports) {
   const ROLE_LABEL = {
     admin: "관리자",
     member: "구성원",
-    viewer: "관람전용"
+    viewer: "관람전용",
+    family: "가족"
   };
   const roleLabel = (r) => r && ROLE_LABEL[r] || "구성원";
   function createDbHealth() {

@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=60"></script>
+  <script src="vendor/toto-core.js?v=61"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=60"></script>
+  <script src="vendor/toto-sql.js?v=61"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=60" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=61" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -519,7 +519,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v60";
+  const APP_VERSION = "v61";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -6261,7 +6261,8 @@
         const [s004, s005, s006] = await Promise.all([
           probe("invite_code_exists", { p_code: "" }),
           probe("can_read_media_path", { p: "" }),
-          probe("album_features", undefined),
+          // 006 에 나중에 더한 family_role_info 로 묻는다 — 예전 006 만 적용했으면 다시 실행하라고 보인다
+          probe("family_role_info", undefined),
         ]);
         // 006 이 막 적용됐으면 앱 전체가 새 기능을 쓰도록 다시 묻는다
         if (s006 === true) albumFeat.probe(true);
@@ -6789,6 +6790,21 @@
       return () => unsub();
     }, [isAdmin]);
 
+    /* 총관리자(가족을 만든 사람)만 관리자·부모를 지정한다. 다른 관리자(예: 엄마)는
+       관람전용·가족으로만. 실제로 막는 건 DB 트리거이고, 여기선 버튼만 고른다.
+       함수가 없으면(006 적용 전) 예전처럼 모두 총관리자. */
+    const [owner, setOwner] = useState(true);
+    useEffect(() => {
+      if (!isAdmin) return;
+      let alive = true;
+      sb.rpc("family_role_info").then(({ data, error }) => {
+        if (alive && !error && data && typeof data.owner === "boolean") setOwner(data.owner);
+      }, () => {});
+      return () => { alive = false; };
+    }, [isAdmin]);
+    const roleKey = (u) => (u.roleDb === "family" ? "family" : u.role);   // 화면에선 가족도 viewer 라 DB 이름으로 가른다
+    const lockedForMe = (u) => !owner && u.approved !== false && (u.role === "admin" || u.role === "member");
+
     const saveBaby = async () => {
       try {
         const { unitsVol, ...rest } = babyForm;
@@ -7049,10 +7065,15 @@
         {isAdmin && show("family") && (
           <Card className="p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-slate-800 dark:text-white">계정 관리 <span className="text-[12px] font-normal text-slate-400">(총관리자=엄마·아빠)</span></h3>
+              <h3 className="font-bold text-slate-800 dark:text-white">계정 관리 <span className="text-[12px] font-normal text-slate-400">{owner ? "(총관리자)" : "(관람전용·가족만 승인)"}</span></h3>
               <Btn onClick={() => setAddOpen(true)} className="text-sm py-2 px-3">💌 가족 초대</Btn>
             </div>
             {albumReady && <InviteManager />}
+            {!owner && (
+              <p className="text-[12px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-700/50 rounded-lg px-3 py-2">
+                새 가족은 <b>관람전용</b>이나 <b>가족</b>으로만 승인할 수 있어요. 관리자·구성원(부모) 지정은 총관리자만 해요.
+              </p>
+            )}
             {!users ? <Spinner /> : (
               <ul className="space-y-2">
                 {[...users].sort((a, b) => (a.approved === false ? -1 : 1) - (b.approved === false ? -1 : 1)).map((u) => {
@@ -7064,7 +7085,7 @@
                         <p className="font-medium text-slate-800 dark:text-white truncate">{u.name} {u.uid === user.uid && <span className="text-[12px] text-teal-500">(나)</span>} {u.disabled && <span className="text-xs text-rose-400">(차단됨)</span>}</p>
                         <p className="text-xs text-slate-400 truncate">{u.email} <span className="text-slate-300">#{(u.uid || "").slice(-4)}</span></p>
                       </div>
-                      <span className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${pending ? "bg-amber-200 text-amber-700" : u.role === "admin" ? "bg-violet-100 text-violet-600 dark:bg-violet-900/40" : u.role === "viewer" ? "bg-amber-100 text-amber-600 dark:bg-amber-900/40" : "bg-slate-100 text-slate-500 dark:bg-slate-700"}`}>{pending ? "승인대기" : roleLabel(u.role)}</span>
+                      <span className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${pending ? "bg-amber-200 text-amber-700" : u.role === "admin" ? "bg-violet-100 text-violet-600 dark:bg-violet-900/40" : u.role === "viewer" ? "bg-amber-100 text-amber-600 dark:bg-amber-900/40" : "bg-slate-100 text-slate-500 dark:bg-slate-700"}`}>{pending ? "승인대기" : roleLabel(roleKey(u))}</span>
                     </div>
                     {/* 메달 현황 */}
                     <div className="flex items-center justify-between mt-1">
@@ -7075,7 +7096,8 @@
                     {pending ? (
                       <div className="flex flex-wrap gap-1.5 mt-2">
                         <button onClick={() => approveUser(u, "viewer")} className="text-xs px-3 min-h-[44px] rounded-lg bg-teal-500 text-white font-medium">✓ 관람전용 승인</button>
-                        <button onClick={() => approveUser(u, "member")} className="text-xs px-3 min-h-[44px] rounded-lg bg-violet-400 text-white font-medium">✓ 구성원 승인</button>
+                        <button onClick={() => approveUser(u, "family")} className="text-xs px-3 min-h-[44px] rounded-lg bg-sky-500 text-white font-medium">✓ 가족 승인</button>
+                        {owner && <button onClick={() => approveUser(u, "member")} className="text-xs px-3 min-h-[44px] rounded-lg bg-violet-400 text-white font-medium">✓ 구성원 승인</button>}
                         <button onClick={() => toggleDisabled(u)} className="text-xs px-3 min-h-[44px] rounded-lg bg-amber-100 text-amber-600">거절(차단)</button>
                         {u.uid !== user.uid && <button onClick={() => deleteUser(u)} className="text-xs px-3 min-h-[44px] rounded-lg bg-rose-100 text-rose-600">🗑️ 삭제</button>}
                       </div>
@@ -7085,11 +7107,13 @@
                           <span className="block text-[12px] text-slate-400 mb-1">등급</span>
                           {u.role === "admin" ? (
                             <span className="inline-block text-xs px-3 py-1.5 rounded-lg bg-violet-100 text-violet-600 dark:bg-violet-900/40">👑 관리자 (고정)</span>
+                          ) : lockedForMe(u) ? (
+                            <span className="inline-block text-xs px-3 py-1.5 rounded-lg bg-slate-100 text-slate-500 dark:bg-slate-700">{roleLabel(roleKey(u))} · 총관리자만 바꿀 수 있어요</span>
                           ) : (
-                            <div className="flex gap-1.5">
-                              {["viewer", "member", "admin"].map((r) => (
-                                <button key={r} onClick={() => setRole(u, r)}
-                                  className={`text-xs px-3 min-h-[44px] rounded-lg border ${u.role === r ? "bg-teal-500 border-teal-500 text-white" : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`}>
+                            <div className="flex flex-wrap gap-1.5">
+                              {(owner ? ["viewer", "family", "member", "admin"] : ["viewer", "family"]).map((r) => (
+                                <button key={r} onClick={() => setRole(u, r)} aria-pressed={roleKey(u) === r}
+                                  className={`text-xs px-3 min-h-[44px] rounded-lg border ${roleKey(u) === r ? "bg-teal-500 border-teal-500 text-white" : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`}>
                                   {roleLabel(r)}
                                 </button>
                               ))}
@@ -7098,10 +7122,10 @@
                         </div>
                         <div className="flex flex-wrap gap-1.5 mt-2">
                           <button onClick={() => resetPw(u)} className="text-xs px-3 min-h-[44px] rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">비번 재설정</button>
-                          {(u.role !== "admin" || u.disabled) && (
+                          {(u.role !== "admin" || u.disabled) && !lockedForMe(u) && (
                             <button onClick={() => toggleDisabled(u)} className="text-xs px-3 min-h-[44px] rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">{u.disabled ? "차단 해제" : "차단"}</button>
                           )}
-                          {u.uid !== user.uid && (
+                          {u.uid !== user.uid && !lockedForMe(u) && (
                             <button onClick={() => deleteUser(u)} className="text-xs px-3 min-h-[44px] rounded-lg bg-rose-100 text-rose-600 dark:bg-rose-900/40">🗑️ 삭제</button>
                           )}
                         </div>
@@ -8210,7 +8234,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=60"></script>
+  <script src="vendor/app-compiled.js?v=61"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

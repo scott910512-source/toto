@@ -139,6 +139,18 @@ language sql stable security definer set search_path = public as $$
   select coalesce((select approved and not coalesce(disabled, false) and role = 'admin'
                      from public.profiles where id = auth.uid()), false);
 $$;
+create or replace function public.is_family_owner()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.is_admin() and coalesce(
+    (select f.created_by is null or f.created_by = auth.uid()
+       from public.families f where f.id = public.my_family_id()), false);
+$$;
+create or replace function public.family_role_info()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('owner', public.is_family_owner());
+$$;
 create or replace function public.guard_profile_escalation()
 returns trigger
 language plpgsql
@@ -161,6 +173,15 @@ begin
   end if;
   if new.family_id is distinct from old.family_id then
     raise exception '소속 가족은 여기서 변경할 수 없습니다.';
+  end if;
+  if new.id <> auth.uid() and not public.is_family_owner() then
+    if old.role in ('admin', 'parent') and coalesce(old.approved, false) then
+      raise exception '관리자·부모 계정은 총관리자만 바꿀 수 있어요.';
+    end if;
+    if (new.role is distinct from old.role or (coalesce(new.approved, false) and not coalesce(old.approved, false)))
+       and new.role not in ('family', 'gallery_only') then
+      raise exception '관람전용·가족으로만 승인할 수 있어요. 관리자·부모 지정은 총관리자만 해요.';
+    end if;
   end if;
   if new.id = auth.uid()
      and old.role = 'admin'
@@ -465,6 +486,7 @@ begin
   end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
     execute 'grant execute on function public.album_features() to authenticated';
+    execute 'grant execute on function public.family_role_info() to authenticated';
     execute 'grant execute on function public.invite_info() to authenticated';
     execute 'grant execute on function public.revoke_invite() to authenticated';
     execute 'grant execute on function public.reset_invite_code(int) to authenticated';

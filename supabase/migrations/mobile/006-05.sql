@@ -3,6 +3,27 @@
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
 
+create policy family_media_delete on storage.objects
+  for delete using (
+    bucket_id = 'family-media'
+    and (
+      owner = auth.uid()
+      or (
+        (
+          (storage.foldername(name))[1] = public.my_family_id()::text
+          or (
+            (storage.foldername(name))[1] ~ '^\d{4}$'
+            and public.is_my_family_media_path(name)
+          )
+        )
+        and (
+          public.is_admin()
+          or (public.can_upload() and public.can_read_media_path(name))
+        )
+      )
+    )
+  );
+
 do $bucket$
 begin
   if to_regclass('storage.buckets') is not null

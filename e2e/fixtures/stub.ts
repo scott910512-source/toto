@@ -39,6 +39,10 @@ export type Seed = {
   mediaPatch?: Record<string, Record<string, unknown>>;
   /** records 에 더 넣을 행 (그대로 들어간다) */
   extraRecords?: Array<Record<string, unknown>>;
+  /** 총관리자(가족을 만든 사람)인가 — 006 의 family_role_info. 기본 true */
+  owner?: boolean;
+  /** profiles 에 더 넣을 행 (그대로 들어간다) */
+  extraProfiles?: Array<Record<string, unknown>>;
   /** 초대 코드 만료 (ISO). 없으면 만료 없음 */
   inviteExpiresAt?: string;
   /** 재설정 링크(access_token)가 가리키는 계정 — 지금 로그인한 사람과 다르면 묻는다 */
@@ -59,7 +63,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, mediaPatch: {}, extraRecords: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" },
+    albumReady: false, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" },
     ...seed,
   };
 
@@ -143,7 +147,7 @@ export function stubScript(seed: Seed = {}): string {
       id: UID, email: SEED.email, display_name: "아부지요", role: SEED.role,
       approved: SEED.approved, disabled: false, login_days: [], letter_count: 0,
       family_id: "fam-1", created_at: new Date(now).toISOString()
-    }],
+    }].concat(SEED.extraProfiles || []),
     records: RECORDS,
     media: MEDIA,
     albums: [{ id: "a1", family_id: "fam-1", title: "첫 크리스마스", emoji: "🎄", sort_order: 1, created_at: "" }],
@@ -270,11 +274,12 @@ export function stubScript(seed: Seed = {}): string {
       var FAM = DB.families[0];
       if (fn === "my_invite_code") return Promise.resolve({ data: FAM.invite_code, error: null });
       // 006 앨범 — 적용 전이면 이 함수들이 없다 (PGRST202)
-      if (fn === "album_features" || fn === "invite_info" || fn === "revoke_invite") {
+      if (fn === "album_features" || fn === "invite_info" || fn === "revoke_invite" || fn === "family_role_info") {
         if (!SEED.albumReady) {
           return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn + " without parameters in the schema cache" } });
         }
         if (fn === "album_features") return Promise.resolve({ data: { version: 6 }, error: null });
+        if (fn === "family_role_info") return Promise.resolve({ data: { owner: !!SEED.owner }, error: null });
         if (fn === "invite_info") return Promise.resolve({ data: SEED.role === "admin" ? { code: FAM.invite_code, expires_at: FAM.invite_expires_at } : null, error: null });
         if (fn === "revoke_invite") { FAM.invite_code = null; FAM.invite_expires_at = null; return Promise.resolve({ data: null, error: null }); }
       }
