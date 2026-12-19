@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v64";
+const APP_VERSION = "v65";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -8427,6 +8427,21 @@ const PhotoDetail = ({
   const baby = useBaby();
   const desk = useDesk();
   const [stamping, setStamping] = useState(false);
+  /* 넘기기가 느리던 것 — 넘긴 뒤에야 큰 미리보기를 받기 시작했다.
+     ① 갤러리에서 이미 받아 둔 썸네일을 바로 깔고 큰 사진이 오면 덮는다
+     ② 앞뒤 사진을 미리 받아 둔다 ③ 손가락을 따라 사진이 움직인다 */
+  const [loadedId, setLoadedId] = useState(null);
+  const [drag, setDrag] = useState(0);
+  const preloads = useRef([]);
+  useEffect(() => {
+    preloads.current = [index + 1, index - 1] // 둘만 — 안 넘기면 전송량만 쓴다
+    .map(i => list[i]).filter(q => q && q.url).map(q => {
+      const im = new Image();
+      im.decoding = "async";
+      im.src = q.url;
+      return im;
+    });
+  }, [index, list]);
   if (!p) return null;
   /* 앨범 1차(006)가 있으면: 편집·삭제·공개범위·원본·날짜 도장은 부모만.
      나만보기는 올린 사람·관리자만 고친다. 없으면 예전처럼 올린 사람 또는 관리자. */
@@ -8436,13 +8451,33 @@ const PhotoDetail = ({
   const onDesk = isDeskPath(p.storagePath);
   const prev = () => setIndex(i => i > 0 ? i - 1 : i);
   const next = () => setIndex(i => i < list.length - 1 ? i + 1 : i);
-  const onTouchStart = e => touch.current = e.touches[0].clientX;
-  const onTouchEnd = e => {
-    if (touch.current == null) return;
-    const dx = e.changedTouches[0].clientX - touch.current;
-    if (dx > 50) prev();else if (dx < -50) next();
-    touch.current = null;
+  const onTouchStart = e => {
+    touch.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+      h: null
+    };
   };
+  const onTouchMove = e => {
+    const t = touch.current;
+    if (!t) return;
+    const dx = e.touches[0].clientX - t.x,
+      dy = e.touches[0].clientY - t.y;
+    if (t.h == null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) t.h = Math.abs(dx) > Math.abs(dy);
+    if (!t.h) return;
+    const edge = dx > 0 && index === 0 || dx < 0 && index === list.length - 1;
+    setDrag(edge ? dx / 3 : dx); // 끝에서는 덜 끌려온다
+  };
+  const onTouchEnd = e => {
+    const t = touch.current;
+    touch.current = null;
+    setDrag(0);
+    if (!t || t.h === false) return;
+    const dx = e.changedTouches[0].clientX - t.x;
+    if (dx > 50) prev();else if (dx < -50) next();
+  };
+  const full = loadedId === p.id;
+  const markLoaded = () => setLoadedId(p.id);
   const catLabel = {
     ultrasound: "초음파",
     baby: "아기사진",
@@ -8549,8 +8584,9 @@ const PhotoDetail = ({
     "aria-label": "\uB2EB\uAE30",
     className: "text-3xl w-11 h-11 bg-white/15 rounded-full flex items-center justify-center"
   }, "\xD7")), /*#__PURE__*/React.createElement("div", {
-    className: "flex-1 min-h-0 flex items-center justify-center relative",
+    className: "flex-1 min-h-0 flex items-center justify-center relative overflow-hidden",
     onTouchStart: onTouchStart,
+    onTouchMove: onTouchMove,
     onTouchEnd: onTouchEnd
   }, /*#__PURE__*/React.createElement("button", {
     onClick: prev,
@@ -8566,11 +8602,29 @@ const PhotoDetail = ({
     preload: "metadata",
     className: "max-h-full max-w-full",
     "aria-label": p.caption || "영상"
-  }) : p.url ? /*#__PURE__*/React.createElement("img", {
+  }) : p.url ? /*#__PURE__*/React.createElement("div", {
+    className: "absolute inset-0",
+    style: {
+      transform: drag ? `translateX(${drag}px)` : undefined,
+      transition: drag ? "none" : "transform .18s ease-out"
+    }
+  }, p.thumbUrl && p.thumbUrl !== p.url && !full && /*#__PURE__*/React.createElement("img", {
+    key: "t" + p.id,
+    src: p.thumbUrl,
+    alt: "",
+    "aria-hidden": "true",
+    className: "detail-thumb absolute inset-0 w-full h-full object-contain"
+  }), /*#__PURE__*/React.createElement("img", {
+    key: p.id,
     src: p.url,
     alt: p.caption || (isVid ? "영상 미리보기" : "사진"),
-    className: "max-h-full max-w-full object-contain"
-  }) : /*#__PURE__*/React.createElement("span", {
+    decoding: "async",
+    ref: el => {
+      if (el && el.complete && el.naturalWidth && !full) markLoaded();
+    },
+    onLoad: markLoaded,
+    className: "absolute inset-0 w-full h-full object-contain"
+  })) : /*#__PURE__*/React.createElement("span", {
     className: "text-5xl",
     "aria-hidden": "true"
   }, isVid ? "🎬" : "🖼️"), /*#__PURE__*/React.createElement("button", {

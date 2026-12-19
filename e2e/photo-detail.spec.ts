@@ -55,3 +55,36 @@ test("3) 수정창도 전체화면 위에 열려 바로 입력할 수 있다", a
   await box.fill("첫 초음파");
   await expect(box).toHaveValue("첫 초음파");
 });
+
+test.describe("넘기기", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } });
+
+  test("4) 손가락으로 밀면 사진이 따라오고, 놓으면 다음·이전 사진으로 넘어간다", async ({ page }) => {
+    const viewer = await openPhoto(page);
+    test.skip(await page.evaluate(() => typeof Touch === "undefined"), "이 브라우저는 Touch 를 직접 만들 수 없다");
+    await expect(viewer.getByText(/^1 \/ 3$/)).toBeVisible();
+    const swipe = (from: number, to: number) => page.evaluate(({ a, b }) => {
+      const el = document.querySelector('[aria-label="사진 상세"] .overflow-hidden') as HTMLElement;
+      const mk = (x: number) => new Touch({ identifier: 1, target: el, clientX: x, clientY: 300 });
+      el.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [mk(a)], changedTouches: [mk(a)] }));
+      el.dispatchEvent(new TouchEvent("touchmove", { bubbles: true, touches: [mk((a + b) / 2)], changedTouches: [mk((a + b) / 2)] }));
+      el.dispatchEvent(new TouchEvent("touchmove", { bubbles: true, touches: [mk(b)], changedTouches: [mk(b)] }));
+      el.dispatchEvent(new TouchEvent("touchend", { bubbles: true, touches: [], changedTouches: [mk(b)] }));
+    }, { a: from, b: to });
+    await swipe(300, 100);
+    await expect(viewer.getByText(/^2 \/ 3$/)).toBeVisible();
+    await swipe(100, 300);
+    await expect(viewer.getByText(/^1 \/ 3$/)).toBeVisible();
+    // 세로로 미는 건 넘기기가 아니다 (아래 정보 칸 스크롤)
+    await page.evaluate(() => {
+      const el = document.querySelector('[aria-label="사진 상세"] .overflow-hidden') as HTMLElement;
+      const mk = (x: number, y: number) => new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+      el.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [mk(200, 100)], changedTouches: [mk(200, 100)] }));
+      el.dispatchEvent(new TouchEvent("touchmove", { bubbles: true, touches: [mk(190, 300)], changedTouches: [mk(190, 300)] }));
+      el.dispatchEvent(new TouchEvent("touchend", { bubbles: true, touches: [], changedTouches: [mk(120, 400)] }));
+    });
+    await expect(viewer.getByText(/^1 \/ 3$/)).toBeVisible();
+    // 사진은 한 장만 읽힌다 (썸네일 밑판은 화면낭독기에 숨김)
+    await expect(viewer.getByRole("img")).toHaveCount(1);
+  });
+});
