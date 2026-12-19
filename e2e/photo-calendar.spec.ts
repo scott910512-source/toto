@@ -17,13 +17,14 @@ const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 const daysAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
 
 test.describe("날짜별 사진", () => {
-  test("1) 갤러리 카드마다 그날 나이가 붙는다 (생후 N일)", async ({ page }) => {
+  test("1) 날짜 제목마다 그날 나이가 붙고, 카드에는 사진만 (나이 태그 없음)", async ({ page }) => {
     // 10일 전에 태어남 → 오늘 사진은 생후 10일, 어제 사진은 생후 9일
     await open(page, { role: "admin", birthDate: ymd(daysAgo(10)), photos: 3, privatePhotos: 0 }, "#/gallery");
-    const tags = page.locator(".photo-age");
-    await expect(tags).toHaveCount(3);
-    await expect(tags.nth(0)).toHaveText("생후 10일");
-    await expect(tags.nth(1)).toHaveText("생후 9일");
+    const heads = page.locator(".day-head");
+    await expect(heads).toHaveCount(3);
+    await expect(heads.nth(0)).toContainText("생후 10일");
+    await expect(heads.nth(1)).toContainText("생후 9일");
+    await expect(page.locator(".photo-card .photo-age")).toHaveCount(0);
   });
 
   test("2) 날짜별 버튼을 누르면 달력이 뜨고, 오늘 칸을 누르면 그날 사진이 펼쳐진다", async ({ page }) => {
@@ -70,7 +71,7 @@ test.describe("날짜별 사진", () => {
 
   test("5) 출생 전 사진은 D- 로, 아기 정보가 없으면 태그가 없다", async ({ page }) => {
     await open(page, { role: "admin", dueDate: ymd(daysAgo(-20)), birthDate: "", photos: 1, privatePhotos: 0 }, "#/gallery");
-    await expect(page.locator(".photo-age").first()).toHaveText("D-20");
+    await expect(page.locator(".day-head").first()).toContainText("D-20");
   });
 });
 
@@ -78,7 +79,7 @@ test.describe("촬영 시각 수정", () => {
   test("9) 올린 뒤에도 촬영 시각을 고치면 생후 N일과 달력 칸이 따라간다", async ({ page }) => {
     // 10일 전 출생, 오늘 사진 1장(생후 10일) → 촬영 시각을 7일 전으로 고친다 → 생후 3일
     await open(page, { role: "admin", birthDate: ymd(daysAgo(10)), photos: 1, privatePhotos: 0 }, "#/gallery");
-    await expect(page.locator(".photo-age").first()).toHaveText("생후 10일");
+    await expect(page.locator(".day-head").first()).toContainText("생후 10일");
     await page.locator(".photo-grid img").first().click();
     const dlg = page.getByRole("dialog", { name: "사진 상세" });
     await dlg.getByRole("button", { name: "✏️ 수정" }).click();

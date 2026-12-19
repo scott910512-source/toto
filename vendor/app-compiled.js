@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v63";
+const APP_VERSION = "v64";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -515,8 +515,9 @@ const signOutApp = async () => {
   purgeLegacyCredentials();
   photoStore.clearSignedUrlCache(); // 다음 사람에게 남의 사진이 보이지 않게
   // 서비스워커가 담아 둔 썸네일·미리보기도 지운다 (sw.js THUMBS)
+  // 로그아웃을 기다리게 하지 않는다 — 지우기는 뒤에서 끝난다
   try {
-    if (window.caches) await caches.delete("toto-thumbs-v1");
+    if (window.caches) caches.delete("toto-thumbs-v1").catch(() => {});
   } catch (e) {/* 무시 */}
   store.resetFamilyId(); // 다음 사람이 남의 가족 폴더에 올리지 않게
   return sb.auth.signOut();
@@ -6811,6 +6812,28 @@ const useMySaved = uid => {
     });
     return () => unsub();
   }, [uid]);
+  /* saved_photos 는 실시간 알림 대상이 아니라, 누른 즉시 화면에 반영한다 (toggleSave 가 알린다) */
+  useEffect(() => {
+    const on = e => {
+      const {
+        id,
+        saved: isOn
+      } = e.detail || {};
+      if (!id) return;
+      setSaved(prev => {
+        const n = new Set(prev);
+        isOn ? n.add(id) : n.delete(id);
+        return n;
+      });
+      setDocs(prev => isOn ? [{
+        id,
+        photoRef: id,
+        savedAt: new Date()
+      }, ...prev.filter(d => d.id !== id)] : prev.filter(d => d.id !== id));
+    };
+    window.addEventListener("toto-saved", on);
+    return () => window.removeEventListener("toto-saved", on);
+  }, []);
   return {
     saved,
     docs
@@ -6828,21 +6851,31 @@ const toggleLike = async (photo, uid) => {
   });
   if (error) throw error;
 };
-const toggleSave = async (photo, uid) => {
+
+/* 즐겨찾기 넣기/빼기 — 내 계정(saved_photos)에만. 지금 상태는 화면이 이미 안다(useMySaved).
+   예전엔 ref.get() 으로 물었는데 Supabase 쪽엔 get 이 없어 조용히 실패하고 있었다. */
+const toggleSave = async (photo, uid, isSaved) => {
   const ref = COL.users().doc(uid).collection("savedPhotos").doc(photo.id);
-  const snap = await ref.get();
-  if (snap.exists) await ref.delete();else await ref.set({
+  if (isSaved) await ref.delete();else await ref.set({
     savedAt: TS(),
     photoRef: photo.id,
     url: photo.url,
     caption: photo.caption || "",
     category: photo.category
   });
+  window.dispatchEvent(new CustomEvent("toto-saved", {
+    detail: {
+      id: photo.id,
+      saved: !isSaved
+    }
+  }));
 };
 
 /* ========================================================================
    20. 사진 카드 + 갤러리
    ======================================================================== */
+/* 갤러리 카드 — 사진만 깔끔하게. 날짜·생후 N일은 위 날짜 제목에, 올린 사람·좋아요는
+   사진을 열면 보인다. 카드에는 내 즐겨찾기(⭐, 로그인한 사람마다 따로) 하나만. */
 const PhotoCard = ({
   photo,
   saved,
@@ -6851,22 +6884,15 @@ const PhotoCard = ({
   picked
 }) => {
   const picking = picked !== undefined; // 가리기 모드: 누르면 열지 않고 고른다
-  const liked = isLikedBy(photo, uid);
-  const baby = useBaby();
-  // 쑥쑥찰칵처럼 사진마다 그날 나이가 붙는다 — "생후 12일"
-  const age = ageTag(baby, photo.takenAt || photo.createdAt);
+  const toast = useToast();
   const video = AL.isVideo(photo);
+  const hidden = isPrivate(photo) ? "🔒" : photo.vis === "parents" ? "👪" : null;
   return /*#__PURE__*/React.createElement("div", {
-    className: "relative group"
-  }, isPrivate(photo) && /*#__PURE__*/React.createElement("span", {
-    className: "absolute top-1 left-1 z-10 text-[12px] bg-black/55 text-white rounded-full px-1.5 py-0.5",
-    title: "\uB098\uB9CC\uBCF4\uAE30"
-  }, "\uD83D\uDD12"), age && /*#__PURE__*/React.createElement("span", {
-    className: "photo-age absolute top-1 right-1 z-10 text-[12px] bg-black/50 text-white rounded-full px-1.5 py-0.5 pointer-events-none"
-  }, age), photo.vis === "parents" && /*#__PURE__*/React.createElement("span", {
-    className: "absolute top-1 left-1 z-10 text-[12px] bg-black/55 text-white rounded-full px-1.5 py-0.5",
-    title: "\uBD80\uBAA8\uB9CC"
-  }, "\uD83D\uDC6A"), /*#__PURE__*/React.createElement("button", {
+    className: "photo-card relative group"
+  }, hidden && /*#__PURE__*/React.createElement("span", {
+    className: "absolute top-1 left-1 z-10 text-[12px] bg-black/45 text-white rounded-full px-1 py-0.5 pointer-events-none",
+    title: hidden === "🔒" ? "나만보기" : "부모만"
+  }, hidden), /*#__PURE__*/React.createElement("button", {
     onClick: onOpen,
     className: `block w-full relative${picked ? " ring-4 ring-rose-400 rounded-xl" : ""}`,
     "aria-pressed": picking ? !!picked : undefined,
@@ -6886,28 +6912,21 @@ const PhotoCard = ({
     className: "video-badge absolute inset-0 flex items-center justify-center pointer-events-none",
     "aria-hidden": "true"
   }, /*#__PURE__*/React.createElement("span", {
-    className: "w-11 h-11 rounded-full bg-black/45 text-white text-lg flex items-center justify-center"
+    className: "w-10 h-10 rounded-full bg-black/40 text-white text-base flex items-center justify-center"
   }, "\u25B6")), video && photo.durationSec != null && /*#__PURE__*/React.createElement("span", {
-    className: "video-len absolute bottom-9 right-1 text-[12px] bg-black/60 text-white rounded-full px-1.5 tabular-nums"
-  }, AL.fmtDuration(photo.durationSec))), /*#__PURE__*/React.createElement("div", {
-    className: "absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/60 to-transparent rounded-b-xl p-2 flex items-end justify-between"
+    className: "video-len absolute bottom-1 left-1 text-[12px] bg-black/55 text-white rounded-full px-1.5 tabular-nums"
+  }, AL.fmtDuration(photo.durationSec))), !picking &&
+  /*#__PURE__*/
+  /* 겉보기는 작게, 누르는 자리는 44px */
+  React.createElement("button", {
+    onClick: () => toggleSave(photo, uid, !!saved).catch(() => toast("즐겨찾기를 저장하지 못했어요. 다시 눌러 주세요.", "error")),
+    "aria-pressed": !!saved,
+    "aria-label": saved ? "즐겨찾기 빼기" : "즐겨찾기",
+    className: "fav-btn absolute bottom-0 right-0 z-10 w-11 h-11 flex items-end justify-end p-1.5"
   }, /*#__PURE__*/React.createElement("span", {
-    className: "text-[12px] text-white/90 truncate"
-  }, photo.uploaderName), /*#__PURE__*/React.createElement("div", {
-    className: "flex items-center gap-2"
-  }, /*#__PURE__*/React.createElement("button", {
-    onClick: () => toggleLike(photo, uid),
-    "aria-label": liked ? "좋아요 취소" : "좋아요",
-    className: "text-sm flex items-center justify-center gap-0.5 text-white min-w-[44px] min-h-[44px] -m-2.5 p-2.5"
-  }, /*#__PURE__*/React.createElement("span", {
-    "aria-hidden": "true"
-  }, liked ? "❤️" : "🤍"), /*#__PURE__*/React.createElement("span", {
-    className: "text-[12px]"
-  }, likeCountOf(photo))), /*#__PURE__*/React.createElement("button", {
-    onClick: () => toggleSave(photo, uid),
-    "aria-label": saved ? "저장 취소" : "저장",
-    className: "text-base text-white flex items-center justify-center min-w-[44px] min-h-[44px] -m-2.5 p-2.5"
-  }, saved ? "🔖" : "🏷️"))));
+    "aria-hidden": "true",
+    className: `text-xl leading-none ${saved ? "drop-shadow" : "text-white [text-shadow:0_1px_3px_rgba(0,0,0,.7)]"}`
+  }, saved ? "⭐" : "☆")));
 };
 
 // 사진 컬렉션 실시간 구독 (갤러리/슬라이드쇼 공용)
@@ -7319,6 +7338,7 @@ const Gallery = ({
   const [detail, setDetail] = useState(null); // index
   const [showSlide, setShowSlide] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false); // 📦 저장 용량 (관리자·부모)
+  const [favOnly, setFavOnly] = useState(false); // ⭐ 내 즐겨찾기만
   const [grouped, setGrouped] = useState(false); // 월별 묶어보기
   const [filterOpen, setFilterOpen] = useState(false); // 조건은 접어둔다
   const [albumView, setAlbumView] = useState(false); // 앨범 목록 보기
@@ -7398,6 +7418,7 @@ const Gallery = ({
     l = AL.filterByKind(l, kind);
     if (isAdmin && uploader !== "all") l = l.filter(p => p.uploadedBy === uploader);
     if (album !== undefined) l = l.filter(p => album ? p.albumId === album.id : !p.albumId);
+    if (favOnly) l = l.filter(p => saved.has(p.id));
     const kw = q.trim().toLowerCase();
     if (kw) {
       l = l.filter(p => (p.caption || "").toLowerCase().includes(kw) || (p.place || "").toLowerCase().includes(kw) || (p.uploaderName || "").toLowerCase().includes(kw) || (p.people || []).some(n => (n || "").toLowerCase().includes(kw)) || (p.tags || []).some(t => (t || "").toLowerCase().includes(kw)));
@@ -7413,7 +7434,7 @@ const Gallery = ({
     });
     if (sort === "likes") l = [...l].sort((a, b) => likeCountOf(b) - likeCountOf(a));else l = [...l].sort((a, b) => toDate(b.takenAt || b.createdAt) - toDate(a.takenAt || a.createdAt));
     return l;
-  }, [photos, cat, sort, q, from, to, uploader, isAdmin, parent, user.uid, album, kind]);
+  }, [photos, cat, sort, q, from, to, uploader, isAdmin, parent, user.uid, album, kind, favOnly, saved]);
   const cats = [{
     v: "all",
     l: "전체"
@@ -7485,6 +7506,11 @@ const Gallery = ({
     "aria-pressed": calView,
     className: `flex-1 min-h-[44px] rounded-xl text-sm font-medium border ${calView ? "bg-teal-500 border-teal-500 text-white" : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`
   }, "\uD83D\uDCC5 \uB0A0\uC9DC\uBCC4"), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setFavOnly(v => !v),
+    "aria-pressed": favOnly,
+    "aria-label": "\uC990\uACA8\uCC3E\uAE30\uB9CC \uBCF4\uAE30",
+    className: `shrink-0 w-12 min-h-[44px] rounded-xl text-base border ${favOnly ? "bg-amber-400 border-amber-400 text-white" : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`
+  }, "\u2B50"), /*#__PURE__*/React.createElement("button", {
     onClick: () => setShowSlide(true),
     "aria-label": "\uC2AC\uB77C\uC774\uB4DC\uC1FC \uC2DC\uC791",
     className: "flex-1 min-h-[44px] rounded-xl bg-violet-400 text-white text-sm font-medium"
@@ -7507,15 +7533,18 @@ const Gallery = ({
     "aria-selected": kind === o.v,
     onClick: () => setKind(o.v),
     className: `min-h-[44px] rounded-lg text-sm font-medium ${kind === o.v ? "bg-white dark:bg-slate-800 text-teal-600 shadow-sm" : "text-slate-500 dark:text-slate-300"}`
-  }, o.l))), parent && !calView && /*#__PURE__*/React.createElement("button", {
+  }, o.l))), parent && !calView && /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2"
+  }, /*#__PURE__*/React.createElement("button", {
     onClick: () => setUsageOpen(true),
     "aria-label": "\uC800\uC7A5 \uC6A9\uB7C9 \uBCF4\uAE30",
-    className: "w-full min-h-[44px] rounded-xl text-sm font-medium border bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-  }, "\uD83D\uDCE6 \uC800\uC7A5 \uC6A9\uB7C9 \uBCF4\uAE30"), isAdmin && !calView && /*#__PURE__*/React.createElement("button", {
+    className: "flex-1 min-h-[44px] rounded-xl text-sm font-medium border bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+  }, "\uD83D\uDCE6 \uC800\uC7A5 \uC6A9\uB7C9"), isAdmin && /*#__PURE__*/React.createElement("button", {
     onClick: () => hideMode ? endHide() : setHideMode(true),
     "aria-pressed": hideMode,
-    className: `w-full min-h-[44px] rounded-xl text-sm font-medium border ${hideMode ? "bg-rose-500 border-rose-500 text-white" : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`
-  }, hideMode ? "🙈 가리기 끝내기" : "🙈 사진 가리기 (가족·관람자에게 숨기기)"), hideMode && /*#__PURE__*/React.createElement("div", {
+    "aria-label": hideMode ? "가리기 끝내기" : "사진 가리기 (가족·관람자에게 숨기기)",
+    className: `flex-1 min-h-[44px] rounded-xl text-sm font-medium border ${hideMode ? "bg-rose-500 border-rose-500 text-white" : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`
+  }, hideMode ? "🙈 가리기 끝" : "🙈 사진 가리기")), hideMode && /*#__PURE__*/React.createElement("div", {
     className: "hide-bar sticky top-2 z-20 rounded-2xl bg-rose-50 dark:bg-slate-800 border border-rose-200 dark:border-rose-900 p-3 space-y-2 shadow-sm",
     role: "region",
     "aria-label": "\uC0AC\uC9C4 \uAC00\uB9AC\uAE30"
@@ -7598,7 +7627,7 @@ const Gallery = ({
     className: "w-full py-2.5 rounded-xl text-sm text-slate-500 dark:text-slate-300"
   }, "\uC870\uAC74 \uBAA8\uB450 \uC9C0\uC6B0\uAE30")), calView ? null : !photos ? /*#__PURE__*/React.createElement(Spinner, null) : list.length === 0 ? /*#__PURE__*/React.createElement(Card, {
     className: "p-8 text-center text-sm text-slate-400"
-  }, q || from || to ? "검색 결과가 없어요." : /*#__PURE__*/React.createElement(React.Fragment, null, "\uC544\uC9C1 \uC0AC\uC9C4\uC774 \uC5C6\uC5B4\uC694.", /*#__PURE__*/React.createElement("br", null), canUpload ? "아래 + 버튼으로 추가해보세요." : "가족이 올린 사진이 여기에 보여요.")) : /*#__PURE__*/React.createElement(React.Fragment, null, grouped ? (() => {
+  }, favOnly ? /*#__PURE__*/React.createElement(React.Fragment, null, "\uC990\uACA8\uCC3E\uAE30\uD55C \uC0AC\uC9C4\uC774 \uC5C6\uC5B4\uC694.", /*#__PURE__*/React.createElement("br", null), "\uC0AC\uC9C4 \uC624\uB978\uCABD \uC544\uB798 \u2606 \uB97C \uB204\uB974\uBA74 \uC5EC\uAE30 \uBAA8\uC5EC\uC694.") : q || from || to ? "검색 결과가 없어요." : /*#__PURE__*/React.createElement(React.Fragment, null, "\uC544\uC9C1 \uC0AC\uC9C4\uC774 \uC5C6\uC5B4\uC694.", /*#__PURE__*/React.createElement("br", null), canUpload ? "아래 + 버튼으로 추가해보세요." : "가족이 올린 사진이 여기에 보여요.")) : /*#__PURE__*/React.createElement(React.Fragment, null, grouped ? (() => {
     const g = [];
     let cur = null;
     list.forEach((p, i) => {
@@ -8572,11 +8601,13 @@ const PhotoDetail = ({
   }, isLikedBy(p, uid) ? "❤️" : "🤍"), /*#__PURE__*/React.createElement("span", {
     className: "text-sm text-slate-500"
   }, likeCountOf(p))), /*#__PURE__*/React.createElement("button", {
-    onClick: () => toggleSave(p, uid),
-    "aria-label": "\uC800\uC7A5",
-    className: "text-lg",
+    onClick: () => toggleSave(p, uid, saved.has(p.id)).catch(() => {}),
+    "aria-pressed": saved.has(p.id),
+    "aria-label": saved.has(p.id) ? "즐겨찾기 빼기" : "즐겨찾기",
+    className: "text-lg"
+  }, /*#__PURE__*/React.createElement("span", {
     "aria-hidden": "true"
-  }, saved.has(p.id) ? "🔖" : "🏷️"))), p.caption && /*#__PURE__*/React.createElement("p", {
+  }, saved.has(p.id) ? "⭐" : "☆")))), p.caption && /*#__PURE__*/React.createElement("p", {
     className: "photo-memo text-sm text-slate-600 dark:text-slate-300"
   }, p.caption), p.tags && p.tags.length > 0 && /*#__PURE__*/React.createElement("div", {
     className: "photo-tags flex flex-wrap gap-1.5"

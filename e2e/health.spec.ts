@@ -48,8 +48,7 @@ test("3) 로그인 만료는 '다시 시도' 대신 로그아웃을 준다", asy
   await expect(banner(page)).toContainText("로그인이 만료됐어요");
   await expect(banner(page).getByRole("button", { name: "다시 시도" })).toHaveCount(0);
   await banner(page).getByRole("button", { name: "로그아웃" }).click();
-  const calls = await page.evaluate(() => (window as any).__E2E.calls.map((c: any) => c.op));
-  expect(calls).toContain("signOut");
+  await expect.poll(() => page.evaluate(() => (window as any).__E2E.calls.map((c: any) => c.op))).toContain("signOut");
 });
 
 test("4) 오프라인이면 그렇게 말하고, 연결되면 스스로 다시 불러온다", async ({ page }) => {
