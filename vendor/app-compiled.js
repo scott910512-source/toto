@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v58";
+const APP_VERSION = "v59";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -10106,7 +10106,7 @@ const Settings = ({
       toast("본인 계정은 여기서 삭제할 수 없어요.", "error");
       return;
     }
-    if (!(await confirm(`'${u.name}' (${u.email}) 계정을 삭제할까요?\n앱 목록에서 제거됩니다. (로그인 자체는 Firebase 콘솔에서 삭제)`, {
+    if (!(await confirm(`'${u.name}' (${u.email}) 계정을 삭제할까요?\n앱 목록에서 제거됩니다. (로그인 계정 자체는 Supabase 대시보드 → Authentication → Users 에서 삭제)`, {
       ok: "삭제"
     }))) return;
     try {
@@ -10588,7 +10588,7 @@ const Settings = ({
     }, "\uD83D\uDDD1\uFE0F \uC0AD\uC81C"))));
   })), /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400 leading-relaxed"
-  }, "\u203B \uACC4\uC815 ", /*#__PURE__*/React.createElement("b", null, "\uC644\uC804 \uC0AD\uC81C"), "\uC640 Auth ", /*#__PURE__*/React.createElement("b", null, "disabled"), " \uCC98\uB9AC\uB294 \uBCF4\uC548\uC0C1 \uD074\uB77C\uC774\uC5B8\uD2B8 SDK\uC5D0\uC11C \uBD88\uAC00\uD569\uB2C8\uB2E4. \uC2E4\uC81C \uBE44\uD65C\uC131\uD654/\uC0AD\uC81C\uB294 Firebase \uCF58\uC194 \uB610\uB294 Admin SDK(\uC11C\uBC84)\uC5D0\uC11C \uC218\uD589\uD558\uC138\uC694. \uC5EC\uAE30\uC11C\uB294 \uC571 \uC811\uADFC \uCC28\uB2E8\uC6A9 \uD50C\uB798\uADF8\uB9CC \uC124\uC815\uB429\uB2C8\uB2E4.")), /*#__PURE__*/React.createElement(AddAccountModal, {
+  }, "\u203B \uC5EC\uAE30\uC11C ", /*#__PURE__*/React.createElement("b", null, "\uCC28\uB2E8\xB7\uC0AD\uC81C"), "\uD558\uBA74 \uADF8 \uC0AC\uB78C\uC740 \uC571\uC5D0 \uB4E4\uC5B4\uC640\uB3C4 \uC544\uBB34\uAC83\uB3C4 \uBABB \uBD10\uC694(\uAC00\uC871 \uB370\uC774\uD130 \uC811\uADFC\uC774 \uB9C9\uD798). \uB85C\uADF8\uC778 \uACC4\uC815 \uC790\uCCB4\uAE4C\uC9C0 \uC9C0\uC6B0\uB824\uBA74 ", /*#__PURE__*/React.createElement("b", null, "Supabase \uB300\uC2DC\uBCF4\uB4DC \u2192 Authentication \u2192 Users"), "\uC5D0\uC11C \uC9C0\uC6B0\uC138\uC694. \uBCF4\uC548\uC0C1 \uC571\uC5D0\uC11C\uB294 \uBABB \uC9C0\uC6CC\uC694.")), /*#__PURE__*/React.createElement(AddAccountModal, {
     open: addOpen,
     onClose: () => setAddOpen(false)
   }), /*#__PURE__*/React.createElement(UserStatusModal, {
