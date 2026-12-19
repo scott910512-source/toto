@@ -191,7 +191,12 @@ describe("DB 수정 카드 SQL 묶기", () => {
   });
   it("복사 표시 키는 옛 숫자 그대로", () => {
     expect(sqlDoneKey({ n: 3, title: "", sql: "" })).toBe(3);
-    expect(sqlDoneKey({ n: 6, title: "", sql: "", label: "006 앨범" })).toBe("006 앨범#6");
+    expect(String(sqlDoneKey({ n: 6, title: "", sql: "", label: "006 앨범" }))).toMatch(/^006 앨범#6#/);
+  });
+  it("같은 번호라도 SQL 이 바뀌면 복사 표시가 새로 시작된다", () => {
+    const a = sqlDoneKey({ n: 6, title: "", sql: "-- old", label: "006 앨범" });
+    expect(sqlDoneKey({ n: 6, title: "", sql: "-- old", label: "006 앨범" })).toBe(a);
+    expect(sqlDoneKey({ n: 6, title: "", sql: "-- new", label: "006 앨범" })).not.toBe(a);
   });
 });
 

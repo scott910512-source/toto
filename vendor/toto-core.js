@@ -1546,7 +1546,15 @@ var TotoCoreBundle = function(exports) {
     }
     return groups;
   }
-  const sqlDoneKey = (c) => typeof c.label === "string" && c.label.trim() ? `${c.label.trim()}#${c.n}` : c.n;
+  const sqlPrint = (t) => {
+    let h = 2166136261;
+    for (let i = 0; i < t.length; i++) {
+      h ^= t.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36);
+  };
+  const sqlDoneKey = (c) => typeof c.label === "string" && c.label.trim() ? `${c.label.trim()}#${c.n}#${sqlPrint(c.sql || "")}` : c.n;
   const Album = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
     __proto__: null,
     ALBUM_ACCEPT,

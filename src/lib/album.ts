@@ -295,6 +295,14 @@ export function groupSqlChunks(chunks: unknown): SqlGroup[] {
   return groups;
 }
 
-/** 복사 표시 키 — 옛 조각은 숫자 그대로(예전 기록과 호환), label 이 있으면 "label#n" */
+/** SQL 내용이 바뀌면 키도 바뀌게 하는 짧은 지문 (FNV-1a) */
+const sqlPrint = (t: string): string => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36);
+};
+/** 복사 표시 키 — 옛 조각은 숫자 그대로(예전 기록과 호환), label 이 있으면 "label#n#지문".
+    지문이 있어야 SQL 이 새로 바뀌었을 때(006 에 9장을 더한 것처럼) 예전 ✓ 가 남아
+    "이미 했다" 고 착각하지 않는다. */
 export const sqlDoneKey = (c: SqlChunk): string | number =>
-  typeof c.label === "string" && c.label.trim() ? `${c.label.trim()}#${c.n}` : c.n;
+  typeof c.label === "string" && c.label.trim() ? `${c.label.trim()}#${c.n}#${sqlPrint(c.sql || "")}` : c.n;
