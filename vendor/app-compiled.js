@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v61";
+const APP_VERSION = "v62";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -514,6 +514,10 @@ const useIsParent = () => {
 const signOutApp = async () => {
   purgeLegacyCredentials();
   photoStore.clearSignedUrlCache(); // 다음 사람에게 남의 사진이 보이지 않게
+  // 서비스워커가 담아 둔 썸네일·미리보기도 지운다 (sw.js THUMBS)
+  try {
+    if (window.caches) await caches.delete("toto-thumbs-v1");
+  } catch (e) {/* 무시 */}
   store.resetFamilyId(); // 다음 사람이 남의 가족 폴더에 올리지 않게
   return sb.auth.signOut();
 };
@@ -7311,6 +7315,7 @@ const Gallery = ({
   const [uploader, setUploader] = useState("all"); // 관리자 업로더별 필터
   const [detail, setDetail] = useState(null); // index
   const [showSlide, setShowSlide] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false); // 📦 저장 용량 (관리자·부모)
   const [grouped, setGrouped] = useState(false); // 월별 묶어보기
   const [filterOpen, setFilterOpen] = useState(false); // 조건은 접어둔다
   const [albumView, setAlbumView] = useState(false); // 앨범 목록 보기
@@ -7499,7 +7504,11 @@ const Gallery = ({
     "aria-selected": kind === o.v,
     onClick: () => setKind(o.v),
     className: `min-h-[44px] rounded-lg text-sm font-medium ${kind === o.v ? "bg-white dark:bg-slate-800 text-teal-600 shadow-sm" : "text-slate-500 dark:text-slate-300"}`
-  }, o.l))), isAdmin && !calView && /*#__PURE__*/React.createElement("button", {
+  }, o.l))), parent && !calView && /*#__PURE__*/React.createElement("button", {
+    onClick: () => setUsageOpen(true),
+    "aria-label": "\uC800\uC7A5 \uC6A9\uB7C9 \uBCF4\uAE30",
+    className: "w-full min-h-[44px] rounded-xl text-sm font-medium border bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+  }, "\uD83D\uDCE6 \uC800\uC7A5 \uC6A9\uB7C9 \uBCF4\uAE30"), isAdmin && !calView && /*#__PURE__*/React.createElement("button", {
     onClick: () => hideMode ? endHide() : setHideMode(true),
     "aria-pressed": hideMode,
     className: `w-full min-h-[44px] rounded-xl text-sm font-medium border ${hideMode ? "bg-rose-500 border-rose-500 text-white" : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`
@@ -7667,6 +7676,9 @@ const Gallery = ({
   }), showSlide && /*#__PURE__*/React.createElement(Slideshow, {
     photos: album !== undefined ? list : photos,
     onClose: () => setShowSlide(false)
+  }), usageOpen && /*#__PURE__*/React.createElement(StorageUsageModal, {
+    open: usageOpen,
+    onClose: () => setUsageOpen(false)
   }));
 };
 
@@ -9815,6 +9827,90 @@ const DeskBackupCard = ({
     className: "w-full text-sm py-2.5"
   }, running ? "요청 중…" : "🗄️ 지금 백업"));
 };
+
+/* 📦 저장 용량 카드 — 더보기 '저장 공간' 과 사진 탭 버튼이 같이 쓴다 */
+const UsageCard = ({
+  usage
+}) => {
+  const pct = usage ? Math.min(100, usage.pct) : 0;
+  const barCls = pct >= 90 ? "bg-rose-500" : pct >= 70 ? "bg-amber-400" : "bg-teal-500";
+  return /*#__PURE__*/React.createElement(Card, {
+    className: "p-4 space-y-2 storage-usage"
+  }, /*#__PURE__*/React.createElement("h3", {
+    className: "font-bold text-slate-800 dark:text-white"
+  }, "\uD83D\uDCE6 \uC800\uC7A5 \uC6A9\uB7C9"), !usage ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400"
+  }, "\uACC4\uC0B0 \uC911\u2026") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-baseline justify-between"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "text-sm text-slate-600 dark:text-slate-300"
+  }, "Supabase (\uBB34\uB8CC 1 GB)"), /*#__PURE__*/React.createElement("span", {
+    className: `text-sm font-bold tabular-nums ${pct >= 90 ? "text-rose-500" : pct >= 70 ? "text-amber-500" : "text-teal-600 dark:text-teal-400"}`
+  }, "\uC57D ", fmtBytes(usage.supabaseBytes), " \xB7 ", usage.pct, "%")), /*#__PURE__*/React.createElement("div", {
+    className: "h-2.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden",
+    role: "progressbar",
+    "aria-valuenow": Math.round(pct),
+    "aria-valuemin": 0,
+    "aria-valuemax": 100,
+    "aria-label": "Supabase \uC800\uC7A5 \uC6A9\uB7C9"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: `h-full ${barCls} transition-all`,
+    style: {
+      width: `${pct}%`
+    }
+  })), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-500 dark:text-slate-400"
+  }, "\uC0AC\uC9C4 ", usage.photos, "\uC7A5", usage.onDesk ? ` (원본이 데스크탑에 ${usage.onDesk}장 · ${fmtBytes(usage.deskBytes)})` : "", " \xB7 \uC9C0\uAE08 \uBC29\uC2DD\uC774\uBA74 \uC57D ", /*#__PURE__*/React.createElement("b", null, usage.roomPhotos.toLocaleString(), "\uC7A5"), " \uB354 \uC62C\uB9B4 \uC218 \uC788\uC5B4\uC694"), pct >= 80 && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-amber-600 dark:text-amber-400"
+  }, "\uAC70\uC758 \uCC3C\uC5B4\uC694. \uC544\uB798 \uB370\uC2A4\uD06C\uD0D1 \uC800\uC7A5\uC18C\uB97C \uCF1C\uACE0 \uC6D0\uBCF8\uC744 \uC62E\uAE30\uBA74 \uACF5\uAC04\uC774 \uD06C\uAC8C \uBE44\uC5B4\uC694."), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uCD94\uC815\uCE58\uC608\uC694 (\uC6D0\uBCF8 \uD06C\uAE30 + \uC7A5\uB2F9 \uBBF8\uB9AC\uBCF4\uAE30 0.45 MB). \uC815\uD655\uD55C \uAC12\uC740 Supabase \uB300\uC2DC\uBCF4\uB4DC \u2192 Settings \u2192 Usage.")));
+};
+
+/* 사진 탭의 '저장 용량' 버튼으로 여는 창 (관리자·부모) */
+const StorageUsageModal = ({
+  open,
+  onClose
+}) => {
+  const desk = useDesk();
+  const {
+    isAdmin
+  } = useAuth();
+  const [rows, setRows] = useState(null);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setRows(null);
+    COL.photos().limit(5000).get().then(sn => {
+      if (alive) setRows(sn.docs.map(d => ({
+        id: d.id,
+        ...d.data()
+      })));
+    }).catch(() => {
+      if (alive) setRows([]);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [open]);
+  const usage = rows ? estimateUsage(rows, desk.enabled) : null;
+  return /*#__PURE__*/React.createElement(Modal, {
+    open: open,
+    onClose: onClose,
+    title: "\uD83D\uDCE6 \uC800\uC7A5 \uC6A9\uB7C9"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "space-y-3"
+  }, /*#__PURE__*/React.createElement(UsageCard, {
+    usage: usage
+  }), isAdmin && /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "w-full text-sm",
+    onClick: () => {
+      onClose();
+      location.hash = "#/more/storage";
+    }
+  }, "\uB370\uC2A4\uD06C\uD0D1 \uC800\uC7A5\uC18C \xB7 \uC6D0\uBCF8 \uC62E\uAE30\uAE30 \u203A")));
+};
 const StorageCards = () => {
   const toast = useToast();
   const confirm = useConfirm();
@@ -9958,37 +10054,9 @@ const StorageCards = () => {
     toast(`${st.ok}장 옮김${st.fail ? ` · ${st.fail}장 실패(다음에 다시)` : ""} · Supabase ${fmtBytes(st.freed)} 비움`, st.fail ? "error" : "success");
   };
   const deskOn = savedOn && desk.client;
-  return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Card, {
-    className: "p-4 space-y-2 storage-usage"
-  }, /*#__PURE__*/React.createElement("h3", {
-    className: "font-bold text-slate-800 dark:text-white"
-  }, "\uD83D\uDCE6 \uC800\uC7A5 \uC6A9\uB7C9"), !usage ? /*#__PURE__*/React.createElement("p", {
-    className: "text-sm text-slate-400"
-  }, "\uACC4\uC0B0 \uC911\u2026") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
-    className: "flex items-baseline justify-between"
-  }, /*#__PURE__*/React.createElement("span", {
-    className: "text-sm text-slate-600 dark:text-slate-300"
-  }, "Supabase (\uBB34\uB8CC 1 GB)"), /*#__PURE__*/React.createElement("span", {
-    className: `text-sm font-bold tabular-nums ${pct >= 90 ? "text-rose-500" : pct >= 70 ? "text-amber-500" : "text-teal-600 dark:text-teal-400"}`
-  }, "\uC57D ", fmtBytes(usage.supabaseBytes), " \xB7 ", usage.pct, "%")), /*#__PURE__*/React.createElement("div", {
-    className: "h-2.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden",
-    role: "progressbar",
-    "aria-valuenow": Math.round(pct),
-    "aria-valuemin": 0,
-    "aria-valuemax": 100,
-    "aria-label": "Supabase \uC800\uC7A5 \uC6A9\uB7C9"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: `h-full ${barCls} transition-all`,
-    style: {
-      width: `${pct}%`
-    }
-  })), /*#__PURE__*/React.createElement("p", {
-    className: "text-[12px] text-slate-500 dark:text-slate-400"
-  }, "\uC0AC\uC9C4 ", usage.photos, "\uC7A5", usage.onDesk ? ` (원본이 데스크탑에 ${usage.onDesk}장 · ${fmtBytes(usage.deskBytes)})` : "", " \xB7 \uC9C0\uAE08 \uBC29\uC2DD\uC774\uBA74 \uC57D ", /*#__PURE__*/React.createElement("b", null, usage.roomPhotos.toLocaleString(), "\uC7A5"), " \uB354 \uC62C\uB9B4 \uC218 \uC788\uC5B4\uC694"), pct >= 80 && /*#__PURE__*/React.createElement("p", {
-    className: "text-[12px] text-amber-600 dark:text-amber-400"
-  }, "\uAC70\uC758 \uCC3C\uC5B4\uC694. \uC544\uB798 \uB370\uC2A4\uD06C\uD0D1 \uC800\uC7A5\uC18C\uB97C \uCF1C\uACE0 \uC6D0\uBCF8\uC744 \uC62E\uAE30\uBA74 \uACF5\uAC04\uC774 \uD06C\uAC8C \uBE44\uC5B4\uC694."), /*#__PURE__*/React.createElement("p", {
-    className: "text-[12px] text-slate-400"
-  }, "\uCD94\uC815\uCE58\uC608\uC694 (\uC6D0\uBCF8 \uD06C\uAE30 + \uC7A5\uB2F9 \uBBF8\uB9AC\uBCF4\uAE30 0.45 MB). \uC815\uD655\uD55C \uAC12\uC740 Supabase \uB300\uC2DC\uBCF4\uB4DC \u2192 Settings \u2192 Usage."))), /*#__PURE__*/React.createElement(Card, {
+  return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(UsageCard, {
+    usage: usage
+  }), /*#__PURE__*/React.createElement(Card, {
     className: "p-4 space-y-3 storage-desk"
   }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h3", {
     className: "font-bold text-slate-800 dark:text-white"

@@ -5,11 +5,14 @@
      화면 이동(navigate)  : 네트워크 우선 → 실패하면 캐시된 앱 화면
      JS/CSS/이미지/폰트   : 캐시 우선 + 뒤에서 갱신 (없으면 그냥 네트워크 오류)
      Supabase(인증·사진)  : 캐시 금지 — 기기에 토큰·가족 사진이 남지 않도록
+       단, 썸네일(_t.jpg)·미리보기(_p.jpg)만은 예외 — 같은 사진을 볼 때마다 다시
+       받으면 Supabase 전송량(무료 5GB/월)이 금방 찬다. 주소의 토큰은 매번 바뀌므로
+       토큰을 뗀 경로로 담는다. 원본은 담지 않는다. 로그아웃하면 통째로 지운다.
 
    ⚠️ 정적 파일 요청에 앱 화면(app.html)을 돌려주지 않는다.
       예전에는 .js 가 실패하면 HTML 이 돌아와서 앱이 이상하게 깨졌다.
    배포할 때 CACHE 버전을 올리면 이전 캐시가 정리된다. */
-const CACHE = "toto-v61";
+const CACHE = "toto-v62";
 
 /* app.html 이 vendor/*.js?v=NN 으로 부르므로, 미리 담을 때도 같은 주소를
    써야 한다. 주소가 다르면 오프라인에서 못 찾는다.
@@ -31,6 +34,36 @@ const SHELL = [
   "./icon-512.png",
   "./apple-touch-icon.png",
 ];
+
+/* 썸네일 캐시 — 앱 버전이 바뀌어도 남긴다 (activate 가 지우지 않게 이름을 따로) */
+const THUMBS = "toto-thumbs-v1";
+const THUMBS_MAX = 1500;            // 썸네일 20KB·미리보기 200KB 안팎 → 넉넉히 잡아도 수백 MB 를 넘지 않게
+const THUMB_RE = /^\/storage\/v1\/object\/sign\/family-media\/.+_[tp]\.jpg$/;
+const isThumb = (u) => /\.supabase\.(co|in)$/.test(u.hostname) && THUMB_RE.test(u.pathname);
+
+async function thumbFirst(req) {
+  const u = new URL(req.url);
+  const key = u.origin + u.pathname;          // ?token= 은 뗀다
+  const c = await caches.open(THUMBS);
+  const hit = await c.match(key);
+  if (hit) return hit;
+  // <img> 는 no-cors(불투명 응답)라 담으면 용량이 부풀고 상태도 모른다 → cors 로 다시 받는다
+  const res = await fetch(req.url, { mode: "cors", credentials: "omit" });
+  if (res.status === 200) {
+    await c.put(key, res.clone());
+    trimThumbs(c);
+  }
+  return res;
+}
+let trimming = false;
+async function trimThumbs(c) {
+  if (trimming) return;
+  trimming = true;
+  try {
+    const keys = await c.keys();              // 넣은 순서 — 오래된 것부터 지운다
+    for (let i = 0; i < keys.length - THUMBS_MAX; i++) await c.delete(keys[i]);
+  } finally { trimming = false; }
+}
 
 /* 캐시하면 안 되는 요청 — 인증 토큰과 가족 사진 signed URL */
 const BYPASS = /supabase\.co|supabase\.in|identitytoolkit|securetoken|google-analytics|googletagmanager/;
@@ -77,7 +110,7 @@ self.addEventListener("install", (e) => {
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== THUMBS).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -92,6 +125,10 @@ const cacheable = (res) => res && res.status === 200 && (res.type === "basic" ||
 
 self.addEventListener("fetch", (e) => {
   const req = e.request;
+  if (req.method === "GET" && !req.headers.has("authorization") && isThumb(new URL(req.url))) {
+    e.respondWith(thumbFirst(req).catch(() => fetch(req)));
+    return;
+  }
   if (req.method !== "GET" || BYPASS.test(req.url)) return;
   // 화면 이동이 아닌데 허용 목록 밖이면 서비스워커가 손대지 않는다 (브라우저가 직접 받음)
   if (req.mode !== "navigate" && !mayCache(req)) return;
