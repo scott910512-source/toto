@@ -131,4 +131,25 @@ describe("handle — 권한과 흐름", () => {
     expect(opt.headers.get("Access-Control-Allow-Origin")).toBeNull();
     expect((await handle(new Request("https://fn.test"), ENV, fakeWorld().fetchFn, NOW)).status).toBe(405);
   });
+  it("기본 모델은 gemini-3.5-flash-lite, 생각 끄기를 거절하면 설정 없이 다시 부른다", async () => {
+    const w = fakeWorld();
+    let n = 0;
+    const f = async (url: string, init?: RequestInit) => {
+      if (url.includes("generativelanguage")) {
+        n++;
+        expect(url).toContain("/models/gemini-3.5-flash-lite:generateContent");
+        const body = JSON.parse(String(init!.body));
+        if (body.generationConfig.thinkingConfig) return new Response(JSON.stringify({ error: { message: "Thinking budget is not supported" } }), { status: 400 });
+      }
+      return w.fetchFn(url, init);
+    };
+    const r = await handle(post({ letterId: "L1" }), ENV, f, NOW);
+    expect(r.status).toBe(200);
+    expect(n).toBe(2);
+  });
+  it("GEMINI_MODEL 비밀값으로 모델을 바꾼다 (앞의 models/·공백은 걷어낸다)", async () => {
+    const w = fakeWorld();
+    await handle(post({ letterId: "L1" }), { ...ENV, GEMINI_MODEL: " models/gemini-9-test " }, w.fetchFn, NOW);
+    expect(w.calls.find((c) => c.url.includes("generativelanguage"))!.url).toContain("/models/gemini-9-test:generateContent");
+  });
 });

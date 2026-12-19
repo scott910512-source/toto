@@ -52,6 +52,9 @@ const todayKst = (now: Date): number => {
   return Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate());
 };
 
+/** 기본 Gemini 모델 (비밀값 GEMINI_MODEL 로 바꿀 수 있다) */
+export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+
 export function babyStage(baby: BabyInfo | null | undefined, now: Date = new Date()): Stage {
   const birth = ymdToUtc(baby?.birthDate || "");
   const today = todayKst(now);
@@ -212,17 +215,25 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, n
   const stage = babyStage(baby, now());
   const { system, user } = buildPrompt(babyName, stage, { title: data.title, body: data.body, writer: letter.creator_name });
 
-  const model = (env.GEMINI_MODEL || "gemini-2.5-flash").replace(/[^a-zA-Z0-9._-]/g, "");
-  const g = await fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: "user", parts: [{ text: user }] }],
-      generationConfig: { temperature: 0.9, maxOutputTokens: 256, thinkingConfig: { thinkingBudget: 0 } },
-    }),
-  });
-  const gj = (await g.json().catch(() => null)) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>; error?: { message?: string } } | null;
+  /* 구글이 옛 모델을 새 사용자에게 막는다 (2.5-flash → "no longer available").
+     기본은 GEMINI_MODEL 비밀값, 없으면 DEFAULT_MODEL. */
+  const model = (env.GEMINI_MODEL || DEFAULT_MODEL).trim().replace(/^models\//, "").replace(/[^a-zA-Z0-9._-]/g, "");
+  type GResp = { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>; error?: { message?: string } } | null;
+  const callGemini = async (thinkingOff: boolean) => {
+    const r = await fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": String(env.GEMINI_API_KEY).trim() },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: "user", parts: [{ text: user }] }],
+        generationConfig: { temperature: 0.9, maxOutputTokens: 1024, ...(thinkingOff ? { thinkingConfig: { thinkingBudget: 0 } } : {}) },
+      }),
+    });
+    return { g: r, gj: (await r.json().catch(() => null)) as GResp };
+  };
+  // 생각 끄기(빠르고 싸다)를 먼저, 모델이 그 설정을 거절하면 설정 없이 한 번 더
+  let { g, gj } = await callGemini(true);
+  if (!g.ok && g.status === 400 && /thinking/i.test(String(gj?.error?.message || ""))) ({ g, gj } = await callGemini(false));
   if (!g.ok) return json(502, { error: "gemini", message: (gj && gj.error && gj.error.message) || `Gemini 오류 (HTTP ${g.status})` }, cors);
   const text = cleanReply((gj?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join(""), babyName);
   if (!text) return json(502, { error: "gemini", message: "답장이 비어 있어요" }, cors);
