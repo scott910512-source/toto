@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v59";
+const APP_VERSION = "v60";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -4454,6 +4454,11 @@ const DIARY_SLOTS = [{
   title: "세상에 온 날",
   quote: "네가 우리에게 온 그날, 온 세상이 반짝였어 ✨"
 }, {
+  key: "cord",
+  icon: "🩹",
+  title: "탯줄 떨어진 날",
+  quote: "배꼽 도장 쾅! 이제 진짜 엄마 아빠 품 아기 💛"
+}, {
   key: "smile",
   icon: "😊",
   title: "첫 미소",
@@ -6835,8 +6840,10 @@ const PhotoCard = ({
   photo,
   saved,
   uid,
-  onOpen
+  onOpen,
+  picked
 }) => {
+  const picking = picked !== undefined; // 가리기 모드: 누르면 열지 않고 고른다
   const liked = isLikedBy(photo, uid);
   const baby = useBaby();
   // 쑥쑥찰칵처럼 사진마다 그날 나이가 붙는다 — "생후 12일"
@@ -6854,9 +6861,13 @@ const PhotoCard = ({
     title: "\uBD80\uBAA8\uB9CC"
   }, "\uD83D\uDC6A"), /*#__PURE__*/React.createElement("button", {
     onClick: onOpen,
-    className: "block w-full relative",
-    "aria-label": `${photo.uploaderName}님의 ${video ? "영상" : "사진"} 열기`
-  }, photo.thumbUrl || photo.url ? /*#__PURE__*/React.createElement("img", {
+    className: `block w-full relative${picked ? " ring-4 ring-rose-400 rounded-xl" : ""}`,
+    "aria-pressed": picking ? !!picked : undefined,
+    "aria-label": picking ? `${photo.uploaderName}님의 ${video ? "영상" : "사진"} 고르기` : `${photo.uploaderName}님의 ${video ? "영상" : "사진"} 열기`
+  }, picked && /*#__PURE__*/React.createElement("span", {
+    className: "absolute inset-0 z-10 rounded-xl bg-rose-500/30 flex items-center justify-center text-white text-3xl pointer-events-none",
+    "aria-hidden": "true"
+  }, "\u2713"), photo.thumbUrl || photo.url ? /*#__PURE__*/React.createElement("img", {
     src: photo.thumbUrl || photo.url,
     alt: photo.caption || `${photo.uploaderName}님이 올린 ${video ? "영상" : "사진"}`,
     loading: "lazy",
@@ -7307,6 +7318,47 @@ const Gallery = ({
   const {
     saved
   } = useMySaved(user.uid);
+  /* 🙈 가리기 모드 (관리자) — 여러 장을 골라 가족·관람자에게 안 보이게.
+     실제로 막는 건 DB(RLS)다: 부모만(006 적용 후) 또는 나만보기(적용 전)로 바꾼다. */
+  const toast = useToast();
+  const [hideMode, setHideMode] = useState(false);
+  const [picked, setPicked] = useState(() => new Set());
+  const [hiding, setHiding] = useState(false);
+  const togglePick = id => setPicked(s => {
+    const n = new Set(s);
+    n.has(id) ? n.delete(id) : n.add(id);
+    return n;
+  });
+  const endHide = () => {
+    setHideMode(false);
+    setPicked(new Set());
+  };
+  const applyVis = async vis => {
+    if (!picked.size) return;
+    setHiding(true);
+    let ok = 0;
+    for (const id of picked) {
+      try {
+        await COL.photos().doc(id).update({
+          vis
+        });
+        ok++;
+      } catch (e) {
+        toast(errMsg(e), "error");
+        break;
+      }
+    }
+    setHiding(false);
+    if (ok) toast(vis === "public" ? `${ok}장을 다시 가족에게 보이게 했어요.` : `${ok}장을 가렸어요. 가족·관람자에겐 안 보여요.`, "success");
+    endHide();
+  };
+  const hideVis = ready ? "parents" : "private";
+  const cardProps = (p, i) => hideMode ? {
+    picked: picked.has(p.id),
+    onOpen: () => togglePick(p.id)
+  } : {
+    onOpen: () => setDetail(i)
+  };
   const sentinel = useRef(null);
   const canMore = photos && photos.length >= lim; // 더 있을 가능성
 
@@ -7447,7 +7499,31 @@ const Gallery = ({
     "aria-selected": kind === o.v,
     onClick: () => setKind(o.v),
     className: `min-h-[44px] rounded-lg text-sm font-medium ${kind === o.v ? "bg-white dark:bg-slate-800 text-teal-600 shadow-sm" : "text-slate-500 dark:text-slate-300"}`
-  }, o.l))), calView && photos && /*#__PURE__*/React.createElement(PhotoCalendar, {
+  }, o.l))), isAdmin && !calView && /*#__PURE__*/React.createElement("button", {
+    onClick: () => hideMode ? endHide() : setHideMode(true),
+    "aria-pressed": hideMode,
+    className: `w-full min-h-[44px] rounded-xl text-sm font-medium border ${hideMode ? "bg-rose-500 border-rose-500 text-white" : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`
+  }, hideMode ? "🙈 가리기 끝내기" : "🙈 사진 가리기 (가족·관람자에게 숨기기)"), hideMode && /*#__PURE__*/React.createElement("div", {
+    className: "hide-bar sticky top-2 z-20 rounded-2xl bg-rose-50 dark:bg-slate-800 border border-rose-200 dark:border-rose-900 p-3 space-y-2 shadow-sm",
+    role: "region",
+    "aria-label": "\uC0AC\uC9C4 \uAC00\uB9AC\uAE30"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-rose-700 dark:text-rose-300"
+  }, "\uAC00\uB9B4 \uC0AC\uC9C4\uC744 \uB20C\uB7EC \uACE0\uB974\uC138\uC694 \xB7 ", /*#__PURE__*/React.createElement("b", null, picked.size, "\uC7A5"), " \uACE0\uB984", /*#__PURE__*/React.createElement("br", null), /*#__PURE__*/React.createElement("span", {
+    className: "text-[12px] text-slate-500 dark:text-slate-400"
+  }, ready ? "가리면 👪 부모만 볼 수 있어요." : "가리면 🔒 관리자와 올린 사람만 볼 수 있어요. (DB 006 적용 후엔 '부모만')")), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "danger",
+    className: "flex-1",
+    disabled: !picked.size || hiding,
+    onClick: () => applyVis(hideVis)
+  }, "\uD83D\uDE48 ", picked.size, "\uC7A5 \uAC00\uB9AC\uAE30"), /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "flex-1",
+    disabled: !picked.size || hiding,
+    onClick: () => applyVis("public")
+  }, "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67 \uB2E4\uC2DC \uBCF4\uC774\uAE30"))), calView && photos && /*#__PURE__*/React.createElement(PhotoCalendar, {
     photos: list,
     uid: user.uid,
     saved: saved,
@@ -7540,22 +7616,20 @@ const Gallery = ({
     }, grp.items.map(({
       p,
       i
-    }) => /*#__PURE__*/React.createElement(PhotoCard, {
+    }) => /*#__PURE__*/React.createElement(PhotoCard, _extends({
       key: p.id,
       photo: p,
       uid: user.uid,
-      saved: saved.has(p.id),
-      onOpen: () => setDetail(i)
-    })))));
+      saved: saved.has(p.id)
+    }, cardProps(p, i)))))));
   })() : sort === "likes" ? /*#__PURE__*/React.createElement("div", {
     className: "photo-grid grid grid-cols-3 gap-2"
-  }, list.map((p, i) => /*#__PURE__*/React.createElement(PhotoCard, {
+  }, list.map((p, i) => /*#__PURE__*/React.createElement(PhotoCard, _extends({
     key: p.id,
     photo: p,
     uid: user.uid,
-    saved: saved.has(p.id),
-    onOpen: () => setDetail(i)
-  }))) : (/* 기본: 촬영일별 묶음 — "12월 9일 (수) · 생후 1일" */
+    saved: saved.has(p.id)
+  }, cardProps(p, i))))) : (/* 기본: 촬영일별 묶음 — "12월 9일 (수) · 생후 1일" */
   daySections(list).map(sec => /*#__PURE__*/React.createElement("section", {
     key: sec.key || "none",
     className: "day-section mb-3",
@@ -7569,13 +7643,12 @@ const Gallery = ({
   }, sec.items.map(({
     p,
     i
-  }) => /*#__PURE__*/React.createElement(PhotoCard, {
+  }) => /*#__PURE__*/React.createElement(PhotoCard, _extends({
     key: p.id,
     photo: p,
     uid: user.uid,
-    saved: saved.has(p.id),
-    onOpen: () => setDetail(i)
-  })))))), /*#__PURE__*/React.createElement("div", {
+    saved: saved.has(p.id)
+  }, cardProps(p, i)))))))), /*#__PURE__*/React.createElement("div", {
     ref: sentinel,
     className: "h-8 flex items-center justify-center"
   }, canMore && /*#__PURE__*/React.createElement("span", {

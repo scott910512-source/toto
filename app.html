@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=59"></script>
+  <script src="vendor/toto-core.js?v=60"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=59"></script>
+  <script src="vendor/toto-sql.js?v=60"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=59" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=60" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -519,7 +519,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v59";
+  const APP_VERSION = "v60";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -3079,6 +3079,7 @@
   // 📖 첫돌 다이어리 슬롯 (처음 순간 + 귀여운 문구)
   const DIARY_SLOTS = [
     { key: "born", icon: "🐣", title: "세상에 온 날", quote: "네가 우리에게 온 그날, 온 세상이 반짝였어 ✨" },
+    { key: "cord", icon: "🩹", title: "탯줄 떨어진 날", quote: "배꼽 도장 쾅! 이제 진짜 엄마 아빠 품 아기 💛" },
     { key: "smile", icon: "😊", title: "첫 미소", quote: "너의 첫 미소에 온 세상이 환해졌어 ☺️" },
     { key: "neck", icon: "🙆", title: "목 가누기", quote: "혼자 고개를 든 날, 참 대견했어 💪" },
     { key: "rollover", icon: "🔄", title: "첫 뒤집기", quote: "데굴— 세상을 뒤집은 날! 🌍" },
@@ -4459,7 +4460,8 @@
   /* ========================================================================
      20. 사진 카드 + 갤러리
      ======================================================================== */
-  const PhotoCard = ({ photo, saved, uid, onOpen }) => {
+  const PhotoCard = ({ photo, saved, uid, onOpen, picked }) => {
+    const picking = picked !== undefined;   // 가리기 모드: 누르면 열지 않고 고른다
     const liked = isLikedBy(photo, uid);
     const baby = useBaby();
     // 쑥쑥찰칵처럼 사진마다 그날 나이가 붙는다 — "생후 12일"
@@ -4470,7 +4472,10 @@
         {isPrivate(photo) && <span className="absolute top-1 left-1 z-10 text-[12px] bg-black/55 text-white rounded-full px-1.5 py-0.5" title="나만보기">🔒</span>}
         {age && <span className="photo-age absolute top-1 right-1 z-10 text-[12px] bg-black/50 text-white rounded-full px-1.5 py-0.5 pointer-events-none">{age}</span>}
         {photo.vis === "parents" && <span className="absolute top-1 left-1 z-10 text-[12px] bg-black/55 text-white rounded-full px-1.5 py-0.5" title="부모만">👪</span>}
-        <button onClick={onOpen} className="block w-full relative" aria-label={`${photo.uploaderName}님의 ${video ? "영상" : "사진"} 열기`}>
+        <button onClick={onOpen} className={`block w-full relative${picked ? " ring-4 ring-rose-400 rounded-xl" : ""}`}
+          aria-pressed={picking ? !!picked : undefined}
+          aria-label={picking ? `${photo.uploaderName}님의 ${video ? "영상" : "사진"} 고르기` : `${photo.uploaderName}님의 ${video ? "영상" : "사진"} 열기`}>
+          {picked && <span className="absolute inset-0 z-10 rounded-xl bg-rose-500/30 flex items-center justify-center text-white text-3xl pointer-events-none" aria-hidden="true">✓</span>}
           {(photo.thumbUrl || photo.url)
             ? <img src={photo.thumbUrl || photo.url} alt={photo.caption || `${photo.uploaderName}님이 올린 ${video ? "영상" : "사진"}`} loading="lazy"
                 className="w-full aspect-square object-cover rounded-xl bg-slate-100 dark:bg-slate-700" />
@@ -4797,6 +4802,27 @@
     const [albumView, setAlbumView] = useState(false);   // 앨범 목록 보기
     const [album, setAlbum] = useState(undefined);       // undefined=전체, null=앨범없음, {..}=특정앨범
     const { saved } = useMySaved(user.uid);
+    /* 🙈 가리기 모드 (관리자) — 여러 장을 골라 가족·관람자에게 안 보이게.
+       실제로 막는 건 DB(RLS)다: 부모만(006 적용 후) 또는 나만보기(적용 전)로 바꾼다. */
+    const toast = useToast();
+    const [hideMode, setHideMode] = useState(false);
+    const [picked, setPicked] = useState(() => new Set());
+    const [hiding, setHiding] = useState(false);
+    const togglePick = (id) => setPicked((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+    const endHide = () => { setHideMode(false); setPicked(new Set()); };
+    const applyVis = async (vis) => {
+      if (!picked.size) return;
+      setHiding(true);
+      let ok = 0;
+      for (const id of picked) {
+        try { await COL.photos().doc(id).update({ vis }); ok++; } catch (e) { toast(errMsg(e), "error"); break; }
+      }
+      setHiding(false);
+      if (ok) toast(vis === "public" ? `${ok}장을 다시 가족에게 보이게 했어요.` : `${ok}장을 가렸어요. 가족·관람자에겐 안 보여요.`, "success");
+      endHide();
+    };
+    const hideVis = ready ? "parents" : "private";
+    const cardProps = (p, i) => hideMode ? { picked: picked.has(p.id), onOpen: () => togglePick(p.id) } : { onOpen: () => setDetail(i) };
     const sentinel = useRef(null);
     const canMore = photos && photos.length >= lim; // 더 있을 가능성
 
@@ -4913,6 +4939,29 @@
           </div>
         )}
 
+        {isAdmin && !calView && (
+          <button onClick={() => (hideMode ? endHide() : setHideMode(true))} aria-pressed={hideMode}
+            className={`w-full min-h-[44px] rounded-xl text-sm font-medium border ${hideMode
+              ? "bg-rose-500 border-rose-500 text-white"
+              : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`}>
+            {hideMode ? "🙈 가리기 끝내기" : "🙈 사진 가리기 (가족·관람자에게 숨기기)"}
+          </button>
+        )}
+        {hideMode && (
+          <div className="hide-bar sticky top-2 z-20 rounded-2xl bg-rose-50 dark:bg-slate-800 border border-rose-200 dark:border-rose-900 p-3 space-y-2 shadow-sm" role="region" aria-label="사진 가리기">
+            <p className="text-sm text-rose-700 dark:text-rose-300">
+              가릴 사진을 눌러 고르세요 · <b>{picked.size}장</b> 고름<br />
+              <span className="text-[12px] text-slate-500 dark:text-slate-400">
+                {ready ? "가리면 👪 부모만 볼 수 있어요." : "가리면 🔒 관리자와 올린 사람만 볼 수 있어요. (DB 006 적용 후엔 '부모만')"}
+              </span>
+            </p>
+            <div className="flex gap-2">
+              <Btn variant="danger" className="flex-1" disabled={!picked.size || hiding} onClick={() => applyVis(hideVis)}>🙈 {picked.size}장 가리기</Btn>
+              <Btn variant="ghost" className="flex-1" disabled={!picked.size || hiding} onClick={() => applyVis("public")}>👨‍👩‍👧 다시 보이기</Btn>
+            </div>
+          </div>
+        )}
+
         {calView && photos && (
           <PhotoCalendar photos={list} uid={user.uid} saved={saved} initialDay={sub}
             canMore={canMore} onNeedMore={() => setLim((n) => n + 60)} canUpload={canUpload} openUpload={openUpload} />
@@ -4972,7 +5021,7 @@
                   <div key={grp.key} className="mb-3">
                     <p className="text-sm font-bold text-slate-600 dark:text-slate-300 mb-1.5 px-1">{grp.key} <span className="text-xs font-normal text-slate-400">({grp.items.length})</span></p>
                     <div className="photo-grid grid grid-cols-3 gap-2">
-                      {grp.items.map(({ p, i }) => <PhotoCard key={p.id} photo={p} uid={user.uid} saved={saved.has(p.id)} onOpen={() => setDetail(i)} />)}
+                      {grp.items.map(({ p, i }) => <PhotoCard key={p.id} photo={p} uid={user.uid} saved={saved.has(p.id)} {...cardProps(p, i)} />)}
                     </div>
                   </div>
                 ));
@@ -4980,7 +5029,7 @@
             ) : sort === "likes" ? (
               <div className="photo-grid grid grid-cols-3 gap-2">
                 {list.map((p, i) => (
-                  <PhotoCard key={p.id} photo={p} uid={user.uid} saved={saved.has(p.id)} onOpen={() => setDetail(i)} />
+                  <PhotoCard key={p.id} photo={p} uid={user.uid} saved={saved.has(p.id)} {...cardProps(p, i)} />
                 ))}
               </div>
             ) : (
@@ -4992,7 +5041,7 @@
                   </h2>
                   <div className="photo-grid grid grid-cols-3 gap-2">
                     {sec.items.map(({ p, i }) => (
-                      <PhotoCard key={p.id} photo={p} uid={user.uid} saved={saved.has(p.id)} onOpen={() => setDetail(i)} />
+                      <PhotoCard key={p.id} photo={p} uid={user.uid} saved={saved.has(p.id)} {...cardProps(p, i)} />
                     ))}
                   </div>
                 </section>
@@ -8161,7 +8210,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=59"></script>
+  <script src="vendor/app-compiled.js?v=60"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
