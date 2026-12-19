@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v68";
+const APP_VERSION = "v69";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1257,7 +1257,7 @@ const askTotoReply = async (letterId, force) => {
     let msg = error && error.message || "";
     try {
       const j = error.context && typeof error.context.json === "function" ? await error.context.json() : null;
-      if (j && j.error) msg = j.error;
+      if (j && j.error) msg = j.error === "gemini" ? "Gemini 오류: " + (j.message || "알 수 없음") : j.error;
     } catch (e) {}
     if (msg === "no_key") msg = "Gemini 키가 아직 없어요. Supabase 함수 비밀값 GEMINI_API_KEY 를 넣어 주세요.";else if (/Failed to send|404|not found|NOT_FOUND/i.test(msg)) msg = "또또 답장 함수(toto-reply)가 아직 설치되지 않았어요. docs/또또-자동답장.md 를 봐 주세요.";
     throw new Error(msg || "또또가 답장하지 못했어요.");

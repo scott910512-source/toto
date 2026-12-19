@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=68"></script>
+  <script src="vendor/toto-core.js?v=69"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=68"></script>
+  <script src="vendor/toto-sql.js?v=69"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=68" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=69" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -519,7 +519,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v68";
+  const APP_VERSION = "v69";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1254,7 +1254,7 @@
     const { data, error } = await sb.functions.invoke("toto-reply", { body: { letterId, force: !!force } });
     if (error) {
       let msg = (error && error.message) || "";
-      try { const j = error.context && typeof error.context.json === "function" ? await error.context.json() : null; if (j && j.error) msg = j.error; } catch (e) {}
+      try { const j = error.context && typeof error.context.json === "function" ? await error.context.json() : null; if (j && j.error) msg = j.error === "gemini" ? "Gemini 오류: " + (j.message || "알 수 없음") : j.error; } catch (e) {}
       if (msg === "no_key") msg = "Gemini 키가 아직 없어요. Supabase 함수 비밀값 GEMINI_API_KEY 를 넣어 주세요.";
       else if (/Failed to send|404|not found|NOT_FOUND/i.test(msg)) msg = "또또 답장 함수(toto-reply)가 아직 설치되지 않았어요. docs/또또-자동답장.md 를 봐 주세요.";
       throw new Error(msg || "또또가 답장하지 못했어요.");
@@ -8471,7 +8471,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=68"></script>
+  <script src="vendor/app-compiled.js?v=69"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
