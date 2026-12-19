@@ -3,6 +3,12 @@
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
 
+create policy media_delete_owner on public.media
+  for delete using (
+    family_id = public.my_family_id() and public.can_upload()
+    and (coalesce(vis, 'public') <> 'private' or uploaded_by = auth.uid() or public.is_admin())
+  );
+
 create or replace function public.toggle_like(p_media uuid)
 returns uuid[]
 language plpgsql security definer set search_path = public as $$

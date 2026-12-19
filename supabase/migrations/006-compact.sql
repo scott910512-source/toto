@@ -21,10 +21,15 @@ alter table public.media add column if not exists duration_sec numeric;
 create index if not exists media_tags_idx on public.media using gin (tags);
 do $checks$
 begin
+  if exists (select 1 from pg_constraint
+              where conrelid = 'public.media'::regclass and conname = 'media_vis_check'
+                and pg_get_constraintdef(oid) not like '%pending%') then
+    alter table public.media drop constraint media_vis_check;
+  end if;
   if not exists (select 1 from pg_constraint
                   where conrelid = 'public.media'::regclass and conname = 'media_vis_check') then
     alter table public.media add constraint media_vis_check
-      check (vis in ('public', 'private', 'parents')) not valid;
+      check (vis in ('public', 'private', 'parents', 'pending')) not valid;
   end if;
   if not exists (select 1 from pg_constraint
                   where conrelid = 'public.media'::regclass and conname = 'media_duration_sec_check') then
@@ -204,6 +209,7 @@ language sql stable set search_path = public as $$
      and case coalesce(p_vis, 'public')
            when 'parents' then public.can_upload()
            when 'private' then coalesce(p_uploaded_by = auth.uid(), false) or public.is_admin()
+           when 'pending' then coalesce(p_uploaded_by = auth.uid(), false) or public.is_admin()
            else true
          end;
 $$;
@@ -473,10 +479,77 @@ $$;
 drop policy if exists families_select on public.families;
 create policy families_select on public.families
   for select using (id = public.my_family_id() and public.can_view());
+create or replace function public.can_submit()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select approved and not coalesce(disabled, false) and role in ('family','gallery_only')
+                     from public.profiles where id = auth.uid()), false);
+$$;
+drop policy if exists media_insert on public.media;
+create policy media_insert on public.media
+  for insert with check (
+    family_id = public.my_family_id() and uploaded_by = auth.uid()
+    and (public.can_upload() or (public.can_submit() and vis = 'pending'))
+  );
+drop policy if exists media_delete_pending on public.media;
+create policy media_delete_pending on public.media
+  for delete using (
+    family_id = public.my_family_id() and uploaded_by = auth.uid()
+    and vis = 'pending' and public.can_submit()
+  );
+create or replace function public.media_pending_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    return new;                 -- 대시보드·백업 복원
+  end if;
+  if tg_op = 'INSERT' then
+    if not public.can_upload() then
+      new.vis := 'pending';     -- 관람자 사진은 앱이 뭘 보내든 승인 대기
+      new.album_id := null;     -- 앨범은 부모가 정한다
+    elsif new.vis = 'pending' then
+      raise exception '승인 대기는 관람자가 올린 사진에만 씁니다.' using errcode = 'insufficient_privilege';
+    end if;
+    return new;
+  end if;
+  if new.vis is distinct from old.vis then
+    if old.vis = 'pending' and not public.is_admin() then
+      raise exception '관람자 사진 승인은 관리자만 할 수 있습니다.' using errcode = 'insufficient_privilege';
+    end if;
+    if new.vis = 'pending' then
+      raise exception '승인 대기로 되돌릴 수 없습니다.' using errcode = 'insufficient_privilege';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists media_pending_guard_trg on public.media;
+create trigger media_pending_guard_trg
+  before insert or update on public.media
+  for each row execute function public.media_pending_guard();
+drop policy if exists family_media_insert on storage.objects;
+create policy family_media_insert on storage.objects
+  for insert with check (
+    bucket_id = 'family-media'
+    and (public.can_upload() or public.can_submit())
+    and (storage.foldername(name))[1] = public.my_family_id()::text
+  );
+create or replace function public.pending_info()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('count',
+    case when public.is_admin()
+         then (select count(*) from public.media where family_id = public.my_family_id() and vis = 'pending')
+         else 0 end);
+$$;
 create or replace function public.album_features()
 returns jsonb
 language sql immutable set search_path = public as $$
-  select '{"version": 6}'::jsonb;
+  select '{"version": 7}'::jsonb;
 $$;
 do $grants$
 begin
@@ -487,6 +560,7 @@ begin
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
     execute 'grant execute on function public.album_features() to authenticated';
     execute 'grant execute on function public.family_role_info() to authenticated';
+    execute 'grant execute on function public.pending_info() to authenticated';
     execute 'grant execute on function public.invite_info() to authenticated';
     execute 'grant execute on function public.revoke_invite() to authenticated';
     execute 'grant execute on function public.reset_invite_code(int) to authenticated';

@@ -220,7 +220,7 @@ expect "120 MiB 영상은 거부"                         "$(askq "$A_PARENT" "$
 expect "90초 영상은 거부"                            "$(askq "$A_PARENT" "$(ins $A_PARENT video 52428800 90)")" ERR:23514
 expect "60초 · 50 MiB 영상은 된다"                   "$(askq "$A_PARENT" "$(ins $A_PARENT video 52428800 60)")" ok
 expect "모르는 공개 범위는 거부"                     "$(askq "$A_PARENT" "$(ins $A_PARENT image 1024 null bogus)")" ERR:23514
-expect "친척은 사진을 올릴 수 없다"                  "$(askq "$A_FAMILY" "$(ins $A_FAMILY image 1024 null public)")" ERR:42501
+expect "친척이 공개로 올려도 승인 대기로 들어간다"   "$(askq "$A_FAMILY" "insert into public.media (id, storage_path, type, bytes, vis, uploaded_by) values (gen_random_uuid(), '$FA/2026/12/v0_o.jpg', 'image', 1024, 'public', '$A_FAMILY') returning vis")" pending
 expect "옛 30 MiB 사진은 그대로 남아 있다"           "$(askq "$A_PARENT" "$(seen $BIG)")" 1
 expect "옛 30 MiB 사진의 메모를 고칠 수 있다"        "$(askq "$A_PARENT" "$(upd $BIG)")" 1
 expect "옛 30 MiB 사진에 좋아요를 누를 수 있다"      "$(askq "$A_FAMILY" "select cardinality(public.toggle_like('$BIG'))::text")" 1
@@ -284,8 +284,45 @@ expect "reset_invite_code: 엄마는 못 한다"           "$(askq "$A_PARENT" "
 expect "reset_invite_code: 친척은 못 한다"           "$(askq "$A_FAMILY" "select public.reset_invite_code(7)")" ERR:42501
 expect "만료된 코드는 my_invite_code 에서 숨긴다"        "$(askq "$B_ADMIN" "select public.my_invite_code()::text")" null
 
+echo "▶ 006 · 관람자 사진 올리기 → 관리자 승인"
+PEN=f1000000-0000-0000-0000-000000000030
+PEN2=f1000000-0000-0000-0000-000000000031
+vins() { # vins <uid> <id> <vis> → vis
+  echo "insert into public.media (id, storage_path, preview_path, thumb_path, type, bytes, vis, uploaded_by) values ('$2', '$FA/2026/12/$2_o.jpg', '$FA/2026/12/$2_p.jpg', '$FA/2026/12/$2_t.jpg', 'image', 1024, '$3', '$1') returning vis"
+}
+setvis() { echo "with u as (update public.media set vis = '$2' where id = '$1' returning 1) select count(*) from u"; }
+expect "친척이 올린 사진은 승인 대기가 된다"          "$(askq "$A_FAMILY" "$(vins $A_FAMILY $PEN public)" authenticated commit)" pending
+expect "올린 친척은 자기 대기 사진을 본다"            "$(askq "$A_FAMILY" "$(seen $PEN)")" 1
+expect "조부모는 남의 대기 사진을 못 본다"            "$(askq "$A_GRAND"  "$(seen $PEN)")" 0
+expect "엄마(parent)도 대기 사진을 못 본다"           "$(askq "$A_PARENT" "$(seen $PEN)")" 0
+expect "아빠(admin)는 대기 사진을 본다"               "$(askq "$A_ADMIN"  "$(seen $PEN)")" 1
+expect "다른집 관리자는 못 본다"                      "$(askq "$B_ADMIN"  "$(seen $PEN)")" 0
+run -d "$DB" -c "insert into storage.objects (bucket_id, name, owner) values ('family-media', '$FA/2026/12/${PEN}_p.jpg', '$A_FAMILY'), ('family-media', '$FA/2026/12/${PEN}_o.jpg', '$A_FAMILY')" >/dev/null
+expect "조부모는 대기 사진 미리보기를 못 받는다"      "$(ask "$A_GRAND"  "$FA/2026/12/${PEN}_p.jpg")" 0
+expect "올린 친척은 자기 대기 미리보기를 받는다"      "$(ask "$A_FAMILY" "$FA/2026/12/${PEN}_p.jpg")" 1
+expect "올린 친척도 원본은 못 받는다 (원본은 부모만)" "$(ask "$A_FAMILY" "$FA/2026/12/${PEN}_o.jpg")" 0
+expect "아빠는 대기 사진 원본을 받는다"               "$(ask "$A_ADMIN"  "$FA/2026/12/${PEN}_o.jpg")" 1
+expect "pending_info: 아빠에게 1장"                   "$(askq "$A_ADMIN"  "select public.pending_info() ->> 'count'")" 1
+expect "pending_info: 엄마(parent)에겐 0"             "$(askq "$A_PARENT" "select public.pending_info() ->> 'count'")" 0
+expect "친척은 스스로 승인 못 한다"                   "$(askq "$A_FAMILY" "$(setvis $PEN public)")" 0
+expect "엄마(parent)는 승인 못 한다"                  "$(askq "$A_PARENT" "$(setvis $PEN public)")" 0
+expect "부모는 처음부터 승인 대기로 올릴 수 없다"     "$(askq "$A_PARENT" "$(vins $A_PARENT $PEN2 pending)")" ERR:42501
+expect "차단된 친척은 올릴 수 없다"                   "$(askq "$A_BLOCKED" "$(vins $A_BLOCKED $PEN2 public)")" ERR:42501
+expect "승인 대기 계정은 올릴 수 없다"                "$(askq "$A_PENDING" "$(vins $A_PENDING $PEN2 public)")" ERR:42501
+expect "친척은 우리 가족 폴더에 파일을 올린다"        "$(askq "$A_FAMILY" "insert into storage.objects (bucket_id, name, owner) values ('family-media', '$FA/2026/12/up_o.jpg', '$A_FAMILY') returning 'ok'")" ok
+expect "친척은 다른 집 폴더에 파일을 못 올린다"       "$(askq "$A_FAMILY" "insert into storage.objects (bucket_id, name, owner) values ('family-media', '22222222-2222-2222-2222-222222222222/x_o.jpg', '$A_FAMILY') returning 'ok'")" ERR:42501
+expect "아빠가 승인한다 (공개)"                       "$(askq "$A_ADMIN"  "$(setvis $PEN public)" authenticated commit)" 1
+expect "승인 뒤엔 조부모도 본다"                      "$(askq "$A_GRAND"  "$(seen $PEN)")" 1
+expect "승인 뒤엔 조부모가 미리보기를 받는다"         "$(ask "$A_GRAND"  "$FA/2026/12/${PEN}_p.jpg")" 1
+expect "승인 대기로 되돌릴 수 없다"                   "$(askq "$A_ADMIN"  "$(setvis $PEN pending)")" ERR:42501
+expect "승인된 사진은 올린 친척도 못 지운다"          "$(askq "$A_FAMILY" "$(del $PEN)")" 0
+expect "친척이 두 번째 사진을 올린다"                 "$(askq "$A_GRAND"  "$(vins $A_GRAND $PEN2 public)" authenticated commit)" pending
+expect "남(친척)의 대기 사진은 못 지운다"             "$(askq "$A_FAMILY" "$(del $PEN2)")" 0
+expect "올린 사람은 승인 전 사진을 지운다 (취소)"     "$(askq "$A_GRAND"  "$(del $PEN2)")" 1
+expect "아빠는 대기 사진을 지운다 (거절)"             "$(askq "$A_ADMIN"  "$(del $PEN2)")" 1
+
 echo "▶ 006 · 기능 확인 · 버킷"
-expect "album_features() → version 6 (로그인 전에도)" "$(askq "" "select public.album_features() ->> 'version'" anon)" 6
+expect "album_features() → version 7 (로그인 전에도)" "$(askq "" "select public.album_features() ->> 'version'" anon)" 7
 expect "버킷 크기 제한 100 MiB"                       "$(run -At -d "$DB" -c "select file_size_limit from storage.buckets where id = 'family-media'")" 104857600
 expect "버킷 형식 제한에 영상(mov) 포함"              "$(run -At -d "$DB" -c "select ('video/quicktime' = any(allowed_mime_types))::text from storage.buckets where id = 'family-media'")" true
 
@@ -321,7 +358,8 @@ echo "  ✅ 006-compact.sql · mobile/006-*.sql 실행됨"
 expect "다시 실행한 뒤에도 친척은 부모만 미리보기를 못 받는다" "$(ask "$A_FAMILY" "$PAR_P")" 0
 expect "다시 실행한 뒤에도 친척은 공개 원본을 못 받는다"       "$(ask "$A_FAMILY" "$NEW")" 0
 expect "다시 실행한 뒤에도 경로 위조는 막힌다" "$(askq "$B_ADMIN" "$(ins $B_ADMIN image 1024 null public "$OLD")")" ERR:42501
-expect "다시 실행한 뒤에도 album_features 가 있다" "$(askq "" "select public.album_features() ->> 'version'" anon)" 6
+expect "다시 실행한 뒤에도 album_features 가 있다" "$(askq "" "select public.album_features() ->> 'version'" anon)" 7
+expect "다시 실행한 뒤에도 관람자 사진은 승인 대기" "$(askq "$A_GRAND" "insert into public.media (id, storage_path, type, bytes, vis, uploaded_by) values (gen_random_uuid(), '$FA/2026/12/v9_o.jpg', 'image', 1024, 'public', '$A_GRAND') returning vis")" pending
 
 echo
 if [ "$FAILED" -gt 0 ]; then echo "❌ ${FAILED}건 실패 (${PASSED}건 통과)"; exit 1; fi

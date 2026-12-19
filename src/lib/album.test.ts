@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  isParent, isMissingFunction, albumReadyFrom, visOptions, defaultVis, visForDb,
+  isParent, isMissingFunction, albumReadyFrom, albumVersionFrom, visOptions, defaultVis, visForDb,
   mediaKindOf, checkMediaLimits, fmtDuration, durationForDb, isDuplicateKey, newMediaId,
   normalizeTag, cleanTags, PRESET_TAGS, isVideo, filterByKind, cleanMediaIds, pickLinked,
   inviteFromSearch, inviteLink, stripInvite, inviteExpiryText, parseInviteInfo,
@@ -192,5 +192,15 @@ describe("DB 수정 카드 SQL 묶기", () => {
   it("복사 표시 키는 옛 숫자 그대로", () => {
     expect(sqlDoneKey({ n: 3, title: "", sql: "" })).toBe(3);
     expect(sqlDoneKey({ n: 6, title: "", sql: "", label: "006 앨범" })).toBe("006 앨범#6");
+  });
+});
+
+describe("albumVersionFrom", () => {
+  it("006 이 없으면 0, 있으면 version, 숫자가 없으면 6", () => {
+    expect(albumVersionFrom({ error: { code: "PGRST202" } })).toBe(0);
+    expect(albumVersionFrom({ data: { version: 7 } })).toBe(7);
+    expect(albumVersionFrom({ data: { version: 6 } })).toBe(6);
+    expect(albumVersionFrom({ data: true })).toBe(6);
+    expect(albumVersionFrom(null)).toBe(0);
   });
 });

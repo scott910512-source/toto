@@ -35,6 +35,8 @@ export type Seed = {
   deskPhotos?: number;
   /** 006 앨범 마이그레이션이 적용됐나 — album_features·invite_info·revoke_invite 가 생긴다 */
   albumReady?: boolean;
+  /** album_features 의 version — 7 부터 관람자 사진 승인(pending_info). 기본 7 */
+  albumVersion?: number;
   /** media 행 일부를 바꾼다 (id → 칼럼들). 예: { m0: { vis: "parents" } } */
   mediaPatch?: Record<string, Record<string, unknown>>;
   /** records 에 더 넣을 행 (그대로 들어간다) */
@@ -63,7 +65,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" },
+    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" },
     ...seed,
   };
 
@@ -169,6 +171,7 @@ export function stubScript(seed: Seed = {}): string {
       var isParent = (SEED.role === "admin" || SEED.role === "parent") && SEED.approved;
       rows = rows.filter(function (m) {
         if (m.vis === "parents") return isParent;          // 006: 부모만
+        if (m.vis === "pending") return m.uploaded_by === UID || isAdmin;   // 006 9장: 승인 대기
         return m.vis !== "private" || m.uploaded_by === UID || isAdmin;
       });
     }
@@ -274,11 +277,18 @@ export function stubScript(seed: Seed = {}): string {
       var FAM = DB.families[0];
       if (fn === "my_invite_code") return Promise.resolve({ data: FAM.invite_code, error: null });
       // 006 앨범 — 적용 전이면 이 함수들이 없다 (PGRST202)
+      if (fn === "pending_info") {
+        if (!SEED.albumReady || SEED.albumVersion < 7) {
+          return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public.pending_info without parameters in the schema cache" } });
+        }
+        var pc = SEED.role === "admin" ? DB.media.filter(function (m) { return m.vis === "pending"; }).length : 0;
+        return Promise.resolve({ data: { count: pc }, error: null });
+      }
       if (fn === "album_features" || fn === "invite_info" || fn === "revoke_invite" || fn === "family_role_info") {
         if (!SEED.albumReady) {
           return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn + " without parameters in the schema cache" } });
         }
-        if (fn === "album_features") return Promise.resolve({ data: { version: 6 }, error: null });
+        if (fn === "album_features") return Promise.resolve({ data: { version: SEED.albumVersion }, error: null });
         if (fn === "family_role_info") return Promise.resolve({ data: { owner: !!SEED.owner }, error: null });
         if (fn === "invite_info") return Promise.resolve({ data: SEED.role === "admin" ? { code: FAM.invite_code, expires_at: FAM.invite_expires_at } : null, error: null });
         if (fn === "revoke_invite") { FAM.invite_code = null; FAM.invite_expires_at = null; return Promise.resolve({ data: null, error: null }); }

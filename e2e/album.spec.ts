@@ -381,12 +381,19 @@ test.describe("DB 수정 카드 · 006", () => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
     await open(page, { role: "admin", photos: 0, privatePhotos: 0, albumReady: false }, "#/more/dbfix", { sql: SQL });
     const box = page.locator(".dbfix-006");
-    await expect(box.locator(".dbfix-006-status")).toContainText("006 앨범: 아직 DB 에 없어요");
+    await expect(box.locator(".dbfix-006-status")).toContainText("006 앨범: 아직 DB 에 없거나 예전 판이에요");
     await expect(box.getByRole("button", { name: "006 앨범 6번 SQL 복사" })).toBeVisible();
     await expect(box.getByRole("button", { name: "006 앨범 전체 한 번에 복사" })).toBeVisible();
     await box.getByRole("button", { name: "006 앨범 6번 SQL 복사" }).click();
     await expect(box.getByRole("button", { name: "006 앨범 6번 SQL 복사 (복사했음)" })).toBeVisible();
     await expect(page.locator(".dbfix-other")).toHaveCount(0);
+  });
+
+  test("19-b) 예전 006(관람자 사진 승인 전)만 적용돼 있으면 다시 실행하라고 조각을 보인다", async ({ page }) => {
+    await open(page, { role: "admin", photos: 0, privatePhotos: 0, albumReady: true, albumVersion: 6 }, "#/more/dbfix", { sql: SQL });
+    const box = page.locator(".dbfix-006");
+    await expect(box.locator(".dbfix-006-status")).toContainText("예전 판");
+    await expect(box.getByRole("button", { name: "006 앨범 6번 SQL 복사" })).toBeVisible();
   });
 
   test("19) 적용돼 있으면 ✅ 만 보이고 조각은 숨긴다", async ({ page }) => {

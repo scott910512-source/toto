@@ -71,6 +71,7 @@ language sql stable set search_path = public as $$
      and case coalesce(p_vis, 'public')
            when 'parents' then public.can_upload()
            when 'private' then coalesce(p_uploaded_by = auth.uid(), false) or public.is_admin()
+           when 'pending' then coalesce(p_uploaded_by = auth.uid(), false) or public.is_admin()
            else true
          end;
 $$;
@@ -93,12 +94,6 @@ create policy media_update_owner on public.media
     and (coalesce(vis, 'public') <> 'private' or uploaded_by = auth.uid() or public.is_admin())
   )
   with check (
-    family_id = public.my_family_id() and public.can_upload()
-    and (coalesce(vis, 'public') <> 'private' or uploaded_by = auth.uid() or public.is_admin())
-  );
-
-create policy media_delete_owner on public.media
-  for delete using (
     family_id = public.my_family_id() and public.can_upload()
     and (coalesce(vis, 'public') <> 'private' or uploaded_by = auth.uid() or public.is_admin())
   );

@@ -24,10 +24,15 @@ create index if not exists media_tags_idx on public.media using gin (tags);
 
 do $checks$
 begin
+  if exists (select 1 from pg_constraint
+              where conrelid = 'public.media'::regclass and conname = 'media_vis_check'
+                and pg_get_constraintdef(oid) not like '%pending%') then
+    alter table public.media drop constraint media_vis_check;
+  end if;
   if not exists (select 1 from pg_constraint
                   where conrelid = 'public.media'::regclass and conname = 'media_vis_check') then
     alter table public.media add constraint media_vis_check
-      check (vis in ('public', 'private', 'parents')) not valid;
+      check (vis in ('public', 'private', 'parents', 'pending')) not valid;
   end if;
   if not exists (select 1 from pg_constraint
                   where conrelid = 'public.media'::regclass and conname = 'media_duration_sec_check') then

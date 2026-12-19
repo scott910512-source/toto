@@ -111,3 +111,14 @@ describe("내가 좋아요를 눌렀나", () => {
     expect(likedByMe({}, ME)).toBe(false);
   });
 });
+
+describe("승인 대기(pending) 사진", () => {
+  const ME = "me", OTHER = "other";
+  it("올린 사람과 관리자만 본다", () => {
+    expect(canSeePhoto({ vis: "pending", uploadedBy: ME }, ME, false, false)).toBe(true);
+    expect(canSeePhoto({ vis: "pending", uploadedBy: OTHER }, ME, true, true)).toBe(true);
+    expect(canSeePhoto({ vis: "pending", uploadedBy: OTHER }, ME, false, true)).toBe(false);   // 부모(관리자 아님)
+    expect(canSeePhoto({ vis: "pending", uploadedBy: OTHER }, ME, false, false)).toBe(false);
+    expect(canSeePhoto({ vis: "pending", uploadedBy: OTHER }, null, false, false)).toBe(false);
+  });
+});

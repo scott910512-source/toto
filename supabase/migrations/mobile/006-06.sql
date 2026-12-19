@@ -88,8 +88,19 @@ drop policy if exists families_select on public.families;
 create policy families_select on public.families
   for select using (id = public.my_family_id() and public.can_view());
 
-create or replace function public.album_features()
-returns jsonb
-language sql immutable set search_path = public as $$
-  select '{"version": 6}'::jsonb;
+create or replace function public.can_submit()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select approved and not coalesce(disabled, false) and role in ('family','gallery_only')
+                     from public.profiles where id = auth.uid()), false);
 $$;
+
+drop policy if exists media_insert on public.media;
+
+create policy media_insert on public.media
+  for insert with check (
+    family_id = public.my_family_id() and uploaded_by = auth.uid()
+    and (public.can_upload() or (public.can_submit() and vis = 'pending'))
+  );
+
+drop policy if exists media_delete_pending on public.media;

@@ -23,6 +23,8 @@ export function canSeePhoto(p: Ownable | null | undefined, uid: string | null, i
   if (isAdmin) return true;
   // 👪 부모만 (006 앨범) — 엄마·아빠(admin·parent)만. 초대 가족에게는 안 보인다.
   if ((p.vis || "") === "parents") return isParent;
+  // ⏳ 승인 대기 (관람자가 올린 사진) — 올린 사람과 관리자만
+  if ((p.vis || "") === "pending") return !!uid && p.uploadedBy === uid;
   if (!isPrivate(p.vis)) return true;
   // 나만보기는 올린 사람만. uid 가 없으면(로그인 전) 볼 수 없다.
   return !!uid && p.uploadedBy === uid;

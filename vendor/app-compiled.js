@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v65";
+const APP_VERSION = "v66";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -470,26 +470,29 @@ const useOnline = () => {
    한 번 묻고 기억한다. DB 수정 카드는 refresh 로 다시 묻는다. */
 const albumFeat = (() => {
   let ready = false,
+    ver = 0,
     asked = null;
   const subs = new Set();
   const set = v => {
-    if (v !== ready) {
-      ready = v;
+    if (v !== ver) {
+      ver = v;
+      ready = v > 0;
       subs.forEach(f => f());
     }
   };
   const probe = (refresh = false) => {
     if (!sb) return Promise.resolve(false);
     if (asked && !refresh) return asked;
-    asked = Promise.resolve().then(() => sb.rpc("album_features")).then(res => AL.albumReadyFrom(res), () => false).then(v => {
+    asked = Promise.resolve().then(() => sb.rpc("album_features")).then(res => AL.albumVersionFrom(res), () => 0).then(v => {
       set(v);
-      return v;
+      return v > 0;
     });
     return asked;
   };
   return {
     probe,
     get: () => ready,
+    ver: () => ver,
     subscribe: f => {
       subs.add(f);
       return () => subs.delete(f);
@@ -502,6 +505,22 @@ const useAlbumReady = () => {
     albumFeat.probe();
   }, []);
   return v;
+};
+/* 관람자 사진 올리기 → 관리자 승인 (006 9장, album_features version 7) */
+const usePendingReady = () => {
+  const v = React.useSyncExternalStore(albumFeat.subscribe, albumFeat.ver);
+  useEffect(() => {
+    albumFeat.probe();
+  }, []);
+  return v >= AL.PENDING_VERSION;
+};
+/* 관리자에게 '승인 기다리는 사진 N장' — 사진 목록이 바뀌면 다시 센다 */
+const usePendingCount = photos => {
+  const {
+    isAdmin
+  } = useAuth();
+  const ok = usePendingReady();
+  return useMemo(() => isAdmin && ok && photos ? photos.filter(p => p.vis === "pending").length : 0, [isAdmin, ok, photos]);
 };
 /* 부모(엄마·아빠 = admin·parent)인가. 화면은 예전 등급 이름을 쓰므로 판단은 src 한 벌 */
 const useIsParent = () => {
@@ -2453,7 +2472,7 @@ const BornHome = ({
   const avg = k => weekly.reduce((s, d) => s + d[k], 0) / 7;
 
   // 최근 사진 3장 — 초음파 제외, 내가 볼 수 있는 것만, 촬영일 최신순
-  const recent = (recentPhotos || []).filter(p => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin, parent)).sort((a, b) => (toDate(b.takenAt || b.createdAt) || 0) - (toDate(a.takenAt || a.createdAt) || 0)).slice(0, 3);
+  const recent = (recentPhotos || []).filter(p => p.category !== "ultrasound" && p.vis !== "pending" && canSeePhoto(p, user.uid, isAdmin, parent)).sort((a, b) => (toDate(b.takenAt || b.createdAt) || 0) - (toDate(a.takenAt || a.createdAt) || 0)).slice(0, 3);
 
   /* ── 출산 후 홈 ───────────────────────────────────────────────── */
   return /*#__PURE__*/React.createElement("div", {
@@ -3565,7 +3584,7 @@ const useMediaByIds = ids => {
       const got = snap.docs.map(d => ({
         id: d.id,
         ...d.data()
-      })).filter(p => canSeePhoto(p, user.uid, isAdmin, parent));
+      })).filter(p => p.vis !== "pending" && canSeePhoto(p, user.uid, isAdmin, parent));
       const map = await signPaths(got.flatMap(p => [p.thumbPath, p.previewPath]));
       if (alive) setRows(AL.pickLinked(list, got.map(p => ({
         ...p,
@@ -3613,7 +3632,7 @@ const MediaPickerList = ({
   const parent = useIsParent();
   const photos = usePhotos(120);
   const [sel, setSel] = useState(AL.cleanMediaIds(value));
-  const list = (photos || []).filter(p => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin, parent));
+  const list = (photos || []).filter(p => p.category !== "ultrasound" && p.vis !== "pending" && canSeePhoto(p, user.uid, isAdmin, parent));
   const toggle = id => setSel(s => s.includes(id) ? s.filter(x => x !== id) : AL.cleanMediaIds([...s, id]));
   return /*#__PURE__*/React.createElement("div", {
     className: "space-y-3"
@@ -5564,6 +5583,8 @@ const makeVariant = (file, maxSide, quality) => new Promise((resolve, reject) =>
 /* desk: 데스크탑 저장소 (useDesk 결과). enabled 면 원본은 데스크탑으로,
    미리보기·썸네일은 늘 Supabase 로. 데스크탑이 꺼져 있거나 실패하면 예전처럼
    Supabase 에 원본을 올리고 fellBack 에 이유를 적어 돌려준다. */
+/* 화면용 미리보기 긴 변 — 폰 화면(아이폰 1179px)에 맞췄다. 원본은 데스크탑(또는 Storage)에 그대로 */
+const PREVIEW_PX = 1280;
 const uploadPhotoFile = async (file, onStep, desk = null) => {
   const now = new Date();
   // Storage 정책상 경로 첫 칸이 가족 id 여야 한다 (<familyId>/YYYY/MM/xxx)
@@ -5601,7 +5622,7 @@ const uploadPhotoFile = async (file, onStep, desk = null) => {
     height = null;
   try {
     if (onStep) onStep(55);
-    const pv = await makeVariant(file, 1600, 0.88);
+    const pv = await makeVariant(file, PREVIEW_PX, 0.85); // 폰 화면 해상도 — 빨리 뜨고 Supabase 용량도 덜 쓴다
     width = pv.width;
     height = pv.height;
     const p = `${base}_p.jpg`;
@@ -5643,7 +5664,7 @@ const uploadPhotoFile = async (file, onStep, desk = null) => {
 };
 
 /* 원본 받기 — 데스크탑에 있으면 거기서, 꺼져 있으면 미리보기로 대신.
-   original=false 면 미리보기(1600px)를 준 것이니 호출한 쪽이 알려준다. */
+   original=false 면 미리보기(PREVIEW_PX)를 준 것이니 호출한 쪽이 알려준다. */
 const fetchOriginalBlob = async (p, desk) => {
   if (isDeskPath(p.storagePath)) {
     const client = desk && desk.client || null;
@@ -6194,7 +6215,7 @@ const LegacyUploadModal = ({
      23505 로 막고 우리는 "이미 올라감" 으로 본다 → 다시 올려도 한 번만 등록.
    · 크기·길이 제한은 올리기 전에 안내한다(사진 20MB, 영상 100MB·60초).
      규칙은 src/lib/album.ts, DB 도 같은 제한을 건다(006).
-   · 영상은 0.1초 지점 한 장면을 jpg 로 떠서 미리보기(1600)·썸네일(400)로 쓴다.
+   · 영상은 0.1초 지점 한 장면을 jpg 로 떠서 미리보기(PREVIEW_PX)·썸네일(400)로 쓴다.
    ======================================================================== */
 const grabFrame = (video, maxSide, quality) => new Promise(resolve => {
   const w = video.videoWidth,
@@ -6250,7 +6271,7 @@ const readVideoMeta = file => new Promise(resolve => {
     width = v.videoWidth || null;
     height = v.videoHeight || null;
     v.addEventListener("seeked", async () => {
-      const preview = await grabFrame(v, 1600, 0.86);
+      const preview = await grabFrame(v, PREVIEW_PX, 0.85);
       const thumb = preview ? await grabFrame(v, 400, 0.8) : null;
       finish(preview ? {
         preview,
@@ -6384,11 +6405,15 @@ const TagPicker = ({
     className: "whitespace-nowrap px-3 min-h-[44px] rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-sm"
   }, "\uCD94\uAC00")));
 };
+
+/* asViewer: 관람자(가족·관람전용)가 올린다 — 공개 범위·앨범·원본 저장은 고르지 않고 늘 '승인 대기'.
+   DB 트리거가 어차피 pending 으로 바꾸지만, 화면도 같은 말을 한다. 데스크탑 저장소도 안 쓴다(부모 전용). */
 const AlbumUploadModal = ({
   open,
   onClose,
   captured = null,
-  defaultCategory = "baby"
+  defaultCategory = "baby",
+  asViewer = false
 }) => {
   const catOptions = defaultCategory === "ultrasound" ? ALL_CATS.filter(c => c.value === "ultrasound") : ALL_CATS.filter(c => c.value !== "ultrasound");
   const {
@@ -6396,7 +6421,8 @@ const AlbumUploadModal = ({
     profile
   } = useAuth();
   const baby = useBaby();
-  const desk = useDesk();
+  const deskAll = useDesk();
+  const desk = asViewer ? null : deskAll;
   const toast = useToast();
   const [items, setItems] = useState([]); // [{id, file, kind, preview, frame, takenAt, dur, gps, err, status, pct, failMsg}]
   const [category, setCategory] = useState(defaultCategory);
@@ -6543,12 +6569,12 @@ const AlbumUploadModal = ({
       uploaderName: profile && profile.name || (user.email || "").split("@")[0],
       caption: caption.trim(),
       category,
-      albumId,
+      albumId: asViewer ? null : albumId,
       people: [],
       place: place || "",
       gps: shareOriginal && it.kind === "image" ? it.gps || null : null,
       takenAt: isNaN(when.getTime()) ? new Date() : when,
-      vis: AL.visForDb(vis, true),
+      vis: asViewer ? "pending" : AL.visForDb(vis, true),
       tags: AL.cleanTags(tags),
       type: it.kind,
       ...(it.kind === "video" ? {
@@ -6610,7 +6636,7 @@ const AlbumUploadModal = ({
     setBusy(false);
     if (fellBack) toast(`데스크탑에 못 올려 Supabase 에 원본을 저장했어요 (${fellBack})`, "error");
     if (!fail) {
-      toast(`${ok}개 올렸어요!` + (skipped ? ` (같은 사진 ${skipped}장은 건너뜀)` : ""), "success");
+      toast(`${ok}개 올렸어요!` + (asViewer ? " 관리자가 승인하면 가족에게 보여요." : "") + (skipped ? ` (같은 사진 ${skipped}장은 건너뜀)` : ""), "success");
       onClose();
     } else toast(`${ok}개 저장 · ${fail}개 실패 — 실패한 것만 다시 올릴 수 있어요`, "error", {
       ms: 6000
@@ -6744,21 +6770,23 @@ const AlbumUploadModal = ({
   })), /*#__PURE__*/React.createElement(TagPicker, {
     value: tags,
     onChange: setTags
-  }), /*#__PURE__*/React.createElement(ChipGroup, {
+  }), asViewer ? /*#__PURE__*/React.createElement("p", {
+    className: "viewer-upload-note text-sm rounded-xl bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200 p-3 leading-relaxed"
+  }, "\u23F3 \uC62C\uB9B0 \uC0AC\uC9C4\uC740 ", /*#__PURE__*/React.createElement("b", null, "\uAD00\uB9AC\uC790\uAC00 \uC2B9\uC778\uD55C \uB4A4"), " \uAC00\uC871\uC5D0\uAC8C \uBCF4\uC5EC\uC694. \uADF8 \uC804\uC5D0\uB294 \uB098\uC640 \uAD00\uB9AC\uC790\uB9CC \uBCFC \uC218 \uC788\uC5B4\uC694.") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(ChipGroup, {
     label: "\uACF5\uAC1C \uBC94\uC704",
     value: vis,
     onChange: setVis,
     options: AL.visOptions(true)
   }), /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400 -mt-2 leading-relaxed"
-  }, "\uD83D\uDC6A \uBD80\uBAA8\uB9CC: \uC5C4\uB9C8\xB7\uC544\uBE60\uB9CC \uBD10\uC694 \xB7 \uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67 \uCD08\uB300\uD55C \uAC00\uC871: \uC2B9\uC778\uD55C \uAC00\uC871 \uBAA8\uB450 \xB7 \uC6D0\uBCF8 \uD30C\uC77C\uC740 \uB298 \uC5C4\uB9C8\xB7\uC544\uBE60\uB9CC \uBC1B\uC744 \uC218 \uC788\uC5B4\uC694."), catOptions.length > 1 ? /*#__PURE__*/React.createElement(ChipGroup, {
+  }, "\uD83D\uDC6A \uBD80\uBAA8\uB9CC: \uC5C4\uB9C8\xB7\uC544\uBE60\uB9CC \uBD10\uC694 \xB7 \uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67 \uCD08\uB300\uD55C \uAC00\uC871: \uC2B9\uC778\uD55C \uAC00\uC871 \uBAA8\uB450 \xB7 \uC6D0\uBCF8 \uD30C\uC77C\uC740 \uB298 \uC5C4\uB9C8\xB7\uC544\uBE60\uB9CC \uBC1B\uC744 \uC218 \uC788\uC5B4\uC694.")), catOptions.length > 1 ? /*#__PURE__*/React.createElement(ChipGroup, {
     label: "\uCE74\uD14C\uACE0\uB9AC",
     value: category,
     onChange: setCategory,
     options: catOptions
   }) : /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 dark:text-slate-400"
-  }, "\uD83D\uDCC1 \uCE74\uD14C\uACE0\uB9AC: ", /*#__PURE__*/React.createElement("b", null, "\uCD08\uC74C\uD30C"), " (\uC784\uC2E0 \uAE30\uB85D \uC804\uC6A9)"), /*#__PURE__*/React.createElement(AlbumPicker, {
+  }, "\uD83D\uDCC1 \uCE74\uD14C\uACE0\uB9AC: ", /*#__PURE__*/React.createElement("b", null, "\uCD08\uC74C\uD30C"), " (\uC784\uC2E0 \uAE30\uB85D \uC804\uC6A9)"), !asViewer && /*#__PURE__*/React.createElement(AlbumPicker, {
     value: albumId,
     onChange: setAlbumId
   }), /*#__PURE__*/React.createElement(Field, {
@@ -6768,7 +6796,7 @@ const AlbumUploadModal = ({
     value: place,
     onChange: e => setPlace(e.target.value),
     placeholder: "\uC608: \uC11C\uC6B8 \uD560\uBA38\uB2C8\uB301"
-  })), /*#__PURE__*/React.createElement("label", {
+  })), !asViewer && /*#__PURE__*/React.createElement("label", {
     className: "flex items-center gap-2 text-sm min-h-[44px]"
   }, /*#__PURE__*/React.createElement("input", {
     type: "checkbox",
@@ -6886,12 +6914,13 @@ const PhotoCard = ({
   const picking = picked !== undefined; // 가리기 모드: 누르면 열지 않고 고른다
   const toast = useToast();
   const video = AL.isVideo(photo);
-  const hidden = isPrivate(photo) ? "🔒" : photo.vis === "parents" ? "👪" : null;
+  const hidden = photo.vis === "pending" ? "⏳" : isPrivate(photo) ? "🔒" : photo.vis === "parents" ? "👪" : null;
   return /*#__PURE__*/React.createElement("div", {
     className: "photo-card relative group"
   }, hidden && /*#__PURE__*/React.createElement("span", {
     className: "absolute top-1 left-1 z-10 text-[12px] bg-black/45 text-white rounded-full px-1 py-0.5 pointer-events-none",
-    title: hidden === "🔒" ? "나만보기" : "부모만"
+    title: hidden === "⏳" ? "승인 대기" : hidden === "🔒" ? "나만보기" : "부모만",
+    "aria-label": hidden === "⏳" ? "승인 대기" : undefined
   }, hidden), /*#__PURE__*/React.createElement("button", {
     onClick: onOpen,
     className: `block w-full relative${picked ? " ring-4 ring-rose-400 rounded-xl" : ""}`,
@@ -7339,6 +7368,7 @@ const Gallery = ({
   const [showSlide, setShowSlide] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false); // 📦 저장 용량 (관리자·부모)
   const [favOnly, setFavOnly] = useState(false); // ⭐ 내 즐겨찾기만
+  const [pendingOnly, setPendingOnly] = useState(false); // ⏳ 승인 기다리는 사진만 (관리자)
   const [grouped, setGrouped] = useState(false); // 월별 묶어보기
   const [filterOpen, setFilterOpen] = useState(false); // 조건은 접어둔다
   const [albumView, setAlbumView] = useState(false); // 앨범 목록 보기
@@ -7419,6 +7449,7 @@ const Gallery = ({
     if (isAdmin && uploader !== "all") l = l.filter(p => p.uploadedBy === uploader);
     if (album !== undefined) l = l.filter(p => album ? p.albumId === album.id : !p.albumId);
     if (favOnly) l = l.filter(p => saved.has(p.id));
+    if (pendingOnly) l = l.filter(p => p.vis === "pending");
     const kw = q.trim().toLowerCase();
     if (kw) {
       l = l.filter(p => (p.caption || "").toLowerCase().includes(kw) || (p.place || "").toLowerCase().includes(kw) || (p.uploaderName || "").toLowerCase().includes(kw) || (p.people || []).some(n => (n || "").toLowerCase().includes(kw)) || (p.tags || []).some(t => (t || "").toLowerCase().includes(kw)));
@@ -7434,7 +7465,11 @@ const Gallery = ({
     });
     if (sort === "likes") l = [...l].sort((a, b) => likeCountOf(b) - likeCountOf(a));else l = [...l].sort((a, b) => toDate(b.takenAt || b.createdAt) - toDate(a.takenAt || a.createdAt));
     return l;
-  }, [photos, cat, sort, q, from, to, uploader, isAdmin, parent, user.uid, album, kind, favOnly, saved]);
+  }, [photos, cat, sort, q, from, to, uploader, isAdmin, parent, user.uid, album, kind, favOnly, saved, pendingOnly]);
+  const pendingCount = usePendingCount(photos);
+  useEffect(() => {
+    if (!pendingCount) setPendingOnly(false);
+  }, [pendingCount]);
   const cats = [{
     v: "all",
     l: "전체"
@@ -7533,7 +7568,11 @@ const Gallery = ({
     "aria-selected": kind === o.v,
     onClick: () => setKind(o.v),
     className: `min-h-[44px] rounded-lg text-sm font-medium ${kind === o.v ? "bg-white dark:bg-slate-800 text-teal-600 shadow-sm" : "text-slate-500 dark:text-slate-300"}`
-  }, o.l))), parent && !calView && /*#__PURE__*/React.createElement("div", {
+  }, o.l))), pendingCount > 0 && /*#__PURE__*/React.createElement("button", {
+    onClick: () => setPendingOnly(v => !v),
+    "aria-pressed": pendingOnly,
+    className: `pending-banner w-full min-h-[44px] rounded-xl px-3 text-sm font-medium text-left border ${pendingOnly ? "bg-amber-400 border-amber-400 text-white" : "bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200"}`
+  }, pendingOnly ? `⏳ 승인 기다리는 사진 ${pendingCount}장만 보는 중 · 전체 보기` : `⏳ 가족이 올린 사진 ${pendingCount}장이 승인을 기다려요 · 보기`), parent && !calView && /*#__PURE__*/React.createElement("div", {
     className: "flex gap-2"
   }, /*#__PURE__*/React.createElement("button", {
     onClick: () => setUsageOpen(true),
@@ -7706,7 +7745,7 @@ const Gallery = ({
     saved: saved,
     onClose: () => setDetail(null)
   }), showSlide && /*#__PURE__*/React.createElement(Slideshow, {
-    photos: album !== undefined ? list : photos,
+    photos: (album !== undefined ? list : photos).filter(p => p.vis !== "pending"),
     onClose: () => setShowSlide(false)
   }), usageOpen && /*#__PURE__*/React.createElement(StorageUsageModal, {
     open: usageOpen,
@@ -8432,6 +8471,7 @@ const PhotoDetail = ({
      ② 앞뒤 사진을 미리 받아 둔다 ③ 손가락을 따라 사진이 움직인다 */
   const [loadedId, setLoadedId] = useState(null);
   const [drag, setDrag] = useState(0);
+  const [visBusy, setVisBusy] = useState(false);
   const preloads = useRef([]);
   useEffect(() => {
     preloads.current = [index + 1, index - 1] // 둘만 — 안 넘기면 전송량만 쓴다
@@ -8483,6 +8523,27 @@ const PhotoDetail = ({
     baby: "아기사진",
     milestone: "성장기록"
   }[p.category] || p.category;
+  /* ⏳ 승인 대기 = 관람자가 올린 사진. 승인·거절은 관리자, 취소는 올린 사람.
+     🙈 가리기 = 관리자가 이 자리에서 바로 (갤러리의 '사진 가리기' 와 같은 값) */
+  const isPending = p.vis === "pending";
+  const myPending = isPending && p.uploadedBy === user.uid && !isAdmin;
+  const hiddenNow = p.vis === "parents" || p.vis === "private";
+  const hideVis = ready ? "parents" : "private";
+  const changeVis = async (vis, msg) => {
+    if (visBusy) return;
+    if (vis === "public" && p.vis === "private" && p.uploadedBy !== user.uid && !(await confirm("올린 사람이 '나만보기'로 둔 사진이에요. 가족에게 보이게 할까요?"))) return;
+    setVisBusy(true);
+    try {
+      await COL.photos().doc(p.id).update({
+        vis
+      });
+      toast(msg, "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setVisBusy(false);
+    }
+  };
   const download = async () => {
     try {
       // 원본을 받는다 (데스크탑에 있으면 거기서). 꺼져 있으면 미리보기로 대신하고 알려준다.
@@ -8495,7 +8556,7 @@ const PhotoDetail = ({
       a.download = `baby_${p.id}.${isVid ? ((p.storagePath || "").split(".").pop() || "mp4").slice(0, 5) : "jpg"}`;
       a.click();
       URL.revokeObjectURL(a.href);
-      if (!original && onDesk) toast("데스크탑이 꺼져 있어 미리보기(1600px)로 저장했어요.", "error");
+      if (!original && onDesk) toast(`데스크탑이 꺼져 있어 미리보기(${PREVIEW_PX}px)로 저장했어요.`, "error");
     } catch (e) {
       if (p.url) window.open(p.url, "_blank");else toast(errMsg(e), "error");
     }
@@ -8548,7 +8609,7 @@ const PhotoDetail = ({
     }
   };
   const remove = async () => {
-    if (!(await confirm("이 사진을 삭제할까요?"))) return;
+    if (!(await confirm(myPending ? "올린 사진을 취소할까요? (지워져요)" : isPending ? "이 사진을 거절할까요? (지워져요)" : "이 사진을 삭제할까요?"))) return;
     try {
       await removeStorage([p.storagePath, p.previewPath, p.thumbPath]); // desk: 경로는 건너뛴다
       let deskLeft = false;
@@ -8689,7 +8750,43 @@ const PhotoDetail = ({
     className: "ml-2 text-violet-500 font-medium"
   }, "\uD83D\uDC76 ", age)), onDesk && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400"
-  }, "\uD83D\uDCBE \uC6D0\uBCF8\uC740 \uC9D1 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uC788\uC5B4\uC694 \xB7 \uC5EC\uAE30 \uBCF4\uC774\uB294 \uAC74 \uBBF8\uB9AC\uBCF4\uAE30"), (canOriginal || canEdit) && /*#__PURE__*/React.createElement("div", {
+  }, "\uD83D\uDCBE \uC6D0\uBCF8\uC740 \uC9D1 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uC788\uC5B4\uC694 \xB7 \uC5EC\uAE30 \uBCF4\uC774\uB294 \uAC74 \uBBF8\uB9AC\uBCF4\uAE30"), isPending && isAdmin && /*#__PURE__*/React.createElement("div", {
+    className: "pending-review rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 p-3 space-y-2",
+    role: "region",
+    "aria-label": "\uC0AC\uC9C4 \uC2B9\uC778"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-amber-800 dark:text-amber-200"
+  }, "\u23F3 ", /*#__PURE__*/React.createElement("b", null, p.uploaderName || "가족"), "\uB2D8\uC774 \uC62C\uB9B0 \uC0AC\uC9C4\uC774\uC5D0\uC694. \uC2B9\uC778\uD558\uBA74 \uAC00\uC871\uC5D0\uAC8C \uBCF4\uC5EC\uC694."), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    className: "flex-1 text-sm py-2.5",
+    disabled: visBusy,
+    onClick: () => changeVis("public", "승인했어요. 이제 가족 모두에게 보여요.")
+  }, "\u2713 \uC2B9\uC778"), ready && /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "flex-1 text-sm py-2.5",
+    disabled: visBusy,
+    onClick: () => changeVis("parents", "부모만 보게 승인했어요.")
+  }, "\uD83D\uDC6A \uBD80\uBAA8\uB9CC \uC2B9\uC778"), /*#__PURE__*/React.createElement(Btn, {
+    variant: "danger",
+    className: "flex-1 text-sm py-2.5",
+    disabled: visBusy,
+    onClick: remove
+  }, "\u2715 \uAC70\uC808"))), myPending && /*#__PURE__*/React.createElement("div", {
+    className: "pending-mine flex items-center gap-2 rounded-xl bg-amber-50 dark:bg-amber-900/20 p-3"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "flex-1 text-sm text-amber-800 dark:text-amber-200"
+  }, "\u23F3 \uAD00\uB9AC\uC790 \uC2B9\uC778\uC744 \uAE30\uB2E4\uB9AC\uACE0 \uC788\uC5B4\uC694. \uC2B9\uC778 \uC804\uC5D0\uB294 \uB098\uC640 \uAD00\uB9AC\uC790\uB9CC \uBD10\uC694."), /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "text-sm py-2.5 shrink-0",
+    onClick: remove
+  }, "\uC62C\uB9AC\uAE30 \uCDE8\uC18C")), isAdmin && !isPending && /*#__PURE__*/React.createElement(Btn, {
+    variant: hiddenNow ? "ghost" : "danger",
+    className: "detail-hide w-full text-sm py-2.5",
+    disabled: visBusy,
+    "aria-label": hiddenNow ? "가리기 풀기 (가족에게 다시 보이기)" : "이 사진 가리기 (가족·관람자에게 숨기기)",
+    onClick: () => hiddenNow ? changeVis("public", "가리기를 풀었어요. 가족에게 다시 보여요.") : changeVis(hideVis, ready ? "가렸어요. 👪 부모만 볼 수 있어요." : "가렸어요. 🔒 관리자와 올린 사람만 봐요.")
+  }, hiddenNow ? "👀 가리기 풀기" : "🙈 가리기"), (canOriginal || canEdit) && /*#__PURE__*/React.createElement("div", {
     className: "flex gap-2"
   }, canOriginal && /*#__PURE__*/React.createElement(Btn, {
     variant: "ghost",
@@ -8709,7 +8806,7 @@ const PhotoDetail = ({
     variant: "danger",
     onClick: remove,
     className: "flex-1 text-sm py-2.5"
-  }, "\uD83D\uDDD1\uFE0F \uC0AD\uC81C")), !canEdit && /*#__PURE__*/React.createElement("p", {
+  }, "\uD83D\uDDD1\uFE0F \uC0AD\uC81C")), !canEdit && !myPending && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400 text-center"
   }, ready ? "수정·삭제·원본 받기는 엄마·아빠만 할 수 있어요." : "수정·삭제는 사진을 올린 사람 또는 관리자만 할 수 있어요.")), canEdit && /*#__PURE__*/React.createElement(EditPhotoModal, {
     open: editOpen,
@@ -9605,8 +9702,8 @@ const DbFixCard = () => {
       }), probe("can_read_media_path", {
         p: ""
       }),
-      // 006 에 나중에 더한 family_role_info 로 묻는다 — 예전 006 만 적용했으면 다시 실행하라고 보인다
-      probe("family_role_info", undefined)]);
+      // 006 에 나중에 더한 pending_info(9장 관람자 사진 승인)로 묻는다 — 예전 006 만 적용했으면 다시 실행하라고 보인다
+      probe("pending_info", undefined)]);
       // 006 이 막 적용됐으면 앱 전체가 새 기능을 쓰도록 다시 묻는다
       if (s006 === true) albumFeat.probe(true);
       if (alive) setApplied({
@@ -9739,7 +9836,7 @@ const DbFixCard = () => {
   }, "\uD83D\uDCF8 ", albumPack ? albumPack.label : "006 앨범"), /*#__PURE__*/React.createElement("p", {
     className: "dbfix-006-status text-[12px] leading-relaxed text-slate-500 dark:text-slate-300",
     role: "status"
-  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료를 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없어요. 붙여넣으면 영상 · 👪 부모만 공개 · 태그 · 초대 만료가 켜져요. 그 전에는 앱이 예전처럼 동작해요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
+  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인을 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인이 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-amber-700 dark:text-amber-300"
   }, "\uC704\uC758 004\xB7005 \uB97C \uBA3C\uC800 \uC801\uC6A9\uD55C \uB4A4\uC5D0 \uD558\uC138\uC694."), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-5 gap-1.5"
@@ -11278,6 +11375,8 @@ const ViewerApp = ({
   setDark
 }) => {
   const [tab, setTab] = useState("gallery");
+  const pendingReady = usePendingReady(); // 006 9장이 있으면 사진을 올려 승인받을 수 있다
+  const [upOpen, setUpOpen] = useState(false);
   const navs = [{
     id: "gallery",
     icon: "🖼️",
@@ -11302,9 +11401,13 @@ const ViewerApp = ({
     className: "px-4 pt-3"
   }, /*#__PURE__*/React.createElement("p", {
     className: "text-xs text-slate-400"
-  }, "\uAD00\uB78C \uACC4\uC815 \xB7 \uC0AC\uC9C4 \uAC10\uC0C1 \u2764\uFE0F \xB7 \uD3B8\uC9C0 \uC791\uC131 \xB7 \uBA54\uB2EC \uC218\uC9D1\uC774 \uAC00\uB2A5\uD574\uC694")), tab === "gallery" && /*#__PURE__*/React.createElement(Gallery, {
-    canUpload: false,
-    openUpload: () => {}
+  }, "\uAD00\uB78C \uACC4\uC815 \xB7 \uC0AC\uC9C4 \uAC10\uC0C1 \u2764\uFE0F \xB7 \uD3B8\uC9C0 \uC791\uC131 \xB7 \uBA54\uB2EC \uC218\uC9D1", pendingReady ? " · 사진 올리기(관리자 승인 후 공개)" : "", "\uC774 \uAC00\uB2A5\uD574\uC694")), tab === "gallery" && /*#__PURE__*/React.createElement(Gallery, {
+    canUpload: pendingReady,
+    openUpload: () => setUpOpen(true)
+  }), pendingReady && /*#__PURE__*/React.createElement(UploadModal, {
+    open: upOpen,
+    onClose: () => setUpOpen(false),
+    asViewer: true
   }), tab === "letters" && /*#__PURE__*/React.createElement(Letters, null), tab === "medals" && /*#__PURE__*/React.createElement("div", {
     className: "p-4 pb-safe"
   }, /*#__PURE__*/React.createElement(MyMedals, null))), /*#__PURE__*/React.createElement("nav", {

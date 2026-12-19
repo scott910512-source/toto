@@ -57,9 +57,19 @@ export function albumReadyFrom(res: { data?: unknown; error?: unknown } | null |
   return res.data != null && res.data !== false;
 }
 
+/** DB 기능 단계 — 006 이 없으면 0, 있으면 version (옛 응답은 6).
+    7 부터 관람자 사진 올리기·관리자 승인(pending)을 쓴다. */
+export function albumVersionFrom(res: { data?: unknown; error?: unknown } | null | undefined): number {
+  if (!albumReadyFrom(res)) return 0;
+  const d = (res as { data?: unknown }).data as { version?: unknown } | null | undefined;
+  return d && typeof d === "object" && typeof d.version === "number" ? d.version : 6;
+}
+export const PENDING_VERSION = 7;
+
 /* ── 공개 범위 ─────────────────────────────────────────────────────────── */
 
-export type Vis = "parents" | "public" | "private";
+/** pending = 관람자가 올려 관리자 승인을 기다리는 사진 (006 9장). 앱이 고르는 값은 아니다 */
+export type Vis = "parents" | "public" | "private" | "pending";
 
 export interface VisOption { value: Vis; label: string }
 
@@ -85,7 +95,7 @@ export function visForDb(vis: unknown, ready: boolean): Vis {
 }
 
 export const VIS_LABEL: Record<Vis, string> = {
-  parents: "👪 부모만", public: "👨‍👩‍👧 초대한 가족", private: "🔒 나만보기",
+  parents: "👪 부모만", public: "👨‍👩‍👧 초대한 가족", private: "🔒 나만보기", pending: "⏳ 승인 대기",
 };
 
 /* ── 크기·길이 제한 ────────────────────────────────────────────────────── */

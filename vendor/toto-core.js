@@ -1121,6 +1121,7 @@ var TotoCoreBundle = function(exports) {
     if (!p) return false;
     if (isAdmin) return true;
     if ((p.vis || "") === "parents") return isParent2;
+    if ((p.vis || "") === "pending") return !!uid && p.uploadedBy === uid;
     if (!isPrivate(p.vis)) return true;
     return !!uid && p.uploadedBy === uid;
   }
@@ -1376,6 +1377,12 @@ var TotoCoreBundle = function(exports) {
     if (d && typeof d === "object" && typeof d.version === "number") return d.version >= 6;
     return res.data != null && res.data !== false;
   }
+  function albumVersionFrom(res) {
+    if (!albumReadyFrom(res)) return 0;
+    const d = res.data;
+    return d && typeof d === "object" && typeof d.version === "number" ? d.version : 6;
+  }
+  const PENDING_VERSION = 7;
   function visOptions(ready) {
     if (!ready) return [{ value: "public", label: "🌐 전체공개" }, { value: "private", label: "🔒 나만보기" }];
     return [
@@ -1394,7 +1401,8 @@ var TotoCoreBundle = function(exports) {
   const VIS_LABEL = {
     parents: "👪 부모만",
     public: "👨‍👩‍👧 초대한 가족",
-    private: "🔒 나만보기"
+    private: "🔒 나만보기",
+    pending: "⏳ 승인 대기"
   };
   const MIB = 1024 * 1024;
   const PHOTO_MAX_BYTES = 20 * MIB;
@@ -1544,6 +1552,7 @@ var TotoCoreBundle = function(exports) {
     ALBUM_ACCEPT,
     INVITE_RE,
     MIB,
+    PENDING_VERSION,
     PHOTO_MAX_BYTES,
     PRESET_TAGS,
     VIDEO_MAX_BYTES,
@@ -1551,6 +1560,7 @@ var TotoCoreBundle = function(exports) {
     VIDEO_MIMES,
     VIS_LABEL,
     albumReadyFrom,
+    albumVersionFrom,
     checkMediaLimits,
     cleanMediaIds,
     cleanTags,
