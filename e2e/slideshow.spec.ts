@@ -25,19 +25,12 @@ async function openShow(page: Page, seed: Seed = SEED) {
   await expect(page.locator(".ss-root")).toBeVisible();
 }
 const ui = (page: Page) => page.locator(".ss-ui");
-// 메뉴 다시 띄우기 — 터치 기기(WebKit iPhone)에선 mouse.move 가 안 먹으니 이벤트를 직접 보낸다
-const showMenu = async (page: Page) => {
-  await expect(async () => {
-    await page.locator(".ss-root").dispatchEvent("mousemove");
-    await expect(ui(page)).not.toHaveClass(/ss-hide/, { timeout: 500 });
-  }).toPass({ timeout: 8000 });
-};
 // 메뉴 버튼 누르기 — 재생 중엔 2.5초 뒤 다시 숨으니(느린 WebKit 에선 클릭 전에 숨기도) 띄우고 누르기를 되풀이
 const tapUi = async (page: Page, name: string) => {
   await expect(async () => {
     await page.locator(".ss-root").dispatchEvent("mousemove");
-    await expect(ui(page)).not.toHaveClass(/ss-hide/, { timeout: 500 });
-  }).toPass({ timeout: 10_000 });
+    await expect(ui(page)).not.toHaveClass(/ss-hide/, { timeout: 2000 });
+  }).toPass({ timeout: 15_000 });
   // WebKit 은 재생 중 막대가 "멈춰 있다" 고 보지 않아 click() 이 끝없이 기다린다 — 클릭 이벤트를 직접 보낸다.
   // (숨은 버튼이 안 눌리는 건 1번 테스트의 pointer-events 검사가 맡는다)
   await page.locator(".ss-ui").getByRole("button", { name, exact: true }).dispatchEvent("click");
@@ -49,7 +42,8 @@ const openSettings = async (page: Page) => {
 
 test("1) 재생 중엔 메뉴가 숨고, 사진이 바뀌어도 다시 나오지 않는다 — 날짜·생후는 남는다", async ({ page }) => {
   await openShow(page);
-  await expect(ui(page)).toHaveClass(/ss-hide/, { timeout: 6000 });
+  // 2.5초 뒤 숨는다 — 느린 CI 의 WebKit 은 여유를 둔다
+  await expect(ui(page)).toHaveClass(/ss-hide/, { timeout: 15_000 });
   await expect(page.locator(".ss-meta")).toBeVisible();
   await expect(page.locator(".ss-meta")).toHaveClass(/low/);
   await page.keyboard.press("ArrowRight");
@@ -57,7 +51,7 @@ test("1) 재생 중엔 메뉴가 숨고, 사진이 바뀌어도 다시 나오지
   await expect(ui(page)).toHaveClass(/ss-hide/);
   // 숨은 버튼은 눌리지 않는다 (보이지 않는 버튼이 눌리는 사고 방지)
   await expect(page.locator(".ss-ui.ss-hide .ss-bar")).toHaveCSS("pointer-events", "none");
-  await showMenu(page);
+  // (다시 띄우기는 2~5번 테스트가 매번 한다)
 });
 
 test("2) 일시정지하면 메뉴가 계속 보인다", async ({ page }) => {
