@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v69";
+const APP_VERSION = "v70";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1257,7 +1257,7 @@ const askTotoReply = async (letterId, force) => {
     let msg = error && error.message || "";
     try {
       const j = error.context && typeof error.context.json === "function" ? await error.context.json() : null;
-      if (j && j.error) msg = j.error === "gemini" ? "Gemini 오류: " + (j.message || "알 수 없음") : j.error;
+      if (j && j.error) msg = j.error === "gemini" ? "Gemini 오류: " + (j.message || "알 수 없음") : j.message || j.error;
     } catch (e) {}
     if (msg === "no_key") msg = "Gemini 키가 아직 없어요. Supabase 함수 비밀값 GEMINI_API_KEY 를 넣어 주세요.";else if (/Failed to send|404|not found|NOT_FOUND/i.test(msg)) msg = "또또 답장 함수(toto-reply)가 아직 설치되지 않았어요. docs/또또-자동답장.md 를 봐 주세요.";
     throw new Error(msg || "또또가 답장하지 못했어요.");
@@ -9115,7 +9115,7 @@ const ReplyBox = ({
       const r = await askTotoReply(letter.id, true);
       if (!r.reply) throw new Error("또또가 답장하지 못했어요.");
       setText(r.reply);
-      toast("🍼 또또가 답장했어요!", "success");
+      toast("🍼 또또가 답장했어요!" + (typeof r.left === "number" ? ` (오늘 ${r.left}번 남음)` : ""), "success");
       onSaved && onSaved({
         reply: r.reply,
         replyBy: r.replyBy,
@@ -9154,7 +9154,7 @@ const ReplyBox = ({
     className: "flex-1 text-sm py-2.5"
   }, letter.reply ? "🍼 또또가 다시 답장" : "🍼 또또가 답장")), /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400 mt-1.5"
-  }, "\uC0C8 \uD3B8\uC9C0\uC5D0\uB294 \uB610\uB610\uAC00 \uB098\uC774\uC5D0 \uB9DE\uB294 \uB9D0\uD22C\uB85C \uC790\uB3D9 \uB2F5\uC7A5\uD574\uC694. \uC9C1\uC811 \uC4F0\uBA74 \uADF8 \uB2F5\uC7A5\uC73C\uB85C \uBC14\uB00C\uC5B4\uC694."));
+  }, "\uC0C8 \uD3B8\uC9C0\uC5D0\uB294 \uB610\uB610\uAC00 \uB098\uC774\uC5D0 \uB9DE\uB294 \uB9D0\uD22C\uB85C \uC790\uB3D9 \uB2F5\uC7A5\uD574\uC694 (\uD55C \uC0AC\uB78C\uB2F9 \uD558\uB8E8 5\uBC88). \uC9C1\uC811 \uC4F0\uBA74 \uADF8 \uB2F5\uC7A5\uC73C\uB85C \uBC14\uB00C\uC5B4\uC694."));
 };
 
 /* ========================================================================
@@ -9239,7 +9239,7 @@ const Letters = () => {
     className: "underline"
   }, autoOn ? "끄기" : "켜기"), /*#__PURE__*/React.createElement("span", {
     className: "block text-[12px] opacity-80 mt-0.5"
-  }, "\uC0C8 \uD3B8\uC9C0\uC5D0 \uB610\uB610\uAC00 \uAC1C\uC6D4 \uC218\uC5D0 \uB9DE\uB294 \uD45C\uC815\xB7\uC639\uC54C\uC774\xB7\uB2E8\uC5B4\uB85C \uB2F5\uC7A5\uD574\uC694 (\uAD00\uB9AC\uC790\uB9CC \uBC14\uAFC0 \uC218 \uC788\uC5B4\uC694)")), authors.length > 1 && /*#__PURE__*/React.createElement("select", {
+  }, "\uC0C8 \uD3B8\uC9C0\uC5D0 \uB610\uB610\uAC00 \uAC1C\uC6D4 \uC218\uC5D0 \uB9DE\uB294 \uD45C\uC815\xB7\uC639\uC54C\uC774\xB7\uB2E8\uC5B4\uB85C \uB2F5\uC7A5\uD574\uC694 \xB7 \uD55C \uC0AC\uB78C\uB2F9 \uD558\uB8E8 5\uBC88 (\uAD00\uB9AC\uC790\uB9CC \uBC14\uAFC0 \uC218 \uC788\uC5B4\uC694)")), authors.length > 1 && /*#__PURE__*/React.createElement("select", {
     value: who,
     onChange: e => setWho(e.target.value),
     "aria-label": "\uB4F1\uB85D\uC790\uBCC4 \uBCF4\uAE30",
@@ -9407,7 +9407,7 @@ const LetterEditor = ({
         // 🍼 또또 자동 답장 — 기다리지 않는다. 함수가 없거나 실패해도 편지는 이미 저장됐다
         if (ref && ref.id && !(baby && baby.autoReply === false)) {
           askTotoReply(ref.id, false).then(r => {
-            if (r && r.reply) toast("🍼 또또가 답장했어요! 편지를 열어 보세요.", "success");
+            if (r && r.reply) toast("🍼 또또가 답장했어요! 편지를 열어 보세요." + (typeof r.left === "number" ? ` (오늘 ${r.left}번 남음)` : ""), "success");
           }).catch(() => {});
         }
         // 편지 횟수 +1 (메달용)
@@ -9797,13 +9797,17 @@ const DbFixCard = () => {
       }
     };
     (async () => {
-      const [s004, s005, s006] = await Promise.all([probe("invite_code_exists", {
+      const [s004, s005, s006a, s006b] = await Promise.all([probe("invite_code_exists", {
         p_code: ""
       }), probe("can_read_media_path", {
         p: ""
       }),
-      // 006 에 나중에 더한 pending_info(9장 관람자 사진 승인)로 묻는다 — 예전 006 만 적용했으면 다시 실행하라고 보인다
-      probe("pending_info", undefined)]);
+      // 006 에 나중에 더한 함수들로 묻는다 — 예전 006 만 적용했으면 다시 실행하라고 보인다
+      probe("pending_info", undefined),
+      // 9장 관람자 사진 승인
+      probe("toto_reply_left", undefined) // 10장 또또 답장 하루 5번
+      ]);
+      const s006 = s006a === true && s006b === true ? true : s006a === false || s006b === false ? false : "unknown";
       // 006 이 막 적용됐으면 앱 전체가 새 기능을 쓰도록 다시 묻는다
       if (s006 === true) albumFeat.probe(true);
       if (alive) setApplied({
@@ -9936,7 +9940,7 @@ const DbFixCard = () => {
   }, "\uD83D\uDCF8 ", albumPack ? albumPack.label : "006 앨범"), /*#__PURE__*/React.createElement("p", {
     className: "dbfix-006-status text-[12px] leading-relaxed text-slate-500 dark:text-slate-300",
     role: "status"
-  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인을 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인이 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
+  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번)을 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번)이 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-amber-700 dark:text-amber-300"
   }, "\uC704\uC758 004\xB7005 \uB97C \uBA3C\uC800 \uC801\uC6A9\uD55C \uB4A4\uC5D0 \uD558\uC138\uC694."), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-5 gap-1.5"

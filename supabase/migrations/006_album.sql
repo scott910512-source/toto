@@ -699,6 +699,74 @@ language sql stable security definer set search_path = public as $$
          else 0 end);
 $$;
 
+-- ============================================================================
+-- 10. 🍼 또또 자동 답장 — 한 사람(아이디)당 하루 5번까지 (한국 날짜 기준)
+--     Edge Function toto-reply 가 Gemini 를 부르기 직전에 toto_reply_take() 로
+--     한 칸을 쓴다. 표는 아무도 직접 읽고 쓰지 못하고(정책 없음), 아래 두 함수만
+--     자기 것(auth.uid())을 센다 → 앱이나 API 로 기록을 지워 늘릴 수 없다.
+--     편지를 지워도 오늘 쓴 횟수는 그대로다.
+-- ============================================================================
+create table if not exists public.toto_reply_log (
+  id      bigserial primary key,
+  user_id uuid not null,
+  at      timestamptz not null default now()
+);
+create index if not exists toto_reply_log_user_at on public.toto_reply_log (user_id, at);
+alter table public.toto_reply_log enable row level security;
+revoke all on public.toto_reply_log from public;
+do $trl$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on public.toto_reply_log from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke all on public.toto_reply_log from authenticated';
+  end if;
+end $trl$;
+
+-- 오늘 남은 횟수 (0~5)
+create or replace function public.toto_reply_left()
+returns int
+language sql stable security definer set search_path = public as $$
+  select case when auth.uid() is null then 0 else greatest(0, 5 - (
+    select count(*) from public.toto_reply_log
+    where user_id = auth.uid()
+      and at >= (date_trunc('day', now() at time zone 'Asia/Seoul') at time zone 'Asia/Seoul')
+  ))::int end;
+$$;
+
+-- 한 칸 쓰기: 쓰고 남은 횟수(0~4), 다 썼으면 -1
+create or replace function public.toto_reply_take()
+returns int
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+  v_n   int;
+begin
+  if v_uid is null then return -1; end if;
+  -- 같은 사람이 동시에 여러 번 불러도 5번을 넘지 않게 줄을 세운다
+  perform pg_advisory_xact_lock(hashtext('toto_reply:' || v_uid::text));
+  select count(*) into v_n from public.toto_reply_log
+   where user_id = v_uid
+     and at >= (date_trunc('day', now() at time zone 'Asia/Seoul') at time zone 'Asia/Seoul');
+  if v_n >= 5 then return -1; end if;
+  insert into public.toto_reply_log (user_id) values (v_uid);
+  -- 오래된 기록은 정리 (한 달 넘은 것)
+  delete from public.toto_reply_log where user_id = v_uid and at < now() - interval '31 days';
+  return 4 - v_n;
+end;
+$$;
+
+revoke execute on function public.toto_reply_left() from public;
+revoke execute on function public.toto_reply_take() from public;
+do $trg$
+begin
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'grant execute on function public.toto_reply_left() to authenticated';
+    execute 'grant execute on function public.toto_reply_take() to authenticated';
+  end if;
+end $trg$;
+
 create or replace function public.album_features()
 returns jsonb
 language sql immutable set search_path = public as $$

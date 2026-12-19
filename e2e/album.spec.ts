@@ -396,6 +396,14 @@ test.describe("DB 수정 카드 · 006", () => {
     await expect(box.getByRole("button", { name: "006 앨범 6번 SQL 복사" })).toBeVisible();
   });
 
+  test("19-c) 006 10장(또또 답장 하루 5번)이 없으면 다시 실행하라고 조각을 보인다", async ({ page }) => {
+    await open(page, { role: "admin", photos: 0, privatePhotos: 0, albumReady: true, replyLimit: false }, "#/more/dbfix", { sql: SQL });
+    const box = page.locator(".dbfix-006");
+    await expect(box.locator(".dbfix-006-status")).toContainText("예전 판");
+    await expect(box.locator(".dbfix-006-status")).toContainText("또또 답장(하루 5번)");
+    await expect(box.getByRole("button", { name: "006 앨범 6번 SQL 복사" })).toBeVisible();
+  });
+
   test("19) 적용돼 있으면 ✅ 만 보이고 조각은 숨긴다", async ({ page }) => {
     await open(page, { role: "admin", photos: 0, privatePhotos: 0, albumReady: true }, "#/more/dbfix", { sql: SQL });
     const box = page.locator(".dbfix-006");

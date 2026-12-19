@@ -49,7 +49,7 @@ describe("buildPrompt · cleanReply", () => {
 /* ── handle: 가짜 Supabase·Gemini 로 흐름을 본다 ── */
 const ENV: Env = { SUPABASE_URL: "https://sb.test", SUPABASE_ANON_KEY: "anon", GEMINI_API_KEY: "g-key", ALLOWED_ORIGINS: "https://app.test" };
 type Row = Record<string, unknown>;
-function fakeWorld(o: { role?: string; approved?: boolean; letter?: Row | null; baby?: Row; geminiText?: string; patchRows?: number } = {}) {
+function fakeWorld(o: { role?: string; approved?: boolean; letter?: Row | null; baby?: Row; geminiText?: string; patchRows?: number; take?: number | "missing" } = {}) {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const letter = o.letter === undefined ? { id: "L1", type: "letter", family_id: "f1", created_by: "u1", creator_name: "확인용", data: { title: "안녕", body: "사랑해" } } : o.letter;
   const fetchFn = async (url: string, init?: RequestInit): Promise<Response> => {
@@ -60,6 +60,7 @@ function fakeWorld(o: { role?: string; approved?: boolean; letter?: Row | null; 
     if (url.includes("/rest/v1/records") && (!init || !init.method)) return j(letter ? [letter] : []);
     if (url.includes("/rest/v1/records") && init?.method === "PATCH") return j(Array.from({ length: o.patchRows ?? 1 }, () => ({})));
     if (url.includes("/rest/v1/families")) return j([{ baby: o.baby ?? { name: "또또", birthDate: "2026-12-08" } }]);
+    if (url.includes("/rest/v1/rpc/toto_reply_take")) return o.take === "missing" ? j({ code: "PGRST202" }, 404) : j(o.take ?? 4);
     if (url.includes("generativelanguage")) return j({ candidates: [{ content: { parts: [{ text: o.geminiText ?? "또또: (꼼지락) 응애 🍼" }] } }] });
     return j({}, 404);
   };
@@ -157,5 +158,31 @@ describe("handle — 권한과 흐름", () => {
     const w = fakeWorld();
     await handle(post({ letterId: "L1" }), { ...ENV, GEMINI_MODEL: " models/gemini-9-test " }, w.fetchFn, NOW);
     expect(w.calls.find((c) => c.url.includes("generativelanguage"))!.url).toContain("/models/gemini-9-test:generateContent");
+  });
+  it("하루 5번을 다 쓰면 429 로 막고 Gemini 를 부르지 않는다", async () => {
+    const w = fakeWorld({ take: -1 });
+    const r = await handle(post({ letterId: "L1" }), ENV, w.fetchFn, NOW);
+    expect(r.status).toBe(429);
+    expect((await r.json()).error).toBe("limit");
+    expect(w.calls.some((c) => c.url.includes("generativelanguage"))).toBe(false);
+  });
+  it("남은 횟수를 돌려주고, 횟수는 부른 사람 토큰으로 센다", async () => {
+    const w = fakeWorld({ take: 2 });
+    const r = await handle(post({ letterId: "L1" }), ENV, w.fetchFn, NOW);
+    expect((await r.json()).left).toBe(2);
+    const q = w.calls.find((c) => c.url.includes("toto_reply_take"))!;
+    expect((q.init!.headers as Record<string, string>).Authorization).toBe("Bearer user-jwt");
+  });
+  it("제한 함수가 DB 에 없으면 제한 없이 돌리지 않고 멈춘다", async () => {
+    const w = fakeWorld({ take: "missing" });
+    const r = await handle(post({ letterId: "L1" }), ENV, w.fetchFn, NOW);
+    expect(r.status).toBe(503);
+    expect((await r.json()).error).toBe("no_limit");
+    expect(w.calls.some((c) => c.url.includes("generativelanguage"))).toBe(false);
+  });
+  it("이미 답장이 있거나 꺼져 있으면 횟수를 쓰지 않는다", async () => {
+    const w = fakeWorld({ letter: { id: "L1", type: "letter", family_id: "f1", created_by: "u1", data: { body: "x", reply: "이미" } } });
+    await handle(post({ letterId: "L1" }), ENV, w.fetchFn, NOW);
+    expect(w.calls.some((c) => c.url.includes("toto_reply_take"))).toBe(false);
   });
 });

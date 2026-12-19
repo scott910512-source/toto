@@ -34,6 +34,7 @@ test("1) 새 편지를 쓰면 또또 답장 함수를 부르고, 답장이 오�
   expect(c.force).toBe(false);
   expect(c.letterId).toMatch(/^n/);       // 방금 저장된 편지의 id
   await expect(page.getByText("🍼 또또가 답장했어요!")).toBeVisible();
+  await expect(page.getByText("(오늘 3번 남음)")).toBeVisible();
 });
 
 test("2) 함수가 아직 설치 안 됐어도 편지는 저장되고 오류 창이 뜨지 않는다", async ({ page }) => {
@@ -81,4 +82,11 @@ test("5) 가족(관리자 아님)은 자동 답장 스위치와 답장 쓰기를
   await expect(page.getByRole("button", { name: /또또 자동 답장/ })).toHaveCount(0);
   await page.getByText("사랑하는 또또에게").click();
   await expect(dialog(page).getByRole("button", { name: /또또가/ })).toHaveCount(0);
+});
+
+test("6) 하루 5번을 다 쓰면 '다시 답장' 에 이유를 알려 준다", async ({ page }) => {
+  await boot(page, { totoReply: "limit" });
+  await page.getByText("사랑하는 또또에게").click();
+  await dialog(page).getByRole("button", { name: "🍼 또또가 답장" }).click();
+  await expect(page.getByText("오늘 또또 답장은 5번까지예요. 내일 다시 해 주세요.")).toBeVisible();
 });

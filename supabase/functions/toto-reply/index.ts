@@ -54,6 +54,8 @@ const todayKst = (now: Date): number => {
 
 /** 기본 Gemini 모델 (비밀값 GEMINI_MODEL 로 바꿀 수 있다) */
 export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+/** 아이디당 하루 또또 답장 횟수 (실제 제한은 DB 함수 toto_reply_take 가 한다) */
+export const DAILY_LIMIT = 5;
 
 export function babyStage(baby: BabyInfo | null | undefined, now: Date = new Date()): Stage {
   const birth = ymdToUtc(baby?.birthDate || "");
@@ -215,6 +217,14 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, n
   const stage = babyStage(baby, now());
   const { system, user } = buildPrompt(babyName, stage, { title: data.title, body: data.body, writer: letter.creator_name });
 
+  /* 하루 5번 (아이디당, 한국 날짜) — DB 함수가 세고 막는다 (006 10장).
+     부른 사람 토큰으로 부르므로 그 사람 몫만 줄어든다. 함수가 없으면(006 을
+     다시 실행하지 않았으면) 제한 없이 돌리지 않고 멈춘다. */
+  const quota = await rest("rpc/toto_reply_take", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  if (!quota.ok) return json(503, { error: "no_limit", message: "DB 수정(006)을 다시 실행해야 또또 답장을 쓸 수 있어요 (하루 5번 제한)" }, cors);
+  const left = typeof quota.data === "number" ? quota.data : -1;
+  if (left < 0) return json(429, { error: "limit", message: `오늘 또또 답장은 ${DAILY_LIMIT}번까지예요. 내일 다시 해 주세요.` }, cors);
+
   /* 구글이 옛 모델을 새 사용자에게 막는다 (2.5-flash → "no longer available").
      기본은 GEMINI_MODEL 비밀값, 없으면 DEFAULT_MODEL. */
   const model = (env.GEMINI_MODEL || DEFAULT_MODEL).trim().replace(/^models\//, "").replace(/[^a-zA-Z0-9._-]/g, "");
@@ -249,7 +259,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, n
   // RLS 에 막히면 오류 없이 0줄이 바뀐다 → 바뀐 줄 수로 본다
   if (up.ok && !(Array.isArray(up.data) && up.data.length === 1)) return json(403, { error: "답장을 저장할 권한이 없어요" }, cors);
   if (!up.ok) return json(up.status === 401 || up.status === 403 ? 403 : 500, { error: "답장을 저장하지 못했어요" }, cors);
-  return json(200, reply, cors);
+  return json(200, { ...reply, left }, cors);
 }
 
 /* Supabase 에서 돌 때만 서버를 띄운다 (테스트에서는 handle 만 부른다) */

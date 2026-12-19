@@ -321,6 +321,24 @@ expect "남(친척)의 대기 사진은 못 지운다"             "$(askq "$A_F
 expect "올린 사람은 승인 전 사진을 지운다 (취소)"     "$(askq "$A_GRAND"  "$(del $PEN2)")" 1
 expect "아빠는 대기 사진을 지운다 (거절)"             "$(askq "$A_ADMIN"  "$(del $PEN2)")" 1
 
+echo "▶ 006 · 🍼 또또 답장 하루 5번 (아이디당)"
+take() { askq "$1" "select public.toto_reply_take()" authenticated commit; }
+expect "처음엔 5번 남음"                              "$(askq "$A_FAMILY" "select public.toto_reply_left()")" 5
+expect "1번째 → 4 남음"                               "$(take "$A_FAMILY")" 4
+expect "2번째 → 3 남음"                               "$(take "$A_FAMILY")" 3
+expect "3번째 → 2 남음"                               "$(take "$A_FAMILY")" 2
+expect "4번째 → 1 남음"                               "$(take "$A_FAMILY")" 1
+expect "5번째 → 0 남음"                               "$(take "$A_FAMILY")" 0
+expect "6번째는 거절 (-1)"                            "$(take "$A_FAMILY")" -1
+expect "다 쓰면 남은 횟수 0"                          "$(askq "$A_FAMILY" "select public.toto_reply_left()")" 0
+expect "다른 사람(아빠)은 따로 센다"                  "$(askq "$A_ADMIN"  "select public.toto_reply_left()")" 5
+expect "기록 표를 직접 읽을 수 없다"                  "$(askq "$A_FAMILY" "select count(*) from public.toto_reply_log")" ERR:42501
+expect "기록을 지워 횟수를 늘릴 수 없다"              "$(askq "$A_FAMILY" "delete from public.toto_reply_log returning 1")" ERR:42501
+expect "남의 이름으로 기록을 넣을 수 없다"            "$(askq "$A_FAMILY" "insert into public.toto_reply_log (user_id) values ('$A_GRAND') returning 1")" ERR:42501
+expect "로그인 전(anon)은 쓸 수 없다"                 "$(askq "" "select public.toto_reply_take()" anon)" ERR:42501
+run -d "$DB" -c "update public.toto_reply_log set at = at - interval '1 day' where user_id = '$A_FAMILY'" >/dev/null
+expect "다음 날(한국 날짜)이 되면 다시 5번"           "$(askq "$A_FAMILY" "select public.toto_reply_left()")" 5
+
 echo "▶ 006 · 기능 확인 · 버킷"
 expect "album_features() → version 7 (로그인 전에도)" "$(askq "" "select public.album_features() ->> 'version'" anon)" 7
 expect "버킷 크기 제한 100 MiB"                       "$(run -At -d "$DB" -c "select file_size_limit from storage.buckets where id = 'family-media'")" 104857600

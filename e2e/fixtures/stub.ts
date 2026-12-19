@@ -51,7 +51,9 @@ export type Seed = {
   recoveryUser?: { id: string; email: string };
   /** 🍼 toto-reply Edge Function — "ok" 면 또또 답장을 돌려주고 편지에 적는다.
       없으면 함수가 배포되지 않은 것처럼 실패한다 */
-  totoReply?: "ok" | "off" | "none";
+  totoReply?: "ok" | "off" | "none" | "limit";
+  /** 006 10장(또또 답장 하루 5번, toto_reply_left)이 DB 에 있나. 기본 true (albumReady 일 때) */
+  replyLimit?: boolean;
 };
 
 /* 출산 전 화면 테스트용 예정일 — 오늘에서 40일 뒤.
@@ -68,7 +70,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none",
+    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true,
     ...seed,
   };
 
@@ -287,6 +289,12 @@ export function stubScript(seed: Seed = {}): string {
         var pc = SEED.role === "admin" ? DB.media.filter(function (m) { return m.vis === "pending"; }).length : 0;
         return Promise.resolve({ data: { count: pc }, error: null });
       }
+      if (fn === "toto_reply_left") {
+        if (!SEED.albumReady || SEED.albumVersion < 7 || SEED.replyLimit === false) {
+          return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public.toto_reply_left without parameters in the schema cache" } });
+        }
+        return Promise.resolve({ data: 5, error: null });
+      }
       if (fn === "album_features" || fn === "invite_info" || fn === "revoke_invite" || fn === "family_role_info") {
         if (!SEED.albumReady) {
           return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn + " without parameters in the schema cache" } });
@@ -322,12 +330,14 @@ export function stubScript(seed: Seed = {}): string {
       window.__E2E.calls.push({ op: "invoke", fn: name, args: body });
       var fb = (DB.families[0] && DB.families[0].baby) || {};
       if (SEED.totoReply === "off" || (fb.autoReply === false && !body.force)) return Promise.resolve({ data: { skipped: "off" }, error: null });
+      if (SEED.totoReply === "limit") return Promise.resolve({ data: null, error: { message: "Edge Function returned a non-2xx status code",
+        context: { json: function () { return Promise.resolve({ error: "limit", message: "오늘 또또 답장은 5번까지예요. 내일 다시 해 주세요." }); } } } });
       if (SEED.totoReply !== "ok") return Promise.resolve({ data: null, error: { message: "Failed to send a request to the Edge Function" } });
       var row = DB.records.filter(function (x) { return x.id === body.letterId; })[0];
       if (!row) return Promise.resolve({ data: null, error: { message: "편지를 찾을 수 없어요" } });
       if (row.data && row.data.reply && !body.force) return Promise.resolve({ data: { skipped: "has_reply" }, error: null });
       var rep = { reply: body.force ? "(방긋) 아빠 또 왔다 🍼" : "(꼼지락꼼지락) 응애… 🍼", replyBy: "또또",
-        replyAt: new Date().toISOString(), replyAuto: true, replyStage: "newborn" };
+        replyAt: new Date().toISOString(), replyAuto: true, replyStage: "newborn", left: 3 };
       row.data = Object.assign({}, row.data, rep);
       return Promise.resolve({ data: rep, error: null });
     } },

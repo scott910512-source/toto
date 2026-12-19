@@ -1,4 +1,4 @@
--- 또또 006 앨범 · 7/7 조각
+-- 또또 006 앨범 · 7/8 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
@@ -64,24 +64,34 @@ language sql stable security definer set search_path = public as $$
          else 0 end);
 $$;
 
-create or replace function public.album_features()
-returns jsonb
-language sql immutable set search_path = public as $$
-  select '{"version": 7}'::jsonb;
-$$;
+create table if not exists public.toto_reply_log (
+  id      bigserial primary key,
+  user_id uuid not null,
+  at      timestamptz not null default now()
+);
 
-do $grants$
+create index if not exists toto_reply_log_user_at on public.toto_reply_log (user_id, at);
+
+alter table public.toto_reply_log enable row level security;
+
+revoke all on public.toto_reply_log from public;
+
+do $trl$
 begin
   if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'grant execute on function public.album_features() to anon';
-    execute 'grant execute on function public.invite_code_exists(text) to anon';
+    execute 'revoke all on public.toto_reply_log from anon';
   end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'grant execute on function public.album_features() to authenticated';
-    execute 'grant execute on function public.family_role_info() to authenticated';
-    execute 'grant execute on function public.pending_info() to authenticated';
-    execute 'grant execute on function public.invite_info() to authenticated';
-    execute 'grant execute on function public.revoke_invite() to authenticated';
-    execute 'grant execute on function public.reset_invite_code(int) to authenticated';
+    execute 'revoke all on public.toto_reply_log from authenticated';
   end if;
-end $grants$;
+end $trl$;
+
+create or replace function public.toto_reply_left()
+returns int
+language sql stable security definer set search_path = public as $$
+  select case when auth.uid() is null then 0 else greatest(0, 5 - (
+    select count(*) from public.toto_reply_log
+    where user_id = auth.uid()
+      and at >= (date_trunc('day', now() at time zone 'Asia/Seoul') at time zone 'Asia/Seoul')
+  ))::int end;
+$$;
