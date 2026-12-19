@@ -49,6 +49,9 @@ export type Seed = {
   inviteExpiresAt?: string;
   /** 재설정 링크(access_token)가 가리키는 계정 — 지금 로그인한 사람과 다르면 묻는다 */
   recoveryUser?: { id: string; email: string };
+  /** 🍼 toto-reply Edge Function — "ok" 면 또또 답장을 돌려주고 편지에 적는다.
+      없으면 함수가 배포되지 않은 것처럼 실패한다 */
+  totoReply?: "ok" | "off" | "none";
 };
 
 /* 출산 전 화면 테스트용 예정일 — 오늘에서 40일 뒤.
@@ -65,7 +68,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" },
+    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none",
     ...seed,
   };
 
@@ -313,6 +316,21 @@ export function stubScript(seed: Seed = {}): string {
       if (fn === "toggle_like") return Promise.resolve({ data: [UID], error: null });
       return Promise.resolve({ data: true, error: null });
     },
+    /* 🍼 Edge Function (toto-reply). 진짜 함수처럼 편지 data 에 답장을 합친다 */
+    functions: { invoke: function (name, opt) {
+      var body = (opt && opt.body) || {};
+      window.__E2E.calls.push({ op: "invoke", fn: name, args: body });
+      var fb = (DB.families[0] && DB.families[0].baby) || {};
+      if (SEED.totoReply === "off" || (fb.autoReply === false && !body.force)) return Promise.resolve({ data: { skipped: "off" }, error: null });
+      if (SEED.totoReply !== "ok") return Promise.resolve({ data: null, error: { message: "Failed to send a request to the Edge Function" } });
+      var row = DB.records.filter(function (x) { return x.id === body.letterId; })[0];
+      if (!row) return Promise.resolve({ data: null, error: { message: "편지를 찾을 수 없어요" } });
+      if (row.data && row.data.reply && !body.force) return Promise.resolve({ data: { skipped: "has_reply" }, error: null });
+      var rep = { reply: body.force ? "(방긋) 아빠 또 왔다 🍼" : "(꼼지락꼼지락) 응애… 🍼", replyBy: "또또",
+        replyAt: new Date().toISOString(), replyAuto: true, replyStage: "newborn" };
+      row.data = Object.assign({}, row.data, rep);
+      return Promise.resolve({ data: rep, error: null });
+    } },
     channel: function () { return { on: function () { return this; }, subscribe: function () { return this; } }; },
     removeChannel: function () {},
     storage: { from: function () { return {

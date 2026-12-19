@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v67";
+const APP_VERSION = "v68";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1238,6 +1238,32 @@ const deleteRecord = id => COL.records().doc(id).delete();
 /* 한 번 누르면 바로 저장되는 기록(기저귀·직전수유 반복·수면 시작)은
    잘못 누르기 쉽다. 저장 후 8초 동안 "실행취소" 를 띄워, 누르면 지운다.
    확인창을 앞에 세우면 빠른 기록의 의미가 없으므로 뒤에 두었다. */
+/* 🍼 또또 자동 답장 — Supabase Edge Function "toto-reply" 가 Gemini 로 답장을 만들어
+   편지에 적는다. Gemini 키는 Supabase 함수 비밀값에만 있고 앱에는 없다.
+   함수는 부른 사람의 로그인으로 편지를 읽고 써서 RLS 가 그대로 지킨다.
+   (supabase/functions/toto-reply, 설치: docs/또또-자동답장.md) */
+const askTotoReply = async (letterId, force) => {
+  if (!sb || !sb.functions) throw new Error("서버에 연결할 수 없어요.");
+  const {
+    data,
+    error
+  } = await sb.functions.invoke("toto-reply", {
+    body: {
+      letterId,
+      force: !!force
+    }
+  });
+  if (error) {
+    let msg = error && error.message || "";
+    try {
+      const j = error.context && typeof error.context.json === "function" ? await error.context.json() : null;
+      if (j && j.error) msg = j.error;
+    } catch (e) {}
+    if (msg === "no_key") msg = "Gemini 키가 아직 없어요. Supabase 함수 비밀값 GEMINI_API_KEY 를 넣어 주세요.";else if (/Failed to send|404|not found|NOT_FOUND/i.test(msg)) msg = "또또 답장 함수(toto-reply)가 아직 설치되지 않았어요. docs/또또-자동답장.md 를 봐 주세요.";
+    throw new Error(msg || "또또가 답장하지 못했어요.");
+  }
+  return data || {};
+};
 const addRecordUndoable = async (type, data, user, profile, toast, msg) => {
   const ref = await addRecord(type, data, user, profile);
   const id = ref && ref.id;
@@ -9063,16 +9089,39 @@ const ReplyBox = ({
     }
     setBusy(true);
     try {
+      // 직접 쓴 답장 — 또또 자동 답장 표시를 지운다
       const r = {
         reply: text.trim(),
         replyBy: profile && profile.name || "관리자",
-        replyAt: TS()
+        replyAt: TS(),
+        replyAuto: false
       };
       await COL.records().doc(letter.id).update(r);
       toast("답장을 남겼어요 💜", "success");
       onSaved && onSaved({
         ...r,
         replyAt: new Date()
+      });
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  // 🍼 또또가 (다시) 답장 — 관리자만. 지금 답장을 바꾼다
+  const regen = async () => {
+    setBusy(true);
+    try {
+      const r = await askTotoReply(letter.id, true);
+      if (!r.reply) throw new Error("또또가 답장하지 못했어요.");
+      setText(r.reply);
+      toast("🍼 또또가 답장했어요!", "success");
+      onSaved && onSaved({
+        reply: r.reply,
+        replyBy: r.replyBy,
+        replyAt: r.replyAt ? new Date(r.replyAt) : new Date(),
+        replyAuto: true,
+        replyStage: r.replyStage
       });
     } catch (e) {
       toast(errMsg(e), "error");
@@ -9089,13 +9138,23 @@ const ReplyBox = ({
     rows: "3",
     value: text,
     onChange: e => setText(e.target.value),
-    placeholder: "\uB530\uB73B\uD55C \uB2F5\uC7A5\uC744 \uB0A8\uACA8\uBCF4\uC138\uC694..."
-  }), /*#__PURE__*/React.createElement(Btn, {
+    placeholder: "\uB530\uB73B\uD55C \uB2F5\uC7A5\uC744 \uB0A8\uACA8\uBCF4\uC138\uC694...",
+    "aria-label": "\uB2F5\uC7A5 \uB0B4\uC6A9"
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2 mt-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
     variant: "lavender",
     onClick: save,
     disabled: busy,
-    className: "w-full mt-2 text-sm py-2.5"
-  }, busy ? "저장 중..." : letter.reply ? "답장 수정" : "답장 보내기"));
+    className: "flex-1 text-sm py-2.5"
+  }, busy ? "저장 중..." : letter.reply ? "✍️ 직접 답장 수정" : "✍️ 직접 답장"), /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: regen,
+    disabled: busy,
+    className: "flex-1 text-sm py-2.5"
+  }, letter.reply ? "🍼 또또가 다시 답장" : "🍼 또또가 답장")), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400 mt-1.5"
+  }, "\uC0C8 \uD3B8\uC9C0\uC5D0\uB294 \uB610\uB610\uAC00 \uB098\uC774\uC5D0 \uB9DE\uB294 \uB9D0\uD22C\uB85C \uC790\uB3D9 \uB2F5\uC7A5\uD574\uC694. \uC9C1\uC811 \uC4F0\uBA74 \uADF8 \uB2F5\uC7A5\uC73C\uB85C \uBC14\uB00C\uC5B4\uC694."));
 };
 
 /* ========================================================================
@@ -9116,6 +9175,31 @@ const Letters = () => {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState(null); // 수정할 편지
   const [viewing, setViewing] = useState(null); // 열람할 편지
+  const baby = useBaby();
+  const toast = useToast();
+  /* 바로 바뀐 것처럼 보이게 (가족 정보 실시간 갱신이 늦거나 없어도).
+     새 편지에 답장할지는 함수가 DB 의 값을 보고 정한다 */
+  const [autoLocal, setAutoLocal] = useState(null);
+  const autoOn = autoLocal != null ? autoLocal : !(baby && baby.autoReply === false);
+  const toggleAuto = async () => {
+    try {
+      await COL.settings().set({
+        autoReply: !autoOn
+      }, {
+        merge: true
+      });
+      setAutoLocal(!autoOn);
+      toast(autoOn ? "또또 자동 답장을 껐어요." : "🍼 또또 자동 답장을 켰어요.", "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+  // 또또 답장이 나중에 도착하면(실시간 갱신) 열어 둔 편지에도 반영
+  useEffect(() => {
+    if (!viewing || !all) return;
+    const f = all.find(l => l.id === viewing.id);
+    if (f && f.reply && f.reply !== viewing.reply) setViewing(f);
+  }, [all]);
 
   // 등록자 목록 (보이는 편지 기준)
   const authors = useMemo(() => {
@@ -9146,7 +9230,16 @@ const Letters = () => {
   }, "\uC6B0\uB9AC \uC544\uAE30\uC5D0\uAC8C \uB9C8\uC74C\uC744 \uB0A8\uACA8\uBCF4\uC138\uC694")), /*#__PURE__*/React.createElement(Btn, {
     onClick: openNew,
     className: "text-sm py-2 px-3"
-  }, "+ \uD3B8\uC9C0 \uC4F0\uAE30")), authors.length > 1 && /*#__PURE__*/React.createElement("select", {
+  }, "+ \uD3B8\uC9C0 \uC4F0\uAE30")), isAdmin && /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: toggleAuto,
+    "aria-pressed": autoOn,
+    className: "w-full text-left text-xs rounded-xl px-3 py-2 " + (autoOn ? "bg-violet-50 text-violet-600 dark:bg-violet-900/30 dark:text-violet-200" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300")
+  }, "\uD83C\uDF7C \uB610\uB610 \uC790\uB3D9 \uB2F5\uC7A5 ", autoOn ? "켜짐" : "꺼짐", " \xB7 ", /*#__PURE__*/React.createElement("span", {
+    className: "underline"
+  }, autoOn ? "끄기" : "켜기"), /*#__PURE__*/React.createElement("span", {
+    className: "block text-[12px] opacity-80 mt-0.5"
+  }, "\uC0C8 \uD3B8\uC9C0\uC5D0 \uB610\uB610\uAC00 \uAC1C\uC6D4 \uC218\uC5D0 \uB9DE\uB294 \uD45C\uC815\xB7\uC639\uC54C\uC774\xB7\uB2E8\uC5B4\uB85C \uB2F5\uC7A5\uD574\uC694 (\uAD00\uB9AC\uC790\uB9CC \uBC14\uAFC0 \uC218 \uC788\uC5B4\uC694)")), authors.length > 1 && /*#__PURE__*/React.createElement("select", {
     value: who,
     onChange: e => setWho(e.target.value),
     "aria-label": "\uB4F1\uB85D\uC790\uBCC4 \uBCF4\uAE30",
@@ -9180,7 +9273,7 @@ const Letters = () => {
     className: "flex items-center gap-1 shrink-0"
   }, l.reply && (isAdmin || l.createdBy === user.uid) && /*#__PURE__*/React.createElement("span", {
     className: "text-[12px] bg-violet-100 text-violet-600 dark:bg-violet-900/40 rounded-full px-1.5 py-0.5"
-  }, "\uD83D\uDC9C \uB2F5\uC7A5"), l.image && /*#__PURE__*/React.createElement("span", {
+  }, l.replyAuto ? "🍼 답장" : "💜 답장"), l.image && /*#__PURE__*/React.createElement("span", {
     className: "text-xs text-slate-300"
   }, "\uD83D\uDDBC\uFE0F"))), /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 dark:text-slate-300 line-clamp-2",
@@ -9212,7 +9305,7 @@ const Letters = () => {
     className: "bg-violet-50 dark:bg-violet-900/20 rounded-xl p-3"
   }, /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-violet-500 mb-1"
-  }, "\uD83D\uDC9C ", viewing.replyBy || "관리자", "\uC758 \uB2F5\uC7A5 \xB7 ", fmtDateTime(viewing.replyAt)), /*#__PURE__*/React.createElement("p", {
+  }, viewing.replyAuto ? "🍼" : "💜", " ", viewing.replyBy || "관리자", "\uC758 \uB2F5\uC7A5 \xB7 ", fmtDateTime(viewing.replyAt)), /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-700 dark:text-slate-200 whitespace-pre-wrap"
   }, viewing.reply)), isAdmin && /*#__PURE__*/React.createElement(ReplyBox, {
     letter: viewing,
@@ -9260,6 +9353,7 @@ const LetterEditor = ({
     profile
   } = useAuth();
   const toast = useToast();
+  const baby = useBaby();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [image, setImage] = useState(null); // dataURL
@@ -9303,13 +9397,19 @@ const LetterEditor = ({
         });
         toast("편지를 수정했어요.", "success");
       } else {
-        await addRecord("letter", {
+        const ref = await addRecord("letter", {
           title,
           body,
           image: image || null,
           vis,
           at: TS()
         }, user, profile);
+        // 🍼 또또 자동 답장 — 기다리지 않는다. 함수가 없거나 실패해도 편지는 이미 저장됐다
+        if (ref && ref.id && !(baby && baby.autoReply === false)) {
+          askTotoReply(ref.id, false).then(r => {
+            if (r && r.reply) toast("🍼 또또가 답장했어요! 편지를 열어 보세요.", "success");
+          }).catch(() => {});
+        }
         // 편지 횟수 +1 (메달용)
         await COL.users().doc(user.uid).update({
           letterCount: SV.increment(1)

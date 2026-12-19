@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=67"></script>
+  <script src="vendor/toto-core.js?v=68"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=67"></script>
+  <script src="vendor/toto-sql.js?v=68"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=67" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=68" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -519,7 +519,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v67";
+  const APP_VERSION = "v68";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1245,6 +1245,23 @@
   /* 한 번 누르면 바로 저장되는 기록(기저귀·직전수유 반복·수면 시작)은
      잘못 누르기 쉽다. 저장 후 8초 동안 "실행취소" 를 띄워, 누르면 지운다.
      확인창을 앞에 세우면 빠른 기록의 의미가 없으므로 뒤에 두었다. */
+  /* 🍼 또또 자동 답장 — Supabase Edge Function "toto-reply" 가 Gemini 로 답장을 만들어
+     편지에 적는다. Gemini 키는 Supabase 함수 비밀값에만 있고 앱에는 없다.
+     함수는 부른 사람의 로그인으로 편지를 읽고 써서 RLS 가 그대로 지킨다.
+     (supabase/functions/toto-reply, 설치: docs/또또-자동답장.md) */
+  const askTotoReply = async (letterId, force) => {
+    if (!sb || !sb.functions) throw new Error("서버에 연결할 수 없어요.");
+    const { data, error } = await sb.functions.invoke("toto-reply", { body: { letterId, force: !!force } });
+    if (error) {
+      let msg = (error && error.message) || "";
+      try { const j = error.context && typeof error.context.json === "function" ? await error.context.json() : null; if (j && j.error) msg = j.error; } catch (e) {}
+      if (msg === "no_key") msg = "Gemini 키가 아직 없어요. Supabase 함수 비밀값 GEMINI_API_KEY 를 넣어 주세요.";
+      else if (/Failed to send|404|not found|NOT_FOUND/i.test(msg)) msg = "또또 답장 함수(toto-reply)가 아직 설치되지 않았어요. docs/또또-자동답장.md 를 봐 주세요.";
+      throw new Error(msg || "또또가 답장하지 못했어요.");
+    }
+    return data || {};
+  };
+
   const addRecordUndoable = async (type, data, user, profile, toast, msg) => {
     const ref = await addRecord(type, data, user, profile);
     const id = ref && ref.id;
@@ -5957,17 +5974,33 @@
       if (!text.trim()) { toast("답장을 입력해주세요.", "error"); return; }
       setBusy(true);
       try {
-        const r = { reply: text.trim(), replyBy: (profile && profile.name) || "관리자", replyAt: TS() };
+        // 직접 쓴 답장 — 또또 자동 답장 표시를 지운다
+        const r = { reply: text.trim(), replyBy: (profile && profile.name) || "관리자", replyAt: TS(), replyAuto: false };
         await COL.records().doc(letter.id).update(r);
         toast("답장을 남겼어요 💜", "success");
         onSaved && onSaved({ ...r, replyAt: new Date() });
       } catch (e) { toast(errMsg(e), "error"); } finally { setBusy(false); }
     };
+    // 🍼 또또가 (다시) 답장 — 관리자만. 지금 답장을 바꾼다
+    const regen = async () => {
+      setBusy(true);
+      try {
+        const r = await askTotoReply(letter.id, true);
+        if (!r.reply) throw new Error("또또가 답장하지 못했어요.");
+        setText(r.reply);
+        toast("🍼 또또가 답장했어요!", "success");
+        onSaved && onSaved({ reply: r.reply, replyBy: r.replyBy, replyAt: r.replyAt ? new Date(r.replyAt) : new Date(), replyAuto: true, replyStage: r.replyStage });
+      } catch (e) { toast(errMsg(e), "error"); } finally { setBusy(false); }
+    };
     return (
       <div className="border-t border-slate-100 dark:border-slate-700 pt-3">
         <p className="text-xs font-medium text-violet-500 mb-1.5">💜 답장 쓰기 (작성자만 볼 수 있어요)</p>
-        <textarea className={inputCls} rows="3" value={text} onChange={(e) => setText(e.target.value)} placeholder="따뜻한 답장을 남겨보세요..." />
-        <Btn variant="lavender" onClick={save} disabled={busy} className="w-full mt-2 text-sm py-2.5">{busy ? "저장 중..." : (letter.reply ? "답장 수정" : "답장 보내기")}</Btn>
+        <textarea className={inputCls} rows="3" value={text} onChange={(e) => setText(e.target.value)} placeholder="따뜻한 답장을 남겨보세요..." aria-label="답장 내용" />
+        <div className="flex gap-2 mt-2">
+          <Btn variant="lavender" onClick={save} disabled={busy} className="flex-1 text-sm py-2.5">{busy ? "저장 중..." : (letter.reply ? "✍️ 직접 답장 수정" : "✍️ 직접 답장")}</Btn>
+          <Btn variant="ghost" onClick={regen} disabled={busy} className="flex-1 text-sm py-2.5">{letter.reply ? "🍼 또또가 다시 답장" : "🍼 또또가 답장"}</Btn>
+        </div>
+        <p className="text-[12px] text-slate-400 mt-1.5">새 편지에는 또또가 나이에 맞는 말투로 자동 답장해요. 직접 쓰면 그 답장으로 바뀌어요.</p>
       </div>
     );
   };
@@ -5986,6 +6019,25 @@
     const [editorOpen, setEditorOpen] = useState(false);
     const [editing, setEditing] = useState(null); // 수정할 편지
     const [viewing, setViewing] = useState(null); // 열람할 편지
+    const baby = useBaby();
+    const toast = useToast();
+    /* 바로 바뀐 것처럼 보이게 (가족 정보 실시간 갱신이 늦거나 없어도).
+       새 편지에 답장할지는 함수가 DB 의 값을 보고 정한다 */
+    const [autoLocal, setAutoLocal] = useState(null);
+    const autoOn = autoLocal != null ? autoLocal : !(baby && baby.autoReply === false);
+    const toggleAuto = async () => {
+      try {
+        await COL.settings().set({ autoReply: !autoOn }, { merge: true });
+        setAutoLocal(!autoOn);
+        toast(autoOn ? "또또 자동 답장을 껐어요." : "🍼 또또 자동 답장을 켰어요.", "success");
+      } catch (e) { toast(errMsg(e), "error"); }
+    };
+    // 또또 답장이 나중에 도착하면(실시간 갱신) 열어 둔 편지에도 반영
+    useEffect(() => {
+      if (!viewing || !all) return;
+      const f = all.find((l) => l.id === viewing.id);
+      if (f && f.reply && f.reply !== viewing.reply) setViewing(f);
+    }, [all]);
 
     // 등록자 목록 (보이는 편지 기준)
     const authors = useMemo(() => {
@@ -6009,6 +6061,13 @@
           </div>
           <Btn onClick={openNew} className="text-sm py-2 px-3">+ 편지 쓰기</Btn>
         </div>
+        {isAdmin && (
+          <button type="button" onClick={toggleAuto} aria-pressed={autoOn}
+            className={"w-full text-left text-xs rounded-xl px-3 py-2 " + (autoOn ? "bg-violet-50 text-violet-600 dark:bg-violet-900/30 dark:text-violet-200" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300")}>
+            🍼 또또 자동 답장 {autoOn ? "켜짐" : "꺼짐"} · <span className="underline">{autoOn ? "끄기" : "켜기"}</span>
+            <span className="block text-[12px] opacity-80 mt-0.5">새 편지에 또또가 개월 수에 맞는 표정·옹알이·단어로 답장해요 (관리자만 바꿀 수 있어요)</span>
+          </button>
+        )}
 
         {/* 등록자별 필터 */}
         {authors.length > 1 && (
@@ -6030,7 +6089,7 @@
                     <div className="flex items-center justify-between mb-1 gap-2">
                       <h3 className="font-bold text-slate-800 dark:text-white truncate">{isPrivate(l) && "🔒 "}{l.title || "(제목 없음)"}</h3>
                       <div className="flex items-center gap-1 shrink-0">
-                        {l.reply && (isAdmin || l.createdBy === user.uid) && <span className="text-[12px] bg-violet-100 text-violet-600 dark:bg-violet-900/40 rounded-full px-1.5 py-0.5">💜 답장</span>}
+                        {l.reply && (isAdmin || l.createdBy === user.uid) && <span className="text-[12px] bg-violet-100 text-violet-600 dark:bg-violet-900/40 rounded-full px-1.5 py-0.5">{l.replyAuto ? "🍼 답장" : "💜 답장"}</span>}
                         {l.image && <span className="text-xs text-slate-300">🖼️</span>}
                       </div>
                     </div>
@@ -6055,7 +6114,7 @@
               {/* 답장: 편지 작성자와 관리자만 볼 수 있음 */}
               {viewing.reply && (isAdmin || viewing.createdBy === user.uid) && (
                 <div className="bg-violet-50 dark:bg-violet-900/20 rounded-xl p-3">
-                  <p className="text-[12px] text-violet-500 mb-1">💜 {viewing.replyBy || "관리자"}의 답장 · {fmtDateTime(viewing.replyAt)}</p>
+                  <p className="text-[12px] text-violet-500 mb-1">{viewing.replyAuto ? "🍼" : "💜"} {viewing.replyBy || "관리자"}의 답장 · {fmtDateTime(viewing.replyAt)}</p>
                   <p className="text-sm text-slate-700 dark:text-slate-200 whitespace-pre-wrap">{viewing.reply}</p>
                 </div>
               )}
@@ -6080,6 +6139,7 @@
   const LetterEditor = ({ open, onClose, letter }) => {
     const { user, profile } = useAuth();
     const toast = useToast();
+    const baby = useBaby();
     const [title, setTitle] = useState("");
     const [body, setBody] = useState("");
     const [image, setImage] = useState(null); // dataURL
@@ -6113,7 +6173,13 @@
           await COL.records().doc(letter.id).update({ title, body, image: image || null, vis });
           toast("편지를 수정했어요.", "success");
         } else {
-          await addRecord("letter", { title, body, image: image || null, vis, at: TS() }, user, profile);
+          const ref = await addRecord("letter", { title, body, image: image || null, vis, at: TS() }, user, profile);
+          // 🍼 또또 자동 답장 — 기다리지 않는다. 함수가 없거나 실패해도 편지는 이미 저장됐다
+          if (ref && ref.id && !(baby && baby.autoReply === false)) {
+            askTotoReply(ref.id, false)
+              .then((r) => { if (r && r.reply) toast("🍼 또또가 답장했어요! 편지를 열어 보세요.", "success"); })
+              .catch(() => {});
+          }
           // 편지 횟수 +1 (메달용)
           await COL.users().doc(user.uid).update({ letterCount: SV.increment(1) }).catch(() => {});
           toast("편지를 남겼어요 💛", "success");
@@ -8405,7 +8471,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=67"></script>
+  <script src="vendor/app-compiled.js?v=68"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
