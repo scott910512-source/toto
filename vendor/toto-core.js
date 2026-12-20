@@ -907,6 +907,35 @@ var TotoCoreBundle = function(exports) {
       if (res.status === 404) return;
       if (!res.ok) throw fail(res);
     }
+    async function streamUrl(key) {
+      try {
+        if (!isValidDeskKey(key)) return null;
+        const res = await doFetch(`${url}/sign/${key}`, { method: "POST", headers: await authed() });
+        if (!res.ok) return null;
+        const j = await res.json().catch(() => ({}));
+        return typeof j.path === "string" && j.path.startsWith(`/o/${key}?st=`) ? url + j.path : null;
+      } catch {
+        return null;
+      }
+    }
+    async function frame(key, kind) {
+      var _a2;
+      const waits = (_a2 = o.retryMs) != null ? _a2 : [1500, 3e3];
+      try {
+        for (let i = 0; ; i++) {
+          const res = await doFetch(`${objUrl(key)}?frame=${kind}`, { method: "GET", headers: await authed() });
+          if (res.status === 429 && i < waits.length) {
+            await new Promise((ok) => setTimeout(ok, waits[i]));
+            continue;
+          }
+          if (!res.ok) return null;
+          const b = await res.blob();
+          return b.size > 100 ? b : null;
+        }
+      } catch {
+        return null;
+      }
+    }
     async function backupStatus() {
       const res = await doFetch(`${url}/backup/status`, { method: "GET", headers: await authed(), cache: "no-store" });
       if (res.status === 404) return { ...parseBackupStatus({}), available: false, enabled: false };
@@ -922,7 +951,7 @@ var TotoCoreBundle = function(exports) {
       if (!res.ok) throw fail(res);
       return { started: true, running: true };
     }
-    return { url, health, put, get, size, del, backupStatus, backupRun };
+    return { url, health, put, get, size, del, streamUrl, frame, backupStatus, backupRun };
   }
   function deskError(status) {
     switch (status) {

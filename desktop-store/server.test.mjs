@@ -516,3 +516,113 @@ test("백업 계정 비밀번호가 틀리면 실패로 남지만 서버는 그�
     assert.equal(s.backup.status().lastRun.ok, false);
   } finally { s.close(); await fs.rm(d, { recursive: true, force: true }); }
 });
+
+/* ── 영상: 부분 전송 · 임시 주소 · 첫 장면 ─────────────────────────── */
+const VKEY = "fam-1/2026/12/vrange_o.mp4";
+const VBODY = Buffer.from("0123456789ABCDEF");
+const putVideo = (r, key = VKEY) => r("PUT", `/o/${key}`, { token: TOK.dad, body: VBODY, headers: { "Content-Type": "video/mp4" } });
+
+test("영상: 부분 전송(Range) — 다 받기 전에 재생할 수 있게 나눠 준다", async () => {
+  assert.equal((await putVideo(req)).status, 201);
+  const all = await req("GET", `/o/${VKEY}`, { token: TOK.dad });
+  assert.equal(all.status, 200);
+  assert.equal(all.headers.get("accept-ranges"), "bytes");
+  assert.equal(await all.text(), "0123456789ABCDEF");
+  const cases = [["bytes=4-7", "4567", "bytes 4-7/16"], ["bytes=-3", "DEF", "bytes 13-15/16"], ["bytes=10-", "ABCDEF", "bytes 10-15/16"], ["bytes=5-999", "56789ABCDEF", "bytes 5-15/16"]];
+  for (const [range, text, cr] of cases) {
+    const r = await req("GET", `/o/${VKEY}`, { token: TOK.dad, headers: { Range: range } });
+    assert.equal(r.status, 206, range);
+    assert.equal(r.headers.get("content-range"), cr);
+    assert.equal(r.headers.get("content-type"), "video/mp4");
+    assert.equal(await r.text(), text);
+  }
+  const past = await req("GET", `/o/${VKEY}`, { token: TOK.dad, headers: { Range: "bytes=99-" } });
+  assert.equal(past.status, 416);
+  assert.equal(past.headers.get("content-range"), "bytes */16");
+  const odd = await req("GET", `/o/${VKEY}`, { token: TOK.dad, headers: { Range: "bytes=a-b" } });
+  assert.equal(odd.status, 200);   // 못 알아듣는 Range 는 통째로
+  const head = await req("HEAD", `/o/${VKEY}`, { token: TOK.dad });
+  assert.equal(head.headers.get("content-length"), "16");
+});
+
+test("영상 임시 주소: 부모만 받고, 그 영상 하나만 토큰 없이 읽는다", async () => {
+  assert.equal((await req("POST", `/sign/${VKEY}`)).status, 401);
+  assert.equal((await req("POST", `/sign/${VKEY}`, { token: TOK.viewer })).status, 403);   // 관람 계정
+  assert.equal((await req("POST", `/sign/${VKEY}`, { token: TOK.other })).status, 403);    // 다른 가족
+  assert.equal((await req("POST", `/sign/${VKEY}`, { token: TOK.mom })).status, 403);      // media 행이 안 보이는 부모
+  assert.equal((await req("GET", `/sign/${VKEY}`, { token: TOK.dad })).status, 405);
+  assert.equal((await req("POST", "/sign/fam-1/2026/12/shared_o.jpg", { token: TOK.dad })).status, 400);   // 사진에는 안 만든다
+  assert.equal((await req("POST", "/sign/fam-1/2026/12/nofile_o.mp4", { token: TOK.dad })).status, 403);
+
+  const j = await (await req("POST", `/sign/${VKEY}`, { token: TOK.dad })).json();
+  assert.match(j.path, /^\/o\/fam-1\/2026\/12\/vrange_o\.mp4\?st=\d{13}\.[\w-]{43}$/);
+  assert.ok(j.expiresAt > Date.now() && j.expiresAt <= Date.now() + 600_000);
+  const ok = await fetch(base + j.path, { headers: { Range: "bytes=0-3" } });
+  assert.equal(ok.status, 206);
+  assert.equal(await ok.text(), "0123");
+  assert.equal((await fetch(base + j.path, { method: "HEAD" })).status, 200);
+
+  const st = j.path.split("?st=")[1];
+  assert.equal((await putVideo(req, "fam-1/2026/12/vrange2_o.mp4")).status, 201);
+  assert.equal((await fetch(`${base}/o/fam-1/2026/12/vrange2_o.mp4?st=${st}`)).status, 403);   // 다른 영상에는 안 통한다
+  assert.equal((await fetch(`${base}/o/fam-1/2026/12/shared_o.jpg?st=${st}`)).status, 403);
+  const [exp, sig] = st.split(".");
+  assert.equal((await fetch(`${base}/o/${VKEY}?st=${Number(exp) + 60000}.${sig}`)).status, 403);   // 기한을 늘려 보기
+  assert.equal((await fetch(`${base}/o/${VKEY}?st=${exp}.${sig.slice(0, -1)}${sig.endsWith("A") ? "B" : "A"}`)).status, 403);
+  assert.equal((await fetch(`${base}/o/${VKEY}?st=`)).status, 403);
+  assert.equal((await fetch(base + j.path, { method: "DELETE" })).status, 405);   // 읽기만
+  assert.equal((await fetch(base + j.path, { method: "PUT", body: "x" })).status, 405);
+  assert.equal((await req("GET", `/o/${VKEY}`)).status, 401);   // 서명 없이는 여전히 로그인이 필요
+
+  // 다시 켠 서버(비밀값이 새로 생김)는 옛 주소를 받지 않고, 기한이 지나면 끝
+  const s2 = createServer({ dataDir: dir, supabaseUrl: `http://127.0.0.1:${supa.address().port}`, anonKey: "anon", minFreeMb: 0, log: () => {}, signTtlSec: 1 });
+  await new Promise((ok2) => s2.listen(0, ok2));
+  const b2 = `http://127.0.0.1:${s2.address().port}`;
+  try {
+    assert.equal((await fetch(b2 + j.path)).status, 403);
+    const k = await (await reqAt(b2)("POST", `/sign/${VKEY}`, { token: TOK.dad })).json();
+    assert.equal((await fetch(b2 + k.path)).status, 200);
+    await pause(1200);
+    assert.equal((await fetch(b2 + k.path)).status, 403);
+  } finally { s2.close(); }
+});
+
+test("영상 첫 장면: ffmpeg 결과를 jpg 로 주고, 없으면 501", async () => {
+  const calls = []; let mode = "ok";
+  const jpg = (n) => Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(200, n)]);
+  const s3 = createServer({
+    dataDir: dir, supabaseUrl: `http://127.0.0.1:${supa.address().port}`, anonKey: "anon", minFreeMb: 0, log: () => {},
+    frameFn: async (file, side, q, at) => {
+      calls.push({ file: path.basename(file), side, at });
+      if (mode === "enoent") throw Object.assign(new Error("spawn ffmpeg ENOENT"), { code: "ENOENT" });
+      if (mode === "fail") throw new Error("Invalid data");
+      if (mode === "short" && at > 0) return Buffer.alloc(0);
+      return jpg(side === 400 ? 1 : 2);
+    },
+  });
+  await new Promise((ok) => s3.listen(0, ok));
+  const r3 = reqAt(`http://127.0.0.1:${s3.address().port}`);
+  try {
+    const key = "fam-1/2026/12/frame_o.mov";
+    assert.equal((await r3("PUT", `/o/${key}`, { token: TOK.dad, body: VBODY, headers: { "Content-Type": "video/quicktime" } })).status, 201);
+    const t = await r3("GET", `/o/${key}?frame=t`, { token: TOK.dad });
+    assert.equal(t.status, 200);
+    assert.equal(t.headers.get("content-type"), "image/jpeg");
+    assert.equal((await t.arrayBuffer()).byteLength, 202);
+    assert.deepEqual(calls.at(-1), { file: "frame_o.mov", side: 400, at: 0.1 });
+    await r3("GET", `/o/${key}?frame=p`, { token: TOK.dad });
+    assert.equal(calls.at(-1).side, 1280);
+    assert.equal((await r3("GET", `/o/${key}?frame=x`, { token: TOK.dad })).status, 400);
+    assert.equal((await r3("GET", "/o/fam-1/2026/12/shared_o.jpg?frame=p", { token: TOK.dad })).status, 400);   // 사진은 아니다
+    assert.equal((await r3("GET", `/o/${key}?frame=p`)).status, 401);
+    assert.equal((await r3("GET", `/o/${key}?frame=p`, { token: TOK.viewer })).status, 403);
+    assert.equal((await r3("GET", "/o/fam-1/2026/12/gone_o.mp4?frame=p", { token: TOK.dad })).status, 403);
+    mode = "short"; calls.length = 0;   // 0.1초보다 짧은 영상 → 맨 앞에서 다시
+    assert.equal((await r3("GET", `/o/${key}?frame=t`, { token: TOK.dad })).status, 200);
+    assert.deepEqual(calls.map((c) => c.at), [0.1, 0]);
+    mode = "enoent";
+    assert.equal((await r3("GET", `/o/${key}?frame=t`, { token: TOK.dad })).status, 501);
+    mode = "fail";
+    assert.equal((await r3("GET", `/o/${key}?frame=t`, { token: TOK.dad })).status, 422);
+  } finally { s3.close(); }
+});

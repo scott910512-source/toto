@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v75";
+const APP_VERSION = "v76";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -6589,26 +6589,40 @@ const readVideoMeta = file => new Promise(resolve => {
       frame
     });
   };
-  const timer = setTimeout(() => finish(null), 10000);
+  let timer = setTimeout(() => finish(null), 10000);
   v.addEventListener("loadedmetadata", () => {
     duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : null;
     width = v.videoWidth || null;
     height = v.videoHeight || null;
-    v.addEventListener("seeked", async () => {
+    /* 길이는 읽었다. 첫 장면은 4초만 더 기다린다 — 아이폰은 여기서 끝내 안 주는 일이 잦아
+       영상 하나에 10초씩 멈췄다. 못 만들면 데스크탑이 대신 만든다 (uploadVideoFile). */
+    clearTimeout(timer);
+    timer = setTimeout(() => finish(null), 4000);
+    let shot = false;
+    const shoot = async () => {
+      if (shot || done || !v.videoWidth || v.readyState < 2) return; // 아직 그릴 화면이 없다
+      shot = true;
       const preview = await grabFrame(v, PREVIEW_PX, 0.85);
       const thumb = preview ? await grabFrame(v, 400, 0.8) : null;
+      try {
+        v.pause();
+      } catch (e) {/* 무시 */}
       finish(preview ? {
         preview,
         thumb
       } : null);
-    }, {
-      once: true
-    });
+    };
+    for (const ev of ["seeked", "loadeddata", "timeupdate"]) v.addEventListener(ev, shoot);
     try {
       v.currentTime = Math.min(0.1, duration ? duration / 2 : 0.1);
     } catch (e) {
       finish(null);
     }
+    /* 아이폰 사파리는 재생을 시작해야 화면을 읽어 온다 (소리 없이·playsInline 이라 허용된다) */
+    try {
+      const pr = v.play();
+      if (pr && pr.catch) pr.catch(() => {});
+    } catch (e) {/* 무시 */}
   }, {
     once: true
   });
@@ -6653,6 +6667,15 @@ const uploadVideoFile = async (file, frame, onStep, desk = null) => {
   let previewPath = null,
     thumbPath = null;
   if (onStep) onStep(70);
+  if (onDesk && !(frame && frame.preview)) {
+    /* 폰이 첫 장면을 못 만들었다 → 방금 원본을 받은 데스크탑이 만들어 준다 (없으면 썸네일 없이) */
+    const pv = await desk.client.frame(key, "p");
+    if (pv) frame = {
+      ...(frame || {}),
+      preview: pv,
+      thumb: await desk.client.frame(key, "t")
+    };
+  }
   if (frame && frame.preview) {
     const p = `${base}_p.jpg`;
     if (!(await sb.storage.from(BUCKET).upload(p, frame.preview, {
@@ -8175,6 +8198,11 @@ const Slideshow = ({
     (async () => {
       try {
         if (isDeskPath(cur.storagePath)) {
+          const su = desk.client ? await desk.client.streamUrl(deskKey(cur.storagePath)) : null;
+          if (su) {
+            if (alive) setVsrc(su);
+            return;
+          }
           const {
             blob,
             original
@@ -8747,6 +8775,7 @@ const PhotoDetail = ({
      받아서 blob 주소로. 초대 가족은 첫 프레임 미리보기만 본다. */
   const [videoSrc, setVideoSrc] = useState(null);
   const [videoErr, setVideoErr] = useState(null);
+  const [noStream, setNoStream] = useState(null); // 바로 재생이 안 된 영상 id → 통째로 받아서 튼다
   const isVid = !!p && AL.isVideo(p);
   useEffect(() => {
     setVideoSrc(null);
@@ -8757,6 +8786,12 @@ const PhotoDetail = ({
     (async () => {
       try {
         if (isDeskPath(p.storagePath)) {
+          /* 데스크탑 영상 — 다 받을 때까지 기다리지 않게 10분짜리 주소로 바로 튼다 (옛 서버면 null) */
+          const su = deskForVideo.client && noStream !== p.id ? await deskForVideo.client.streamUrl(deskKey(p.storagePath)) : null;
+          if (su) {
+            if (alive) setVideoSrc(su);
+            return;
+          }
           const {
             blob,
             original
@@ -8781,7 +8816,7 @@ const PhotoDetail = ({
         } catch (e) {}
       }
     };
-  }, [p && p.id, isVid, parent, deskForVideo.client]);
+  }, [p && p.id, isVid, parent, deskForVideo.client, noStream]);
   // 훅은 모두 이른 return 위에 (사진이 지워져 p 가 사라져도 훅 순서가 같게)
   const baby = useBaby();
   const desk = useDesk();
@@ -8981,6 +9016,9 @@ const PhotoDetail = ({
     controls: true,
     playsInline: true,
     preload: "metadata",
+    onError: () => {
+      if (!String(videoSrc).startsWith("blob:") && isDeskPath(p.storagePath) && noStream !== p.id) setNoStream(p.id);
+    },
     className: "max-h-full max-w-full",
     "aria-label": p.caption || "영상"
   }) : p.url ? /*#__PURE__*/React.createElement("div", {

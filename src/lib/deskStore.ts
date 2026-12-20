@@ -68,6 +68,10 @@ export interface DeskClient {
   get: (key: string) => Promise<Response>;
   size: (key: string) => Promise<number | null>;
   del: (key: string) => Promise<void>;
+  /** 영상을 바로 재생할 임시 주소(그 영상만, 10분). 옛 서버거나 실패하면 null → 통째로 받아서 튼다 */
+  streamUrl: (key: string) => Promise<string | null>;
+  /** 영상 첫 장면 jpg (p=미리보기, t=썸네일). 서버에 ffmpeg 가 없거나 실패하면 null */
+  frame: (key: string, kind: "p" | "t") => Promise<Blob | null>;
   /** 데스크탑 백업 상태. 옛 서버(404)면 available=false */
   backupStatus: () => Promise<DeskBackupStatus>;
   /** 지금 백업 (admin). 이미 돌고 있으면(409) running=true */
@@ -195,6 +199,30 @@ export function createDeskClient(o: DeskClientOptions): DeskClient {
     if (!res.ok) throw fail(res);
   }
 
+  async function streamUrl(key: string): Promise<string | null> {
+    try {
+      if (!isValidDeskKey(key)) return null;
+      const res = await doFetch(`${url}/sign/${key}`, { method: "POST", headers: await authed() });
+      if (!res.ok) return null;
+      const j = (await res.json().catch(() => ({}))) as { path?: unknown };
+      // 서버가 준 경로가 바로 그 키의 것일 때만 쓴다
+      return typeof j.path === "string" && j.path.startsWith(`/o/${key}?st=`) ? url + j.path : null;
+    } catch { return null; }
+  }
+
+  async function frame(key: string, kind: "p" | "t"): Promise<Blob | null> {
+    const waits = o.retryMs ?? [1500, 3000];
+    try {
+      for (let i = 0; ; i++) {
+        const res = await doFetch(`${objUrl(key)}?frame=${kind}`, { method: "GET", headers: await authed() });
+        if (res.status === 429 && i < waits.length) { await new Promise((ok) => setTimeout(ok, waits[i])); continue; }
+        if (!res.ok) return null;
+        const b = await res.blob();
+        return b.size > 100 ? b : null;
+      }
+    } catch { return null; }
+  }
+
   async function backupStatus(): Promise<DeskBackupStatus> {
     const res = await doFetch(`${url}/backup/status`, { method: "GET", headers: await authed(), cache: "no-store" });
     if (res.status === 404) return { ...parseBackupStatus({}), available: false, enabled: false };
@@ -212,7 +240,7 @@ export function createDeskClient(o: DeskClientOptions): DeskClient {
     return { started: true, running: true };
   }
 
-  return { url, health, put, get, size, del, backupStatus, backupRun };
+  return { url, health, put, get, size, del, streamUrl, frame, backupStatus, backupRun };
 }
 
 /** 서버 응답 코드 → 가족에게 보여줄 문구 */

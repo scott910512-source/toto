@@ -10,7 +10,7 @@ const DESK = "https://desk.test";
 type Call = { method: string; path: string; auth: string | null; size: number };
 
 /** 가짜 데스크탑 서버. 올린 파일 크기를 기억해 HEAD 에 돌려준다 (옮기기의 크기 확인용). */
-type DeskOpts = { down?: boolean; free?: number; backup?: Record<string, unknown> | null; backupRunning?: boolean };
+type DeskOpts = { down?: boolean; free?: number; backup?: Record<string, unknown> | null; backupRunning?: boolean; frames?: boolean };
 async function fakeDesk(page: Page, opts: DeskOpts = {}) {
   const calls: Call[] = [];
   const files = new Map<string, number>();
@@ -44,6 +44,11 @@ async function fakeDesk(page: Page, opts: DeskOpts = {}) {
     if (url.pathname === "/backup/status") return opts.backup ? json(200, opts.backup) : json(404, { error: "not found" });
     if (url.pathname === "/backup/run" && method === "POST") return opts.backupRunning ? json(409, { error: "running" }) : json(202, { ok: true });
     const key = url.pathname.replace(/^\/o\//, "");
+    // 영상 첫 장면 (ffmpeg 가 있는 서버) — 없으면 501
+    if (method === "GET" && url.searchParams.has("frame")) {
+      calls.push({ method: "FRAME", path: `${url.pathname}?frame=${url.searchParams.get("frame")}`, auth: req.headers()["authorization"] || null, size: 0 });
+      return opts.frames ? route.fulfill({ status: 200, headers: { ...cors, "Content-Type": "image/jpeg" }, body: Buffer.alloc(300, 7) }) : json(501, { error: "no ffmpeg" });
+    }
     if (method === "PUT") { files.set(key, size); return route.fulfill({ status: 201, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify({ ok: true, bytes: size }) }); }
     if (method === "HEAD") { const n = files.get(key); return n == null ? route.fulfill({ status: 404, headers: cors }) : route.fulfill({ status: 200, headers: { ...cors, "Content-Length": String(n) }, body: "" }); }
     if (method === "GET") return route.fulfill({ status: 200, headers: { ...cors, "Content-Type": "image/jpeg" }, body: Buffer.from("ORIGINAL-JPEG-BYTES") });
@@ -126,6 +131,45 @@ test.describe("업로드", () => {
     const ins = c.find((x) => x.op === "insert" && x.t === "media") as { row: { storage_path: string; preview_path: string } };
     expect(ins.row.storage_path).toBe("desk:" + put!.path.replace(/^\/o\//, ""));
     expect(ins.row.preview_path).toMatch(/_p\.jpg$/);
+  });
+
+  test("4-2) 영상: 폰이 첫 장면을 못 만들면 데스크탑이 만들어 주고, 그걸 미리보기·썸네일로 올린다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 0, privatePhotos: 0, albumReady: true, deskUrl: DESK, deskEnabled: true }, "#/gallery", { frames: true });
+    await page.getByRole("button", { name: "사진 업로드" }).click();
+    const dlg = page.getByRole("dialog", { name: "📷 사진 업로드" });
+    // 진짜 영상이 아니라서 브라우저가 첫 장면을 못 읽는다 (아이폰에서 생기던 일과 같은 결과)
+    await dlg.locator("input[multiple]").setInputFiles({ name: "clip.mp4", mimeType: "video/mp4", buffer: Buffer.alloc(4096, 1) });
+    await expect(dlg.getByRole("listitem", { name: "1번째 영상" })).toBeVisible({ timeout: 15000 });   // 못 읽는 영상은 10초까지 기다린다
+    await dlg.getByRole("button", { name: "업로드", exact: true }).click();
+    await expect(dlg).not.toBeVisible();
+
+    const put = desk.calls.find((c) => c.method === "PUT")!;
+    expect(put.path).toMatch(/_o\.mp4$/);
+    const asked = desk.calls.filter((c) => c.method === "FRAME").map((c) => c.path);
+    expect(asked).toEqual([`${put.path}?frame=p`, `${put.path}?frame=t`]);
+    const c = await calls(page);
+    const ups = c.filter((x) => x.op === "upload").map((x) => String(x.path));
+    expect(ups.some((p) => /_o\./.test(p))).toBe(false);
+    expect(ups.filter((p) => /_[pt]\.jpg$/.test(p))).toHaveLength(2);
+    const ins = c.find((x) => x.op === "insert" && x.t === "media") as { row: { storage_path: string; preview_path: string; thumb_path: string; type: string } };
+    expect(ins.row.type).toBe("video");
+    expect(ins.row.storage_path).toBe("desk:" + put.path.replace(/^\/o\//, ""));
+    expect(ins.row.preview_path).toMatch(/_p\.jpg$/);
+    expect(ins.row.thumb_path).toMatch(/_t\.jpg$/);
+  });
+
+  test("4-3) 영상: 데스크탑에 ffmpeg 가 없으면(501) 예전처럼 첫 장면 없이 올라간다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", photos: 0, privatePhotos: 0, albumReady: true, deskUrl: DESK, deskEnabled: true }, "#/gallery", {});
+    await page.getByRole("button", { name: "사진 업로드" }).click();
+    const dlg = page.getByRole("dialog", { name: "📷 사진 업로드" });
+    await dlg.locator("input[multiple]").setInputFiles({ name: "clip.mov", mimeType: "video/quicktime", buffer: Buffer.alloc(4096, 1) });
+    await expect(dlg.getByRole("listitem", { name: "1번째 영상" })).toBeVisible({ timeout: 15000 });
+    await dlg.getByRole("button", { name: "업로드", exact: true }).click();
+    await expect(dlg).not.toBeVisible();
+    expect(desk.calls.filter((c) => c.method === "FRAME")).toHaveLength(1);   // p 가 없으면 t 는 묻지 않는다
+    const ins = (await calls(page)).find((x) => x.op === "insert" && x.t === "media") as { row: { storage_path: string; preview_path: string | null } };
+    expect(ins.row.storage_path).toMatch(/^desk:.*_o\.mov$/);
+    expect(ins.row.preview_path).toBeNull();
   });
 
   test("5) 데스크탑이 꺼져 있으면 예전처럼 Supabase 에 원본을 올리고 알려준다", async ({ page }) => {

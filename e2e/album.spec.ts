@@ -48,6 +48,8 @@ const FAKE_VIDEO = () => {
       timeD.set!.call(this, v);
     },
   });
+  const readyD = Object.getOwnPropertyDescriptor(P, "readyState")!;
+  Object.defineProperty(P, "readyState", { configurable: true, get() { return (this as any).__fake ? 4 : readyD.get!.call(this); } });
   for (const [k, n] of [["videoWidth", 640], ["videoHeight", 360]] as const) {
     const d = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, k)!;
     Object.defineProperty(HTMLVideoElement.prototype, k, { configurable: true, get() { return (this as any).__fake ? n : d.get!.call(this); } });
