@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=70"></script>
+  <script src="vendor/toto-core.js?v=71"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=70"></script>
+  <script src="vendor/toto-sql.js?v=71"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=70" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=71" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -519,7 +519,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v70";
+  const APP_VERSION = "v71";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1220,7 +1220,12 @@
             w.ok();
             const arr = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
             arr.sort((a, b) => (toDate(b.at) || 0) - (toDate(a.at) || 0)); // 최신순 클라이언트 정렬
-            setItems(arr);
+            /* 지운 기록(data.deleted_at — HA 카드/서버가 붙이는 표시)은 기본 배열에서 뺀다.
+               홈·통계·"마지막 수유 경과"가 전부 이 배열을 쓰므로 한 번에 맞는다.
+               기록 목록만 지운 행도 보여주려고 .all 에 전체를 달아 둔다(열거되지 않는 속성). */
+            const live = arr.filter((r) => !r.deleted_at);
+            Object.defineProperty(live, "all", { value: arr, enumerable: false });
+            setItems(live);
           },
           /* 빈 목록을 넣되 배너가 "불러오지 못함" 을 알린다 — 스피너가 영영
              돌지도, "없어요" 만 보이지도 않게 */
@@ -1644,6 +1649,145 @@
     );
   };
 
+  /* 통계·내려받기용 읽기. 서버가 한 번에 1000줄까지만 주므로 나눠 읽는다. */
+  const fetchReportRecords = async (types, since, until) => {
+    const all = [];
+    for (let from = 0; from < 20000; from += 1000) {
+      let q = sb.from("records").select("type,at,data").in("type", [...types]).gte("at", since);
+      if (until) q = q.lt("at", until);
+      const { data, error } = await q.order("at", { ascending: false }).range(from, from + 999);
+      if (error) throw error;
+      (data || []).forEach((r) => all.push({ ...(r.data || {}), type: r.type, at: r.at }));
+      if (!data || data.length < 1000) break;
+    }
+    return all;
+  };
+  const copyReport = async (text, toast) => {
+    try { await navigator.clipboard.writeText(text); toast("복사했어요. AI 대화창에 붙여 넣으세요.", "success"); }
+    catch (e) { toast("복사하지 못했어요. 파일로 받아 주세요.", "error"); }
+  };
+  const saveReport = async (text, name) => {
+    const file = new File([text], name, { type: "text/plain;charset=utf-8" });
+    /* 아이폰은 공유 창으로 넘겨야 '파일에 저장' 이나 ChatGPT 로 보낼 수 있다 */
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; }
+      catch (e) { if (e && e.name === "AbortError") return; }
+    }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  /* 🗂 고른 날짜의 전체 기록 받기. 먼저 불러온 뒤 복사·저장한다 —
+     아이폰은 누른 직후가 아니면 공유 창과 복사를 막는다. */
+  const LogDownload = () => {
+    const RP = window.TotoCore.Report;
+    const baby = useBaby();
+    const toast = useToast();
+    const [from, setFrom] = useState("");
+    const [to, setTo] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [log, setLog] = useState(null);
+
+    const load = async () => {
+      if (from && to && from > to) { toast("시작 날짜가 끝 날짜보다 늦어요.", "error"); return; }
+      setBusy(true); setLog(null);
+      try {
+        const since = new Date(`${from || "2000-01-01"}T00:00:00`);
+        let until = null;
+        if (to) { until = new Date(`${to}T00:00:00`); until.setDate(until.getDate() + 1); }
+        const recs = await fetchReportRecords(RP.LOG_TYPES, since.toISOString(), until && until.toISOString());
+        if (recs.length >= 20000) toast("기록이 너무 많아 최근 20,000건만 담았어요.", "error");
+        setLog(RP.dailyLog(recs, { from, to, birthDate: baby && baby.birthDate }));
+      } catch (e) { toast(errMsg(e), "error"); } finally { setBusy(false); }
+    };
+    const pick = (set) => (e) => { set(e.target.value); setLog(null); };
+
+    return (
+      <div className="log-download space-y-2">
+        <h4 className="text-sm font-bold text-slate-700 dark:text-slate-200">🗂 날짜별 전체 기록</h4>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-[12px] text-slate-400">시작 (비우면 처음부터)
+            <input type="date" className={inputCls} value={from} onChange={pick(setFrom)} aria-label="시작 날짜" />
+          </label>
+          <label className="text-[12px] text-slate-400">끝 (비우면 오늘까지)
+            <input type="date" className={inputCls} value={to} onChange={pick(setTo)} aria-label="끝 날짜" />
+          </label>
+        </div>
+        <Btn variant="ghost" onClick={load} disabled={busy} className="w-full text-sm py-2.5">{busy ? "불러오는 중…" : "기록 불러오기"}</Btn>
+        {log && (log.count === 0
+          ? <p className="text-sm text-slate-400">그 기간에는 기록이 없어요.</p>
+          : <>
+              <p className="text-sm text-teal-600 dark:text-teal-400" role="status">{log.days}일 · {log.count}건 준비됐어요.</p>
+              <div className="grid grid-cols-2 gap-2">
+                <Btn variant="ghost" onClick={() => copyReport(log.text, toast)} className="text-sm py-2.5">📋 전체 복사</Btn>
+                <Btn onClick={() => saveReport(log.text, `육아기록_날짜별_${ymd(new Date())}.txt`)} className="text-sm py-2.5">⬇️ 전체 받기</Btn>
+              </div>
+            </>)}
+      </div>
+    );
+  };
+
+  /* 📅 일·주·월 통계 + AI 에게 보여줄 요약 내려받기.
+     숫자만 담는다 (이름·메모·병원·약은 읽지도 않거나 버린다 — src/lib/report.ts). */
+  const PeriodReport = () => {
+    const RP = window.TotoCore.Report;
+    const baby = useBaby();
+    const toast = useToast();
+    const [period, setPeriod] = useState("day");
+    const [records, setRecords] = useState(null);
+    const [failed, setFailed] = useState("");
+
+    useEffect(() => {
+      let alive = true;
+      setRecords(null); setFailed("");
+      (async () => {
+        try {
+          const all = await fetchReportRecords(RP.REPORT_TYPES, RP.reportSince(period).toISOString());
+          if (alive) setRecords(all);
+        } catch (e) { if (alive) { setRecords([]); setFailed(errMsg(e)); } }
+      })();
+      return () => { alive = false; };
+    }, [period]);
+
+    const report = records && !failed ? RP.buildReport(records, period) : null;
+    const text = () => RP.reportToText(report, { birthDate: baby && baby.birthDate });
+    const copy = () => copyReport(text(), toast);
+    const save = () => saveReport(text(), `육아기록_${({ day: "일별", week: "주별", month: "월별" })[period]}_${ymd(new Date())}.txt`);
+
+    const many = period !== "day";
+    return (
+      <div className="period-report space-y-2">
+        <h4 className="text-sm font-bold text-slate-700 dark:text-slate-200">📅 기간별 통계</h4>
+        <ChipGroup label="묶는 단위" value={period} onChange={setPeriod}
+          options={[{ value: "day", label: "하루" }, { value: "week", label: "주간" }, { value: "month", label: "월간" }]} />
+        {!records ? <p className="text-sm text-slate-400">불러오는 중…</p>
+          : failed ? <p className="text-sm text-rose-500" role="alert">불러오지 못했어요. {failed}</p>
+          : !report.rows.length ? <p className="text-sm text-slate-400">이 기간에는 기록이 없어요.</p>
+          : (
+            <>
+              <div className="max-h-80 overflow-y-auto space-y-2">
+                {report.rows.map((r) => (
+                  <div key={r.label} className="period-row bg-slate-50 dark:bg-slate-700/40 rounded-xl p-3 text-sm text-slate-600 dark:text-slate-300 space-y-0.5">
+                    <p className="font-bold text-slate-700 dark:text-slate-100">{r.label}{many && <span className="font-normal text-slate-400"> · 기록 {r.recordedDays}일</span>}</p>
+                    <p>🍼 먹인 양 <b>{r.milkMl}mL</b> · 직수 {r.breast.n}회 {r.breast.min}분</p>
+                    <p>분유 {r.formula.n}회 {r.formula.ml}mL · 유축모유 {r.expressed.n}회 {r.expressed.ml}mL</p>
+                    <p>🤱 유축 {r.pump.n}회 {r.pump.ml}mL</p>
+                    <p>😴 잠 {RP.minutesText(r.sleep.min)} · 💧 소변 {r.diaper.pee} · 💩 대변 {r.diaper.poo}</p>
+                    {many && <p className="text-[12px] text-teal-600 dark:text-teal-400">하루 평균 {RP.perDay(r.milkMl, r)}mL · 유축 {RP.perDay(r.pump.ml, r)}mL · 소변 {RP.perDay(r.diaper.pee, r)} · 대변 {RP.perDay(r.diaper.poo, r)}</p>}
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <Btn variant="ghost" onClick={copy} className="text-sm py-2.5">📋 AI용 복사</Btn>
+                <Btn onClick={save} className="text-sm py-2.5">⬇️ 파일로 받기</Btn>
+              </div>
+              <p className="text-[12px] text-slate-400">숫자만 담아요. 이름·메모·병원·약 기록은 빠져요.</p>
+            </>
+          )}
+      </div>
+    );
+  };
+
   // 상세 통계 (수면 패턴 · 시간대별 수유 · 주간/월간 리포트)
   const StatsModal = ({ open, onClose }) => {
     const feedings = useRecords("feeding", 400);
@@ -1668,6 +1812,8 @@
     return (
       <Modal open={open} onClose={onClose} title="📊 상세 통계">
         <div className="space-y-5">
+          <PeriodReport />
+          <LogDownload />
           {/* 리포트 */}
           <div>
             <h4 className="text-sm font-bold text-slate-700 dark:text-slate-200 mb-2">하루 평균 (주간 / 월간)</h4>
@@ -3467,8 +3613,13 @@
     const confirm = useConfirm();
     const [editing, setEditing] = useState(null); // 수정 중인 기록(복사본)
     if (!items) return <Spinner />;
-    if (items.length === 0) return <Card className="p-6 text-center text-sm text-slate-400">아직 기록이 없어요.</Card>;
+    const rows = items.all || items; // .all = 지운 기록 포함(useRecords 가 달아 줌)
+    if (rows.length === 0) return <Card className="p-6 text-center text-sm text-slate-400">아직 기록이 없어요.</Card>;
 
+    const restore = async (id) => {
+      try { await COL.records().doc(id).update({ deleted_at: null }); toast("기록을 되살렸어요.", "success"); }
+      catch (e) { toast(errMsg(e), "error"); }
+    };
     const saveEdit = async () => {
       try { await COL.records().doc(editing.id).update(buildEditUpdate(editing)); toast("기록을 수정했어요.", "success"); setEditing(null); }
       catch (e) { toast(errMsg(e), "error"); }
@@ -3477,8 +3628,23 @@
     return (
       <Card className="p-2">
         <ul className="divide-y divide-slate-100 dark:divide-slate-700">
-          {items.slice(0, 50).map((r) => {
+          {rows.slice(0, 50).map((r) => {
             const mine = isAdmin || r.createdBy === user.uid;
+            if (r.deleted_at) return (
+              <li key={r.id} className="flex items-center gap-2 px-2 py-3" style={{ opacity: 0.6 }} data-deleted="1">
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm text-slate-500 dark:text-slate-400 truncate line-through">{render(r)}</p>
+                  <p className="text-[12px] text-slate-400">
+                    <span className="inline-block rounded-full bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-300 px-2 py-0.5 mr-1">삭제됨</span>
+                    {fmtDateTime(r.at)} · {r.creatorName}
+                  </p>
+                </div>
+                {mine && (
+                  <button onClick={() => restore(r.id)} aria-label="기록 복구"
+                    className="min-h-[44px] text-sm text-teal-600 dark:text-teal-300 px-3 rounded-lg border border-teal-200 dark:border-teal-800">↩ 복구</button>
+                )}
+              </li>
+            );
             return (
               <li key={r.id} className="flex items-center gap-2 px-2 py-3">
                 <div className="flex-1 min-w-0">
@@ -6297,7 +6463,7 @@
         COL.records().where("createdBy", "==", u.uid).limit(300).get(),
         COL.photos().where("uploadedBy", "==", u.uid).limit(300).get(),
       ]).then(([rs, ps]) => {
-        setRecs(rs.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setRecs(rs.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => !r.deleted_at));
         setPhotoN(ps.size);
       }).catch(() => setRecs([]));
     }, [open, u && u.uid]);
@@ -7083,7 +7249,7 @@
     };
     const fetchAllRecords = async () => {
       const snap = await COL.records().limit(3000).get();
-      return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => toDate(a.at) - toDate(b.at));
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => !r.deleted_at).sort((a, b) => toDate(a.at) - toDate(b.at));
     };
     const detailOf = (r) => {
       switch (r.type) {
@@ -8473,7 +8639,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=70"></script>
+  <script src="vendor/app-compiled.js?v=71"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

@@ -211,6 +211,7 @@ export function stubScript(seed: Seed = {}): string {
       lt: function (c, v) { rows = rows.filter(function (r) { return r[c] != null && new Date(r[c]).getTime() < new Date(v).getTime(); }); return api; },
       order: function () { return api; },
       limit: function (n) { rows = rows.slice(0, n); return api; },
+      range: function (a, b) { rows = rows.slice(a, b + 1); return api; },
       maybeSingle: function () { noteRead(); var e = readErr(t); return Promise.resolve({ data: e ? null : (rows[0] || null), error: e }); },
       single: function () { return Promise.resolve({ data: rows[0] || null, error: null }); },
       insert: function (o) {

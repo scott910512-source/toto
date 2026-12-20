@@ -43,6 +43,7 @@ import * as Album from "@/lib/album";
 import * as RecordTabs from "@/lib/recordTabs";
 import * as Dedupe from "@/lib/dedupe";
 import * as Slides from "@/lib/slideshow";
+import * as Report from "@/lib/report";
 import { escapeHtml, safeImgSrc, maskEmail } from "@/lib/html";
 
 export const TotoCore = {
@@ -66,6 +67,8 @@ export const TotoCore = {
   createStorage,
   // 누구에게 무엇을 보여줄지 (진짜 차단은 DB 가 한다)
   canSeePhoto, canSeeLetter, likeCountOf, likedByMe,
+  // 일·주·월 통계와 AI 용 요약 글
+  Report,
   // 메달
   MEDALS, medalStats, earnedMedals, medalProgress,
   // 참고 안내 · 등급 이름

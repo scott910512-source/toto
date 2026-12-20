@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v70";
+const APP_VERSION = "v71";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1210,7 +1210,15 @@ const useRecords = (type, max = 200) => {
         ...d.data()
       }));
       arr.sort((a, b) => (toDate(b.at) || 0) - (toDate(a.at) || 0)); // 최신순 클라이언트 정렬
-      setItems(arr);
+      /* 지운 기록(data.deleted_at — HA 카드/서버가 붙이는 표시)은 기본 배열에서 뺀다.
+         홈·통계·"마지막 수유 경과"가 전부 이 배열을 쓰므로 한 번에 맞는다.
+         기록 목록만 지운 행도 보여주려고 .all 에 전체를 달아 둔다(열거되지 않는 속성). */
+      const live = arr.filter(r => !r.deleted_at);
+      Object.defineProperty(live, "all", {
+        value: arr,
+        enumerable: false
+      });
+      setItems(live);
     },
     /* 빈 목록을 넣되 배너가 "불러오지 못함" 을 알린다 — 스피너가 영영
        돌지도, "없어요" 만 보이지도 않게 */
@@ -1924,6 +1932,234 @@ const QuickFeedModal = ({
   }, busy ? "저장 중..." : isPump ? "유축 기록 저장" : "수유 기록 저장")));
 };
 
+/* 통계·내려받기용 읽기. 서버가 한 번에 1000줄까지만 주므로 나눠 읽는다. */
+const fetchReportRecords = async (types, since, until) => {
+  const all = [];
+  for (let from = 0; from < 20000; from += 1000) {
+    let q = sb.from("records").select("type,at,data").in("type", [...types]).gte("at", since);
+    if (until) q = q.lt("at", until);
+    const {
+      data,
+      error
+    } = await q.order("at", {
+      ascending: false
+    }).range(from, from + 999);
+    if (error) throw error;
+    (data || []).forEach(r => all.push({
+      ...(r.data || {}),
+      type: r.type,
+      at: r.at
+    }));
+    if (!data || data.length < 1000) break;
+  }
+  return all;
+};
+const copyReport = async (text, toast) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("복사했어요. AI 대화창에 붙여 넣으세요.", "success");
+  } catch (e) {
+    toast("복사하지 못했어요. 파일로 받아 주세요.", "error");
+  }
+};
+const saveReport = async (text, name) => {
+  const file = new File([text], name, {
+    type: "text/plain;charset=utf-8"
+  });
+  /* 아이폰은 공유 창으로 넘겨야 '파일에 저장' 이나 ChatGPT 로 보낼 수 있다 */
+  if (navigator.canShare && navigator.canShare({
+    files: [file]
+  })) {
+    try {
+      await navigator.share({
+        files: [file]
+      });
+      return;
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+    }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+/* 🗂 고른 날짜의 전체 기록 받기. 먼저 불러온 뒤 복사·저장한다 —
+   아이폰은 누른 직후가 아니면 공유 창과 복사를 막는다. */
+const LogDownload = () => {
+  const RP = window.TotoCore.Report;
+  const baby = useBaby();
+  const toast = useToast();
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [log, setLog] = useState(null);
+  const load = async () => {
+    if (from && to && from > to) {
+      toast("시작 날짜가 끝 날짜보다 늦어요.", "error");
+      return;
+    }
+    setBusy(true);
+    setLog(null);
+    try {
+      const since = new Date(`${from || "2000-01-01"}T00:00:00`);
+      let until = null;
+      if (to) {
+        until = new Date(`${to}T00:00:00`);
+        until.setDate(until.getDate() + 1);
+      }
+      const recs = await fetchReportRecords(RP.LOG_TYPES, since.toISOString(), until && until.toISOString());
+      if (recs.length >= 20000) toast("기록이 너무 많아 최근 20,000건만 담았어요.", "error");
+      setLog(RP.dailyLog(recs, {
+        from,
+        to,
+        birthDate: baby && baby.birthDate
+      }));
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pick = set => e => {
+    set(e.target.value);
+    setLog(null);
+  };
+  return /*#__PURE__*/React.createElement("div", {
+    className: "log-download space-y-2"
+  }, /*#__PURE__*/React.createElement("h4", {
+    className: "text-sm font-bold text-slate-700 dark:text-slate-200"
+  }, "\uD83D\uDDC2 \uB0A0\uC9DC\uBCC4 \uC804\uCCB4 \uAE30\uB85D"), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-2 gap-2"
+  }, /*#__PURE__*/React.createElement("label", {
+    className: "text-[12px] text-slate-400"
+  }, "\uC2DC\uC791 (\uBE44\uC6B0\uBA74 \uCC98\uC74C\uBD80\uD130)", /*#__PURE__*/React.createElement("input", {
+    type: "date",
+    className: inputCls,
+    value: from,
+    onChange: pick(setFrom),
+    "aria-label": "\uC2DC\uC791 \uB0A0\uC9DC"
+  })), /*#__PURE__*/React.createElement("label", {
+    className: "text-[12px] text-slate-400"
+  }, "\uB05D (\uBE44\uC6B0\uBA74 \uC624\uB298\uAE4C\uC9C0)", /*#__PURE__*/React.createElement("input", {
+    type: "date",
+    className: inputCls,
+    value: to,
+    onChange: pick(setTo),
+    "aria-label": "\uB05D \uB0A0\uC9DC"
+  }))), /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: load,
+    disabled: busy,
+    className: "w-full text-sm py-2.5"
+  }, busy ? "불러오는 중…" : "기록 불러오기"), log && (log.count === 0 ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400"
+  }, "\uADF8 \uAE30\uAC04\uC5D0\uB294 \uAE30\uB85D\uC774 \uC5C6\uC5B4\uC694.") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-teal-600 dark:text-teal-400",
+    role: "status"
+  }, log.days, "\uC77C \xB7 ", log.count, "\uAC74 \uC900\uBE44\uB410\uC5B4\uC694."), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-2 gap-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: () => copyReport(log.text, toast),
+    className: "text-sm py-2.5"
+  }, "\uD83D\uDCCB \uC804\uCCB4 \uBCF5\uC0AC"), /*#__PURE__*/React.createElement(Btn, {
+    onClick: () => saveReport(log.text, `육아기록_날짜별_${ymd(new Date())}.txt`),
+    className: "text-sm py-2.5"
+  }, "\u2B07\uFE0F \uC804\uCCB4 \uBC1B\uAE30")))));
+};
+
+/* 📅 일·주·월 통계 + AI 에게 보여줄 요약 내려받기.
+   숫자만 담는다 (이름·메모·병원·약은 읽지도 않거나 버린다 — src/lib/report.ts). */
+const PeriodReport = () => {
+  const RP = window.TotoCore.Report;
+  const baby = useBaby();
+  const toast = useToast();
+  const [period, setPeriod] = useState("day");
+  const [records, setRecords] = useState(null);
+  const [failed, setFailed] = useState("");
+  useEffect(() => {
+    let alive = true;
+    setRecords(null);
+    setFailed("");
+    (async () => {
+      try {
+        const all = await fetchReportRecords(RP.REPORT_TYPES, RP.reportSince(period).toISOString());
+        if (alive) setRecords(all);
+      } catch (e) {
+        if (alive) {
+          setRecords([]);
+          setFailed(errMsg(e));
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [period]);
+  const report = records && !failed ? RP.buildReport(records, period) : null;
+  const text = () => RP.reportToText(report, {
+    birthDate: baby && baby.birthDate
+  });
+  const copy = () => copyReport(text(), toast);
+  const save = () => saveReport(text(), `육아기록_${{
+    day: "일별",
+    week: "주별",
+    month: "월별"
+  }[period]}_${ymd(new Date())}.txt`);
+  const many = period !== "day";
+  return /*#__PURE__*/React.createElement("div", {
+    className: "period-report space-y-2"
+  }, /*#__PURE__*/React.createElement("h4", {
+    className: "text-sm font-bold text-slate-700 dark:text-slate-200"
+  }, "\uD83D\uDCC5 \uAE30\uAC04\uBCC4 \uD1B5\uACC4"), /*#__PURE__*/React.createElement(ChipGroup, {
+    label: "\uBB36\uB294 \uB2E8\uC704",
+    value: period,
+    onChange: setPeriod,
+    options: [{
+      value: "day",
+      label: "하루"
+    }, {
+      value: "week",
+      label: "주간"
+    }, {
+      value: "month",
+      label: "월간"
+    }]
+  }), !records ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400"
+  }, "\uBD88\uB7EC\uC624\uB294 \uC911\u2026") : failed ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-rose-500",
+    role: "alert"
+  }, "\uBD88\uB7EC\uC624\uC9C0 \uBABB\uD588\uC5B4\uC694. ", failed) : !report.rows.length ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400"
+  }, "\uC774 \uAE30\uAC04\uC5D0\uB294 \uAE30\uB85D\uC774 \uC5C6\uC5B4\uC694.") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    className: "max-h-80 overflow-y-auto space-y-2"
+  }, report.rows.map(r => /*#__PURE__*/React.createElement("div", {
+    key: r.label,
+    className: "period-row bg-slate-50 dark:bg-slate-700/40 rounded-xl p-3 text-sm text-slate-600 dark:text-slate-300 space-y-0.5"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "font-bold text-slate-700 dark:text-slate-100"
+  }, r.label, many && /*#__PURE__*/React.createElement("span", {
+    className: "font-normal text-slate-400"
+  }, " \xB7 \uAE30\uB85D ", r.recordedDays, "\uC77C")), /*#__PURE__*/React.createElement("p", null, "\uD83C\uDF7C \uBA39\uC778 \uC591 ", /*#__PURE__*/React.createElement("b", null, r.milkMl, "mL"), " \xB7 \uC9C1\uC218 ", r.breast.n, "\uD68C ", r.breast.min, "\uBD84"), /*#__PURE__*/React.createElement("p", null, "\uBD84\uC720 ", r.formula.n, "\uD68C ", r.formula.ml, "mL \xB7 \uC720\uCD95\uBAA8\uC720 ", r.expressed.n, "\uD68C ", r.expressed.ml, "mL"), /*#__PURE__*/React.createElement("p", null, "\uD83E\uDD31 \uC720\uCD95 ", r.pump.n, "\uD68C ", r.pump.ml, "mL"), /*#__PURE__*/React.createElement("p", null, "\uD83D\uDE34 \uC7A0 ", RP.minutesText(r.sleep.min), " \xB7 \uD83D\uDCA7 \uC18C\uBCC0 ", r.diaper.pee, " \xB7 \uD83D\uDCA9 \uB300\uBCC0 ", r.diaper.poo), many && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-teal-600 dark:text-teal-400"
+  }, "\uD558\uB8E8 \uD3C9\uADE0 ", RP.perDay(r.milkMl, r), "mL \xB7 \uC720\uCD95 ", RP.perDay(r.pump.ml, r), "mL \xB7 \uC18C\uBCC0 ", RP.perDay(r.diaper.pee, r), " \xB7 \uB300\uBCC0 ", RP.perDay(r.diaper.poo, r))))), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-2 gap-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: copy,
+    className: "text-sm py-2.5"
+  }, "\uD83D\uDCCB AI\uC6A9 \uBCF5\uC0AC"), /*#__PURE__*/React.createElement(Btn, {
+    onClick: save,
+    className: "text-sm py-2.5"
+  }, "\u2B07\uFE0F \uD30C\uC77C\uB85C \uBC1B\uAE30")), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uC22B\uC790\uB9CC \uB2F4\uC544\uC694. \uC774\uB984\xB7\uBA54\uBAA8\xB7\uBCD1\uC6D0\xB7\uC57D \uAE30\uB85D\uC740 \uBE60\uC838\uC694.")));
+};
+
 // 상세 통계 (수면 패턴 · 시간대별 수유 · 주간/월간 리포트)
 const StatsModal = ({
   open,
@@ -1982,7 +2218,7 @@ const StatsModal = ({
     title: "\uD83D\uDCCA \uC0C1\uC138 \uD1B5\uACC4"
   }, /*#__PURE__*/React.createElement("div", {
     className: "space-y-5"
-  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h4", {
+  }, /*#__PURE__*/React.createElement(PeriodReport, null), /*#__PURE__*/React.createElement(LogDownload, null), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h4", {
     className: "text-sm font-bold text-slate-700 dark:text-slate-200 mb-2"
   }, "\uD558\uB8E8 \uD3C9\uADE0 (\uC8FC\uAC04 / \uC6D4\uAC04)"), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-3 gap-2 text-center"
@@ -5296,9 +5532,20 @@ const RecordList = ({
   const confirm = useConfirm();
   const [editing, setEditing] = useState(null); // 수정 중인 기록(복사본)
   if (!items) return /*#__PURE__*/React.createElement(Spinner, null);
-  if (items.length === 0) return /*#__PURE__*/React.createElement(Card, {
+  const rows = items.all || items; // .all = 지운 기록 포함(useRecords 가 달아 줌)
+  if (rows.length === 0) return /*#__PURE__*/React.createElement(Card, {
     className: "p-6 text-center text-sm text-slate-400"
   }, "\uC544\uC9C1 \uAE30\uB85D\uC774 \uC5C6\uC5B4\uC694.");
+  const restore = async id => {
+    try {
+      await COL.records().doc(id).update({
+        deleted_at: null
+      });
+      toast("기록을 되살렸어요.", "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
   const saveEdit = async () => {
     try {
       await COL.records().doc(editing.id).update(buildEditUpdate(editing));
@@ -5312,8 +5559,28 @@ const RecordList = ({
     className: "p-2"
   }, /*#__PURE__*/React.createElement("ul", {
     className: "divide-y divide-slate-100 dark:divide-slate-700"
-  }, items.slice(0, 50).map(r => {
+  }, rows.slice(0, 50).map(r => {
     const mine = isAdmin || r.createdBy === user.uid;
+    if (r.deleted_at) return /*#__PURE__*/React.createElement("li", {
+      key: r.id,
+      className: "flex items-center gap-2 px-2 py-3",
+      style: {
+        opacity: 0.6
+      },
+      "data-deleted": "1"
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "flex-1 min-w-0"
+    }, /*#__PURE__*/React.createElement("p", {
+      className: "text-sm text-slate-500 dark:text-slate-400 truncate line-through"
+    }, render(r)), /*#__PURE__*/React.createElement("p", {
+      className: "text-[12px] text-slate-400"
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "inline-block rounded-full bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-300 px-2 py-0.5 mr-1"
+    }, "\uC0AD\uC81C\uB428"), fmtDateTime(r.at), " \xB7 ", r.creatorName)), mine && /*#__PURE__*/React.createElement("button", {
+      onClick: () => restore(r.id),
+      "aria-label": "\uAE30\uB85D \uBCF5\uAD6C",
+      className: "min-h-[44px] text-sm text-teal-600 dark:text-teal-300 px-3 rounded-lg border border-teal-200 dark:border-teal-800"
+    }, "\u21A9 \uBCF5\uAD6C"));
     return /*#__PURE__*/React.createElement("li", {
       key: r.id,
       className: "flex items-center gap-2 px-2 py-3"
@@ -9610,7 +9877,7 @@ const UserStatusModal = ({
       setRecs(rs.docs.map(d => ({
         id: d.id,
         ...d.data()
-      })));
+      })).filter(r => !r.deleted_at));
       setPhotoN(ps.size);
     }).catch(() => setRecs([]));
   }, [open, u && u.uid]);
@@ -10597,7 +10864,7 @@ const Settings = ({
     return snap.docs.map(d => ({
       id: d.id,
       ...d.data()
-    })).sort((a, b) => toDate(a.at) - toDate(b.at));
+    })).filter(r => !r.deleted_at).sort((a, b) => toDate(a.at) - toDate(b.at));
   };
   const detailOf = r => {
     switch (r.type) {
