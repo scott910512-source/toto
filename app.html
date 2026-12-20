@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=74"></script>
+  <script src="vendor/toto-core.js?v=75"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=74"></script>
+  <script src="vendor/toto-sql.js?v=75"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=74" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=75" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -519,7 +519,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v74";
+  const APP_VERSION = "v75";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -4017,13 +4017,14 @@
   };
   /* 사진 묶음을 살펴 [이미 올렸음 | 이번에 두 번 골랐음 | null] 을 돌려준다 */
   const checkDups = async (shots) => {
-    const out = [];
-    for (let i = 0; i < shots.length; i++) {
+    const out = new Array(shots.length).fill(null);
+    // 조회를 한 장씩 기다리면 장수만큼 느려진다 → 8개씩
+    await runPool(shots.map((_, i) => i), 8, async (i) => {
       const s = shots[i];
-      if (!s || !s.takenAt) { out.push(null); continue; }
+      if (!s || !s.takenAt) return;
       const twice = shots.slice(0, i).some((p) => p && p.takenAt && DD.looksSame(s, p));
-      out.push(twice ? "batch" : (await findUploadedDup(s.takenAt, s)) ? "uploaded" : null);
-    }
+      out[i] = twice ? "batch" : (await findUploadedDup(s.takenAt, s)) ? "uploaded" : null;
+    });
     return out;
   };
 
@@ -4420,24 +4421,23 @@
     const selection = useRef(0);
     const inputRef = useRef();
     const camRef = useRef();
-    const urlsRef = useRef([]);
-
-    const dropUrls = () => { urlsRef.current.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) {} }); urlsRef.current = []; };
-    useEffect(() => () => dropUrls(), []);
+    const [readCount, setReadCount] = useState({ done: 0, total: 0 });
 
     const patch = (id, o) => setItems((arr) => arr.map((it) => (it.id === id ? { ...it, ...o } : it)));
 
     const intake = async (list) => {
       const token = ++selection.current;
-      dropUrls();
       setReading(true);
-      const out = [];
-      for (const file of list.slice(0, MAX_ALBUM_FILES)) {
+      const picked = list.slice(0, MAX_ALBUM_FILES);
+      const out = new Array(picked.length);
+      let done = 0;
+      setReadCount({ done: 0, total: picked.length });
+      await runPool(picked.map((_, i) => i), 4, async (index) => {
+        const file = picked[index];
         const kind = AL.mediaKindOf(file);
-        const it = { id: AL.newMediaId(), file, kind, preview: null, frame: null, dur: null, gps: null, status: "ready", pct: 0, failMsg: null,
+        const it = { id: AL.newMediaId(), file, kind, frame: null, dur: null, gps: null, status: "ready", pct: 0, failMsg: null,
           takenAt: toLocalInput(file.lastModified ? new Date(file.lastModified) : new Date()) };
         if (kind === "image") {
-          try { const u = URL.createObjectURL(file); urlsRef.current.push(u); it.preview = u; } catch (e) { /* 미리보기 없이 */ }
           const m = await readPhotoMeta(file);
           if (m.takenAt) it.takenAt = toLocalInput(m.takenAt);
           it.gps = m.gps || null;
@@ -4447,12 +4447,13 @@
           it.dur = m.duration;
           if (m.frame) {
             it.frame = { ...m.frame, width: m.width, height: m.height };
-            try { const u = URL.createObjectURL(m.frame.thumb || m.frame.preview); urlsRef.current.push(u); it.preview = u; } catch (e) {}
           }
         }
         it.err = AL.checkMediaLimits({ kind, bytes: file.size || 0, durationSec: it.dur });
-        out.push(it);
-      }
+        out[index] = it;
+        done++;
+        if (selection.current === token) setReadCount({ done, total: picked.length });
+      });
       // 같은 사진 두 번 막기 — 이미 올렸거나 이번에 두 번 고른 사진은 기본으로 건너뛴다
       const d = await checkDups(out.map((x) => (x.err ? null : x.shot || null)));
       out.forEach((x, i) => { x.dup = d[i]; x.force = false; });
@@ -4554,49 +4555,53 @@
             </button>
           </div>
           <p className="text-[12px] text-slate-400 text-center">한 번에 {MAX_ALBUM_FILES}개 · 사진 20MB · 영상(mp4·mov) 100MB·1분까지</p>
-          {reading && <p className="text-[12px] text-slate-400 text-center" role="status">파일을 읽는 중…</p>}
+          {reading && <p className="text-[12px] text-slate-400 text-center" role="status">파일을 읽는 중… {readCount.done}/{readCount.total}</p>}
+
+          {items.some((it) => it.dup && it.status !== "done") && (
+            <div className="upload-dup-summary flex items-center justify-between gap-2 rounded-xl bg-amber-50 dark:bg-amber-900/20 p-2 text-[12px] text-amber-800 dark:text-amber-200">
+              <span>{items.length}개 중 {items.filter((it) => it.dup && !it.force && it.status !== "done").length}개는 이미 있어서 건너뛰어요</span>
+              <button type="button" className="px-3 min-h-[44px] shrink-0 rounded-lg border border-amber-300 dark:border-amber-700"
+                onClick={() => setItems((arr) => arr.map((it) => (it.dup ? { ...it, force: true } : it)))}>전부 올리기</button>
+            </div>
+          )}
 
           {items.length > 0 && (
-            <ul className="upload-items space-y-2">
+            <ul className="upload-items space-y-1">
               {items.map((it, i) => {
                 const when = it.takenAt ? fromLocalInput(it.takenAt) : null;
                 const age = when ? ageTag(baby, when) : "";
                 return (
-                  <li key={it.id} className={`upload-item flex gap-3 rounded-xl border p-2 ${it.err || it.status === "fail" ? "border-rose-200 bg-rose-50/60 dark:bg-rose-900/20" : "border-slate-100 dark:border-slate-700"}`}
+                  <li key={it.id} className={`upload-item rounded-lg border px-2 py-1 ${it.err || it.status === "fail" ? "border-rose-200 bg-rose-50/60 dark:bg-rose-900/20" : "border-slate-100 dark:border-slate-700"}`}
                     data-status={it.err ? "rejected" : it.status} aria-label={`${i + 1}번째 ${it.kind === "video" ? "영상" : "사진"}`}>
-                    <div className="relative w-20 h-20 shrink-0 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700">
-                      {it.preview ? <img src={it.preview} loading="lazy" decoding="async" alt={`선택한 ${it.kind === "video" ? "영상" : "사진"} ${i + 1}`} className="w-full h-full object-cover" />
-                        : <span className="absolute inset-0 flex items-center justify-center text-2xl" aria-hidden="true">{it.kind === "video" ? "🎬" : "🖼️"}</span>}
-                      {it.kind === "video" && <span className="absolute bottom-0.5 right-0.5 text-[12px] bg-black/60 text-white rounded-full px-1">▶ {AL.fmtDuration(it.dur)}</span>}
-                    </div>
-                    <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="w-7 shrink-0 text-right text-sm font-bold text-slate-400">{i + 1}</span>
+                      {it.kind === "video" && <span className="shrink-0" aria-hidden="true">🎬</span>}
                       {it.err ? (
-                        <p className="text-[12px] text-rose-600 dark:text-rose-300" role="alert">{it.err}</p>
+                        <p className="flex-1 min-w-0 text-[12px] text-rose-600 dark:text-rose-300" role="alert">{it.err}</p>
                       ) : (
-                        <>
-                          <input className={inputCls + " py-2 text-sm"} type="datetime-local" value={it.takenAt}
-                            onChange={(e) => patch(it.id, { takenAt: e.target.value })} aria-label={`${i + 1}번째 촬영 시각`} disabled={it.status === "done"} />
-                          <p className="text-[12px] text-violet-500 font-medium">{age ? `👶 ${age}` : " "}</p>
-                          {it.dup && it.status !== "done" && (
-                            <div className="photo-dup flex items-center gap-2 text-[12px] text-rose-600 dark:text-rose-300">
-                              <span>🔁 {it.dup === "batch" ? "위에서 이미 고른 사진" : "이미 올린 사진 같아요"} → {it.force ? "그래도 올려요" : "건너뛰어요"}</span>
-                              <button type="button" aria-pressed={!!it.force} onClick={() => patch(it.id, { force: !it.force })}
-                                className="px-2 min-h-[44px] rounded-lg border border-rose-200 dark:border-rose-700">{it.force ? "건너뛰기" : "그래도 올리기"}</button>
-                            </div>
-                          )}
-                        </>
+                        <input className={inputCls + " flex-1 min-w-0 !py-1 !px-2 !text-[13px]"} type="datetime-local" value={it.takenAt}
+                          onChange={(e) => patch(it.id, { takenAt: e.target.value })} aria-label={`${i + 1}번째 촬영 시각`} disabled={it.status === "done"} />
                       )}
-                      {it.status === "up" && (
-                        <div className="h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                          <div className="h-full bg-teal-500 transition-all" style={{ width: `${it.pct}%` }} role="progressbar" aria-valuenow={it.pct} aria-valuemin="0" aria-valuemax="100" aria-label={`${i + 1}번째 올리는 중`}></div>
-                        </div>
+                      {age && !it.err && <span className="shrink-0 text-[12px] text-violet-500 font-medium">👶 {age}</span>}
+                      {it.status !== "done" && it.status !== "up" && (
+                        <button type="button" onClick={() => setItems((arr) => arr.filter((x) => x.id !== it.id))} aria-label={`${i + 1}번째 빼기`}
+                          className="w-11 h-11 shrink-0 flex items-center justify-center text-lg text-slate-400">×</button>
                       )}
-                      {it.status === "done" && <p className="text-[12px] text-teal-600 dark:text-teal-400">✅ 올림</p>}
-                      {it.status === "fail" && <p className="text-[12px] text-rose-600 dark:text-rose-300">⚠️ 실패 · {it.failMsg}</p>}
                     </div>
-                    {it.status !== "done" && it.status !== "up" && (
-                      <button type="button" onClick={() => setItems((arr) => arr.filter((x) => x.id !== it.id))} aria-label={`${i + 1}번째 빼기`}
-                        className="w-11 h-11 shrink-0 flex items-center justify-center text-lg text-slate-400">×</button>
+                    {!it.err && (it.kind === "video" || it.status === "up" || it.status === "done" || it.status === "fail" || it.dup) && (
+                      <div className="pl-9 flex flex-wrap items-center gap-x-2 text-[12px]">
+                        {it.kind === "video" && <span className="text-slate-400">▶ {AL.fmtDuration(it.dur)}</span>}
+                        {it.status === "up" && <span className="text-teal-600 dark:text-teal-400" role="progressbar" aria-valuenow={it.pct} aria-valuemin="0" aria-valuemax="100" aria-label={`${i + 1}번째 올리는 중`}>⬆️ 올리는 중 {it.pct}%</span>}
+                        {it.status === "done" && <span className="text-teal-600 dark:text-teal-400">✅ 올림</span>}
+                        {it.status === "fail" && <span className="text-rose-600 dark:text-rose-300">⚠️ 실패 · {it.failMsg}</span>}
+                        {it.dup && it.status !== "done" && (
+                          <span className="photo-dup flex items-center gap-2 text-rose-600 dark:text-rose-300">
+                            <span>🔁 {it.dup === "batch" ? "위에서 이미 고른 사진" : "이미 올린 사진 같아요"} → {it.force ? "그래도 올려요" : "건너뛰어요"}</span>
+                            <button type="button" aria-pressed={!!it.force} onClick={() => patch(it.id, { force: !it.force })}
+                              className="px-2 min-h-[44px] rounded-lg border border-rose-200 dark:border-rose-700">{it.force ? "건너뛰기" : "그래도 올리기"}</button>
+                          </span>
+                        )}
+                      </div>
                     )}
                   </li>
                 );
@@ -8652,7 +8657,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=74"></script>
+  <script src="vendor/app-compiled.js?v=75"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

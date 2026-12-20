@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v74";
+const APP_VERSION = "v75";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -6134,16 +6134,14 @@ const findUploadedDup = async (takenAt, size) => {
 };
 /* 사진 묶음을 살펴 [이미 올렸음 | 이번에 두 번 골랐음 | null] 을 돌려준다 */
 const checkDups = async shots => {
-  const out = [];
-  for (let i = 0; i < shots.length; i++) {
+  const out = new Array(shots.length).fill(null);
+  // 조회를 한 장씩 기다리면 장수만큼 느려진다 → 8개씩
+  await runPool(shots.map((_, i) => i), 8, async i => {
     const s = shots[i];
-    if (!s || !s.takenAt) {
-      out.push(null);
-      continue;
-    }
+    if (!s || !s.takenAt) return;
     const twice = shots.slice(0, i).some(p => p && p.takenAt && DD.looksSame(s, p));
-    out.push(twice ? "batch" : (await findUploadedDup(s.takenAt, s)) ? "uploaded" : null);
-  }
+    out[i] = twice ? "batch" : (await findUploadedDup(s.takenAt, s)) ? "uploaded" : null;
+  });
   return out;
 };
 
@@ -6764,32 +6762,31 @@ const AlbumUploadModal = ({
   const selection = useRef(0);
   const inputRef = useRef();
   const camRef = useRef();
-  const urlsRef = useRef([]);
-  const dropUrls = () => {
-    urlsRef.current.forEach(u => {
-      try {
-        URL.revokeObjectURL(u);
-      } catch (e) {}
-    });
-    urlsRef.current = [];
-  };
-  useEffect(() => () => dropUrls(), []);
+  const [readCount, setReadCount] = useState({
+    done: 0,
+    total: 0
+  });
   const patch = (id, o) => setItems(arr => arr.map(it => it.id === id ? {
     ...it,
     ...o
   } : it));
   const intake = async list => {
     const token = ++selection.current;
-    dropUrls();
     setReading(true);
-    const out = [];
-    for (const file of list.slice(0, MAX_ALBUM_FILES)) {
+    const picked = list.slice(0, MAX_ALBUM_FILES);
+    const out = new Array(picked.length);
+    let done = 0;
+    setReadCount({
+      done: 0,
+      total: picked.length
+    });
+    await runPool(picked.map((_, i) => i), 4, async index => {
+      const file = picked[index];
       const kind = AL.mediaKindOf(file);
       const it = {
         id: AL.newMediaId(),
         file,
         kind,
-        preview: null,
         frame: null,
         dur: null,
         gps: null,
@@ -6799,11 +6796,6 @@ const AlbumUploadModal = ({
         takenAt: toLocalInput(file.lastModified ? new Date(file.lastModified) : new Date())
       };
       if (kind === "image") {
-        try {
-          const u = URL.createObjectURL(file);
-          urlsRef.current.push(u);
-          it.preview = u;
-        } catch (e) {/* 미리보기 없이 */}
         const m = await readPhotoMeta(file);
         if (m.takenAt) it.takenAt = toLocalInput(m.takenAt);
         it.gps = m.gps || null;
@@ -6820,11 +6812,6 @@ const AlbumUploadModal = ({
             width: m.width,
             height: m.height
           };
-          try {
-            const u = URL.createObjectURL(m.frame.thumb || m.frame.preview);
-            urlsRef.current.push(u);
-            it.preview = u;
-          } catch (e) {}
         }
       }
       it.err = AL.checkMediaLimits({
@@ -6832,8 +6819,13 @@ const AlbumUploadModal = ({
         bytes: file.size || 0,
         durationSec: it.dur
       });
-      out.push(it);
-    }
+      out[index] = it;
+      done++;
+      if (selection.current === token) setReadCount({
+        done,
+        total: picked.length
+      });
+    });
     // 같은 사진 두 번 막기 — 이미 올렸거나 이번에 두 번 고른 사진은 기본으로 건너뛴다
     const d = await checkDups(out.map(x => x.err ? null : x.shot || null));
     out.forEach((x, i) => {
@@ -7017,36 +7009,37 @@ const AlbumUploadModal = ({
   }, "\uD55C \uBC88\uC5D0 ", MAX_ALBUM_FILES, "\uAC1C \xB7 \uC0AC\uC9C4 20MB \xB7 \uC601\uC0C1(mp4\xB7mov) 100MB\xB71\uBD84\uAE4C\uC9C0"), reading && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400 text-center",
     role: "status"
-  }, "\uD30C\uC77C\uC744 \uC77D\uB294 \uC911\u2026"), items.length > 0 && /*#__PURE__*/React.createElement("ul", {
-    className: "upload-items space-y-2"
+  }, "\uD30C\uC77C\uC744 \uC77D\uB294 \uC911\u2026 ", readCount.done, "/", readCount.total), items.some(it => it.dup && it.status !== "done") && /*#__PURE__*/React.createElement("div", {
+    className: "upload-dup-summary flex items-center justify-between gap-2 rounded-xl bg-amber-50 dark:bg-amber-900/20 p-2 text-[12px] text-amber-800 dark:text-amber-200"
+  }, /*#__PURE__*/React.createElement("span", null, items.length, "\uAC1C \uC911 ", items.filter(it => it.dup && !it.force && it.status !== "done").length, "\uAC1C\uB294 \uC774\uBBF8 \uC788\uC5B4\uC11C \uAC74\uB108\uB6F0\uC5B4\uC694"), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    className: "px-3 min-h-[44px] shrink-0 rounded-lg border border-amber-300 dark:border-amber-700",
+    onClick: () => setItems(arr => arr.map(it => it.dup ? {
+      ...it,
+      force: true
+    } : it))
+  }, "\uC804\uBD80 \uC62C\uB9AC\uAE30")), items.length > 0 && /*#__PURE__*/React.createElement("ul", {
+    className: "upload-items space-y-1"
   }, items.map((it, i) => {
     const when = it.takenAt ? fromLocalInput(it.takenAt) : null;
     const age = when ? ageTag(baby, when) : "";
     return /*#__PURE__*/React.createElement("li", {
       key: it.id,
-      className: `upload-item flex gap-3 rounded-xl border p-2 ${it.err || it.status === "fail" ? "border-rose-200 bg-rose-50/60 dark:bg-rose-900/20" : "border-slate-100 dark:border-slate-700"}`,
+      className: `upload-item rounded-lg border px-2 py-1 ${it.err || it.status === "fail" ? "border-rose-200 bg-rose-50/60 dark:bg-rose-900/20" : "border-slate-100 dark:border-slate-700"}`,
       "data-status": it.err ? "rejected" : it.status,
       "aria-label": `${i + 1}번째 ${it.kind === "video" ? "영상" : "사진"}`
     }, /*#__PURE__*/React.createElement("div", {
-      className: "relative w-20 h-20 shrink-0 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700"
-    }, it.preview ? /*#__PURE__*/React.createElement("img", {
-      src: it.preview,
-      loading: "lazy",
-      decoding: "async",
-      alt: `선택한 ${it.kind === "video" ? "영상" : "사진"} ${i + 1}`,
-      className: "w-full h-full object-cover"
-    }) : /*#__PURE__*/React.createElement("span", {
-      className: "absolute inset-0 flex items-center justify-center text-2xl",
+      className: "flex items-center gap-2"
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "w-7 shrink-0 text-right text-sm font-bold text-slate-400"
+    }, i + 1), it.kind === "video" && /*#__PURE__*/React.createElement("span", {
+      className: "shrink-0",
       "aria-hidden": "true"
-    }, it.kind === "video" ? "🎬" : "🖼️"), it.kind === "video" && /*#__PURE__*/React.createElement("span", {
-      className: "absolute bottom-0.5 right-0.5 text-[12px] bg-black/60 text-white rounded-full px-1"
-    }, "\u25B6 ", AL.fmtDuration(it.dur))), /*#__PURE__*/React.createElement("div", {
-      className: "flex-1 min-w-0 space-y-1"
-    }, it.err ? /*#__PURE__*/React.createElement("p", {
-      className: "text-[12px] text-rose-600 dark:text-rose-300",
+    }, "\uD83C\uDFAC"), it.err ? /*#__PURE__*/React.createElement("p", {
+      className: "flex-1 min-w-0 text-[12px] text-rose-600 dark:text-rose-300",
       role: "alert"
-    }, it.err) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("input", {
-      className: inputCls + " py-2 text-sm",
+    }, it.err) : /*#__PURE__*/React.createElement("input", {
+      className: inputCls + " flex-1 min-w-0 !py-1 !px-2 !text-[13px]",
       type: "datetime-local",
       value: it.takenAt,
       onChange: e => patch(it.id, {
@@ -7054,10 +7047,30 @@ const AlbumUploadModal = ({
       }),
       "aria-label": `${i + 1}번째 촬영 시각`,
       disabled: it.status === "done"
-    }), /*#__PURE__*/React.createElement("p", {
-      className: "text-[12px] text-violet-500 font-medium"
-    }, age ? `👶 ${age}` : " "), it.dup && it.status !== "done" && /*#__PURE__*/React.createElement("div", {
-      className: "photo-dup flex items-center gap-2 text-[12px] text-rose-600 dark:text-rose-300"
+    }), age && !it.err && /*#__PURE__*/React.createElement("span", {
+      className: "shrink-0 text-[12px] text-violet-500 font-medium"
+    }, "\uD83D\uDC76 ", age), it.status !== "done" && it.status !== "up" && /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      onClick: () => setItems(arr => arr.filter(x => x.id !== it.id)),
+      "aria-label": `${i + 1}번째 빼기`,
+      className: "w-11 h-11 shrink-0 flex items-center justify-center text-lg text-slate-400"
+    }, "\xD7")), !it.err && (it.kind === "video" || it.status === "up" || it.status === "done" || it.status === "fail" || it.dup) && /*#__PURE__*/React.createElement("div", {
+      className: "pl-9 flex flex-wrap items-center gap-x-2 text-[12px]"
+    }, it.kind === "video" && /*#__PURE__*/React.createElement("span", {
+      className: "text-slate-400"
+    }, "\u25B6 ", AL.fmtDuration(it.dur)), it.status === "up" && /*#__PURE__*/React.createElement("span", {
+      className: "text-teal-600 dark:text-teal-400",
+      role: "progressbar",
+      "aria-valuenow": it.pct,
+      "aria-valuemin": "0",
+      "aria-valuemax": "100",
+      "aria-label": `${i + 1}번째 올리는 중`
+    }, "\u2B06\uFE0F \uC62C\uB9AC\uB294 \uC911 ", it.pct, "%"), it.status === "done" && /*#__PURE__*/React.createElement("span", {
+      className: "text-teal-600 dark:text-teal-400"
+    }, "\u2705 \uC62C\uB9BC"), it.status === "fail" && /*#__PURE__*/React.createElement("span", {
+      className: "text-rose-600 dark:text-rose-300"
+    }, "\u26A0\uFE0F \uC2E4\uD328 \xB7 ", it.failMsg), it.dup && it.status !== "done" && /*#__PURE__*/React.createElement("span", {
+      className: "photo-dup flex items-center gap-2 text-rose-600 dark:text-rose-300"
     }, /*#__PURE__*/React.createElement("span", null, "\uD83D\uDD01 ", it.dup === "batch" ? "위에서 이미 고른 사진" : "이미 올린 사진 같아요", " \u2192 ", it.force ? "그래도 올려요" : "건너뛰어요"), /*#__PURE__*/React.createElement("button", {
       type: "button",
       "aria-pressed": !!it.force,
@@ -7065,28 +7078,7 @@ const AlbumUploadModal = ({
         force: !it.force
       }),
       className: "px-2 min-h-[44px] rounded-lg border border-rose-200 dark:border-rose-700"
-    }, it.force ? "건너뛰기" : "그래도 올리기"))), it.status === "up" && /*#__PURE__*/React.createElement("div", {
-      className: "h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"
-    }, /*#__PURE__*/React.createElement("div", {
-      className: "h-full bg-teal-500 transition-all",
-      style: {
-        width: `${it.pct}%`
-      },
-      role: "progressbar",
-      "aria-valuenow": it.pct,
-      "aria-valuemin": "0",
-      "aria-valuemax": "100",
-      "aria-label": `${i + 1}번째 올리는 중`
-    })), it.status === "done" && /*#__PURE__*/React.createElement("p", {
-      className: "text-[12px] text-teal-600 dark:text-teal-400"
-    }, "\u2705 \uC62C\uB9BC"), it.status === "fail" && /*#__PURE__*/React.createElement("p", {
-      className: "text-[12px] text-rose-600 dark:text-rose-300"
-    }, "\u26A0\uFE0F \uC2E4\uD328 \xB7 ", it.failMsg)), it.status !== "done" && it.status !== "up" && /*#__PURE__*/React.createElement("button", {
-      type: "button",
-      onClick: () => setItems(arr => arr.filter(x => x.id !== it.id)),
-      "aria-label": `${i + 1}번째 빼기`,
-      className: "w-11 h-11 shrink-0 flex items-center justify-center text-lg text-slate-400"
-    }, "\xD7"));
+    }, it.force ? "건너뛰기" : "그래도 올리기"))));
   })), /*#__PURE__*/React.createElement(Field, {
     label: "\uD55C \uC904 \uBA54\uBAA8"
   }, /*#__PURE__*/React.createElement("input", {
