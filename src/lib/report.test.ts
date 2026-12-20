@@ -79,7 +79,7 @@ describe("dailyLog", () => {
     const log = dailyLog([...records, sick], { now });
     expect(log.text).toContain("## 2026-12-20 (일)");
     expect(log.text).toContain("- 12:00 직수 19분");
-    expect(log.text).toContain("- 13:00 유축모유 40mL");
+    expect(log.text).toContain("- 13:00 모유 40mL");
     expect(log.text).toContain("- 09:00 체온 36.8℃");
     expect(log.text).not.toMatch(/500mL|비밀/);
     expect(log.text.indexOf("2026-12-01")).toBeLessThan(log.text.indexOf("## 2026-12-20"));

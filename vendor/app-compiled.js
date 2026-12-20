@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v71";
+const APP_VERSION = "v72";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1797,7 +1797,7 @@ const QuickMemoModal = ({
 /* 홈에서 수유·유축을 한 번에 적는 창.
    아기를 안고 한 손으로 누르는 상황이라 종류·쪽·양만 큰 버튼으로 고르고
    시각은 '지금' 으로 둔다. 시각을 고치거나 자세히 적으려면 기록 탭으로.
-   기본값은 직전 기록(종류·양)과, 모유면 지난번 반대쪽을 미리 골라 둔다. */
+   기본값은 직전 기록(종류·양)과, 직수면 지난번 반대쪽을 미리 골라 둔다. */
 const QUICK_ML = ["30", "60", "90", "120", "150", "180"];
 const QUICK_OZ = ["1", "2", "3", "4", "5", "6"];
 const QUICK_MIN = ["5", "10", "15", "20", "30"];
@@ -1849,7 +1849,8 @@ const QuickFeedModal = ({
         }, user, profile, toast, `유축 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
       } else {
         const label = {
-          breast: "모유",
+          breast: "직수",
+          expressed: "모유",
           formula: "분유",
           mixed: "혼합"
         }[kind] || "수유";
@@ -1880,7 +1881,10 @@ const QuickFeedModal = ({
     onChange: setKind,
     options: [{
       value: "breast",
-      label: "🤱 모유"
+      label: "🤱 직수"
+    }, {
+      value: "expressed",
+      label: "🍼 모유"
     }, {
       value: "formula",
       label: "🍼 분유"
@@ -2144,7 +2148,7 @@ const PeriodReport = () => {
     className: "font-bold text-slate-700 dark:text-slate-100"
   }, r.label, many && /*#__PURE__*/React.createElement("span", {
     className: "font-normal text-slate-400"
-  }, " \xB7 \uAE30\uB85D ", r.recordedDays, "\uC77C")), /*#__PURE__*/React.createElement("p", null, "\uD83C\uDF7C \uBA39\uC778 \uC591 ", /*#__PURE__*/React.createElement("b", null, r.milkMl, "mL"), " \xB7 \uC9C1\uC218 ", r.breast.n, "\uD68C ", r.breast.min, "\uBD84"), /*#__PURE__*/React.createElement("p", null, "\uBD84\uC720 ", r.formula.n, "\uD68C ", r.formula.ml, "mL \xB7 \uC720\uCD95\uBAA8\uC720 ", r.expressed.n, "\uD68C ", r.expressed.ml, "mL"), /*#__PURE__*/React.createElement("p", null, "\uD83E\uDD31 \uC720\uCD95 ", r.pump.n, "\uD68C ", r.pump.ml, "mL"), /*#__PURE__*/React.createElement("p", null, "\uD83D\uDE34 \uC7A0 ", RP.minutesText(r.sleep.min), " \xB7 \uD83D\uDCA7 \uC18C\uBCC0 ", r.diaper.pee, " \xB7 \uD83D\uDCA9 \uB300\uBCC0 ", r.diaper.poo), many && /*#__PURE__*/React.createElement("p", {
+  }, " \xB7 \uAE30\uB85D ", r.recordedDays, "\uC77C")), /*#__PURE__*/React.createElement("p", null, "\uD83C\uDF7C \uBA39\uC778 \uC591 ", /*#__PURE__*/React.createElement("b", null, r.milkMl, "mL"), " \xB7 \uC9C1\uC218 ", r.breast.n, "\uD68C ", r.breast.min, "\uBD84"), /*#__PURE__*/React.createElement("p", null, "\uBD84\uC720 ", r.formula.n, "\uD68C ", r.formula.ml, "mL \xB7 \uBAA8\uC720 ", r.expressed.n, "\uD68C ", r.expressed.ml, "mL"), /*#__PURE__*/React.createElement("p", null, "\uD83E\uDD31 \uC720\uCD95 ", r.pump.n, "\uD68C ", r.pump.ml, "mL"), /*#__PURE__*/React.createElement("p", null, "\uD83D\uDE34 \uC7A0 ", RP.minutesText(r.sleep.min), " \xB7 \uD83D\uDCA7 \uC18C\uBCC0 ", r.diaper.pee, " \xB7 \uD83D\uDCA9 \uB300\uBCC0 ", r.diaper.poo), many && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-teal-600 dark:text-teal-400"
   }, "\uD558\uB8E8 \uD3C9\uADE0 ", RP.perDay(r.milkMl, r), "mL \xB7 \uC720\uCD95 ", RP.perDay(r.pump.ml, r), "mL \xB7 \uC18C\uBCC0 ", RP.perDay(r.diaper.pee, r), " \xB7 \uB300\uBCC0 ", RP.perDay(r.diaper.poo, r))))), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-2 gap-2"
@@ -2965,7 +2969,8 @@ const BornHome = ({
     const td = [...tF, ...tD, ...(pumps || []).filter(r => isSameDay(r.at, today)), ...(solids || []).filter(r => isSameDay(r.at, today)), ...(meds || []).filter(r => isSameDay(r.at, today)), ...tS].sort((a, b) => toDate(b.at) - toDate(a.at)).slice(0, 20);
     const line = r => {
       if (r.type === "feeding") return `${{
-        breast: "모유",
+        breast: "직수",
+        expressed: "모유",
         formula: "분유",
         mixed: "혼합"
       }[r.kind] || "수유"}${r.amount ? ` ${units.fmtVol(r.amount)}` : ""}`;
@@ -3202,12 +3207,13 @@ const FeedingTracker = () => {
   const elapsedMin = lastDate ? Math.floor((now - lastDate) / 60000) : null;
   const overdue = elapsedMin != null && elapsedMin > 180;
   const kindLabel = {
-    breast: "모유",
+    breast: "직수",
+    expressed: "모유",
     formula: "분유",
     mixed: "혼합"
   };
 
-  // 좌/우 자동 추천: 지난 모유 수유 반대쪽 (모유 첫 선택 시)
+  // 좌/우 자동 추천: 지난 직수 반대쪽 (직수 첫 선택 시)
   const lastBreast = items && items.find(r => r.kind === "breast" && r.side);
   const suggestSide = lastBreast ? lastBreast.side === "left" ? "right" : lastBreast.side === "right" ? "left" : "left" : null;
   useEffect(() => {
@@ -3258,7 +3264,10 @@ const FeedingTracker = () => {
     onChange: setKind,
     options: [{
       value: "breast",
-      label: "🤱 모유"
+      label: "🤱 직수"
+    }, {
+      value: "expressed",
+      label: "🍼 모유"
     }, {
       value: "formula",
       label: "🍼 분유"
@@ -5314,7 +5323,10 @@ const renderEditFields = (e, upd) => {
         }),
         options: [{
           value: "breast",
-          label: "🤱 모유"
+          label: "🤱 직수"
+        }, {
+          value: "expressed",
+          label: "🍼 모유"
         }, {
           value: "formula",
           label: "🍼 분유"
@@ -10870,7 +10882,8 @@ const Settings = ({
     switch (r.type) {
       case "feeding":
         return `${{
-          breast: "모유",
+          breast: "직수",
+          expressed: "모유",
           formula: "분유",
           mixed: "혼합"
         }[r.kind] || ""}${r.side ? "/" + {

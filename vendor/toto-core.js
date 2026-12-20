@@ -1868,15 +1868,15 @@ var TotoCoreBundle = function(exports) {
       "",
       `- 만든 시각: ${stamp}`,
       ...age != null ? [`- 아기 나이: 생후 ${age}일`] : [],
-      "- 직수는 먹은 양을 잴 수 없어 횟수와 시간만 적었습니다. '먹인 양'은 분유·유축모유·혼합의 합계(mL)입니다.",
-      "- 유축은 짜 둔 양이고 아기가 먹은 양이 아닙니다.",
+      "- 직수는 젖을 직접 물려 먹인 것이라 횟수와 시간만 적었습니다. 모유는 짜 둔 것을 먹인 것입니다. '먹인 양'은 분유·모유·혼합의 합계(mL)입니다.",
+      "- 유축은 짜 놓은 것이고 먹인 것이 아닙니다.",
       "- 기록한 것만 셉니다. 빠뜨린 기록이 있을 수 있고, 맨 위 칸은 아직 진행 중입니다.",
       ""
     ];
     if (!report.rows.length) lines.push("이 기간에는 기록이 없습니다.");
     else {
       lines.push(
-        "| 기간 | 기록일 | 직수 | 분유 | 유축모유 | 혼합·기타 | 먹인 양 | 유축 | 잠 (밤잠/낮잠) | 소변 | 대변 | 이유식 |",
+        "| 기간 | 기록일 | 직수 | 분유 | 모유 | 혼합·기타 | 먹인 양 | 유축 | 잠 (밤잠/낮잠) | 소변 | 대변 | 이유식 |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|",
         ...report.rows.map((r) => [
           "",
@@ -1919,7 +1919,7 @@ var TotoCoreBundle = function(exports) {
   }
   const LOG_TYPES = [...REPORT_TYPES, "health"];
   const SIDE = { left: "왼쪽", right: "오른쪽", both: "양쪽" };
-  const FEED = { breast: "직수", formula: "분유", expressed: "유축모유", mixed: "혼합" };
+  const FEED = { breast: "직수", formula: "분유", expressed: "모유", mixed: "혼합" };
   function lineOf(r) {
     var _a, _b;
     const amount = num(r.amount);
@@ -1974,7 +1974,7 @@ var TotoCoreBundle = function(exports) {
       "",
       `- 만든 날: ${ymd(now)}`,
       `- 기간: ${keys.length ? `${keys[0]} ~ ${keys[keys.length - 1]}` : "기록 없음"} · ${keys.length}일 · ${count}건`,
-      "- 직수는 먹은 양을 잴 수 없어 시간만 있습니다. 유축은 짜 둔 양이고 아기가 먹은 양이 아닙니다.",
+      "- 직수는 젖을 직접 물려 먹인 것(시간만 있음), 모유는 짜 둔 것을 먹인 것, 유축은 짜 놓은 것(먹이지 않음)입니다.",
       "- 기록한 것만 있습니다. 빠뜨린 기록이 있을 수 있습니다."
     ];
     for (const key of keys) {
