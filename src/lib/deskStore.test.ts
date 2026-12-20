@@ -89,6 +89,21 @@ describe("createDeskClient", () => {
     expect((init.headers as Record<string, string>)["Content-Type"]).toBe("image/jpeg");
   });
 
+  it("put: 429·끊김이면 쉬었다 다시 올리고, 끝까지 안 되면 실패", async () => {
+    let n = 0;
+    const f = fakeFetch(() => {
+      n++;
+      if (n === 1) return new Response("", { status: 429 });
+      if (n === 2) throw new TypeError("network");
+      return new Response(JSON.stringify({ bytes: 1 }), { status: 201 });
+    });
+    const c = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: f.fn, retryMs: [1, 1] });
+    await expect(c.put("fam-1/a.jpg", new Uint8Array(1))).resolves.toEqual({ bytes: 1 });
+    expect(n).toBe(3);
+    const busy = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: fakeFetch(() => new Response("", { status: 429 })).fn, retryMs: [1] });
+    await expect(busy.put("fam-1/a.jpg", new Uint8Array(1))).rejects.toThrow();
+  });
+
   it("이상한 키는 서버에 보내지도 않는다", async () => {
     const f = fakeFetch(() => new Response("", { status: 200 }));
     const c = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: f.fn });

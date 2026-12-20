@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v73";
+const APP_VERSION = "v74";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -5809,8 +5809,17 @@ const Records = ({
    17. 이미지 압축 → base64 데이터URL (Firestore 무료 저장용) — 시니어 검토 #5
       Firestore 문서 1MB 한도 안에 들어가도록 화질/크기를 점진 축소
    ======================================================================== */
-// 한 번에 고를 수 있는 사진·영상 수 (예전 5장·10개 → 일괄 등록용으로 50)
-const MAX_ALBUM_FILES = 50;
+// 한 번에 고를 수 있는 사진·영상 수 (예전 5장·10개 → 50 → 일괄 등록용으로 200)
+const MAX_ALBUM_FILES = 200;
+/* 여러 개를 limit 개씩 동시에 처리한다 (한 장씩 하면 회선이 놀아서 느리다) */
+const runPool = async (list, limit, fn) => {
+  let next = 0;
+  await Promise.all(Array.from({
+    length: Math.min(limit, list.length)
+  }, async () => {
+    while (next < list.length) await fn(list[next++]);
+  }));
+};
 const MAX_PHOTO_BYTES = 900 * 1024; // base64 길이 상한 (1MB 한도 대비 여유)
 const compressToDataURL = file => new Promise((resolve, reject) => {
   const img = new Image();
@@ -6223,7 +6232,7 @@ const LegacyUploadModal = ({
   }, [files]);
   const pick = async e => {
     const all = Array.from(e.target.files || []);
-    const list = all.slice(0, MAX_ALBUM_FILES); // 한 번에 50장 (예전엔 5장)
+    const list = all.slice(0, MAX_ALBUM_FILES); // 한 번에 MAX_ALBUM_FILES 장
     if (!list.length) return;
     if (all.length > list.length) toast(`한 번에 ${MAX_ALBUM_FILES}장까지예요. 앞의 ${MAX_ALBUM_FILES}장만 골랐어요.`, "info");
     const token = ++selection.current;
@@ -6927,7 +6936,7 @@ const AlbumUploadModal = ({
     let ok = 0,
       fail = 0,
       fellBack = null;
-    for (const it of todo) {
+    await runPool(todo, 3, async it => {
       patch(it.id, {
         status: "up",
         pct: 5,
@@ -6948,7 +6957,7 @@ const AlbumUploadModal = ({
         });
         fail++;
       }
-    }
+    });
     locked.current = false;
     setBusy(false);
     if (fellBack) toast(`데스크탑에 못 올려 Supabase 에 원본을 저장했어요 (${fellBack})`, "error");
@@ -7022,6 +7031,8 @@ const AlbumUploadModal = ({
       className: "relative w-20 h-20 shrink-0 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700"
     }, it.preview ? /*#__PURE__*/React.createElement("img", {
       src: it.preview,
+      loading: "lazy",
+      decoding: "async",
       alt: `선택한 ${it.kind === "video" ? "영상" : "사진"} ${i + 1}`,
       className: "w-full h-full object-cover"
     }) : /*#__PURE__*/React.createElement("span", {
@@ -10583,7 +10594,7 @@ const StorageCards = () => {
       toast(`데스크탑에 연결할 수 없어요 (${h.error})`, "error");
       return;
     }
-    const ok = await confirm(`Supabase 에 있는 원본 ${movable.length}장을 데스크탑으로 옮길까요?\n\n한 장씩 복사하고, 데스크탑에 같은 크기로 저장된 것을 확인한 뒤에만 Supabase 쪽 원본을 지워요. 미리보기·썸네일은 그대로 둬서 갤러리는 바뀌지 않아요. 중간에 멈춰도 안전해요.`, {
+    const ok = await confirm(`Supabase 에 있는 원본 ${movable.length}장을 데스크탑으로 옮길까요?\n\n여러 장씩 복사하고, 데스크탑에 같은 크기로 저장된 것을 확인한 뒤에만 Supabase 쪽 원본을 지워요. 미리보기·썸네일은 그대로 둬서 갤러리는 바뀌지 않아요. 중간에 멈춰도 안전해요.`, {
       ok: "옮기기",
       variant: "lavender"
     });
@@ -10601,8 +10612,8 @@ const StorageCards = () => {
     setMig({
       ...st
     });
-    for (const p of list) {
-      if (stopRef.current) break;
+    await runPool(list, 4, async p => {
+      if (stopRef.current) return;
       try {
         const key = p.storagePath;
         const res = await fetchSigned(key);
@@ -10625,7 +10636,7 @@ const StorageCards = () => {
       setMig({
         ...st
       });
-    }
+    });
     st.running = false;
     setMig({
       ...st

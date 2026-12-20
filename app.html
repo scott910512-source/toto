@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=73"></script>
+  <script src="vendor/toto-core.js?v=74"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=73"></script>
+  <script src="vendor/toto-sql.js?v=74"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=73" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=74" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -519,7 +519,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v73";
+  const APP_VERSION = "v74";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -3806,8 +3806,15 @@
      17. 이미지 압축 → base64 데이터URL (Firestore 무료 저장용) — 시니어 검토 #5
         Firestore 문서 1MB 한도 안에 들어가도록 화질/크기를 점진 축소
      ======================================================================== */
-  // 한 번에 고를 수 있는 사진·영상 수 (예전 5장·10개 → 일괄 등록용으로 50)
-  const MAX_ALBUM_FILES = 50;
+  // 한 번에 고를 수 있는 사진·영상 수 (예전 5장·10개 → 50 → 일괄 등록용으로 200)
+  const MAX_ALBUM_FILES = 200;
+  /* 여러 개를 limit 개씩 동시에 처리한다 (한 장씩 하면 회선이 놀아서 느리다) */
+  const runPool = async (list, limit, fn) => {
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(limit, list.length) }, async () => {
+      while (next < list.length) await fn(list[next++]);
+    }));
+  };
   const MAX_PHOTO_BYTES = 900 * 1024; // base64 길이 상한 (1MB 한도 대비 여유)
   const compressToDataURL = (file) =>
     new Promise((resolve, reject) => {
@@ -4075,7 +4082,7 @@
 
     const pick = async (e) => {
       const all = Array.from(e.target.files || []);
-      const list = all.slice(0, MAX_ALBUM_FILES);   // 한 번에 50장 (예전엔 5장)
+      const list = all.slice(0, MAX_ALBUM_FILES);   // 한 번에 MAX_ALBUM_FILES 장
       if (!list.length) return;
       if (all.length > list.length) toast(`한 번에 ${MAX_ALBUM_FILES}장까지예요. 앞의 ${MAX_ALBUM_FILES}장만 골랐어요.`, "info");
       const token = ++selection.current;
@@ -4510,7 +4517,7 @@
       if (locked.current) return;
       locked.current = true; setBusy(true);
       let ok = 0, fail = 0, fellBack = null;
-      for (const it of todo) {
+      await runPool(todo, 3, async (it) => {
         patch(it.id, { status: "up", pct: 5, failMsg: null });
         try {
           const fb = await uploadOne(it);
@@ -4519,7 +4526,7 @@
         } catch (e) {
           patch(it.id, { status: "fail", failMsg: errMsg(e) }); fail++;
         }
-      }
+      });
       locked.current = false; setBusy(false);
       if (fellBack) toast(`데스크탑에 못 올려 Supabase 에 원본을 저장했어요 (${fellBack})`, "error");
       if (!fail) { toast(`${ok}개 올렸어요!` + (asViewer ? " 관리자가 승인하면 가족에게 보여요." : "") + (skipped ? ` (같은 사진 ${skipped}장은 건너뜀)` : ""), "success"); onClose(); }
@@ -4558,7 +4565,7 @@
                   <li key={it.id} className={`upload-item flex gap-3 rounded-xl border p-2 ${it.err || it.status === "fail" ? "border-rose-200 bg-rose-50/60 dark:bg-rose-900/20" : "border-slate-100 dark:border-slate-700"}`}
                     data-status={it.err ? "rejected" : it.status} aria-label={`${i + 1}번째 ${it.kind === "video" ? "영상" : "사진"}`}>
                     <div className="relative w-20 h-20 shrink-0 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700">
-                      {it.preview ? <img src={it.preview} alt={`선택한 ${it.kind === "video" ? "영상" : "사진"} ${i + 1}`} className="w-full h-full object-cover" />
+                      {it.preview ? <img src={it.preview} loading="lazy" decoding="async" alt={`선택한 ${it.kind === "video" ? "영상" : "사진"} ${i + 1}`} className="w-full h-full object-cover" />
                         : <span className="absolute inset-0 flex items-center justify-center text-2xl" aria-hidden="true">{it.kind === "video" ? "🎬" : "🖼️"}</span>}
                       {it.kind === "video" && <span className="absolute bottom-0.5 right-0.5 text-[12px] bg-black/60 text-white rounded-full px-1">▶ {AL.fmtDuration(it.dur)}</span>}
                     </div>
@@ -7086,14 +7093,14 @@
       if (!desk.client) return;
       const h = await desk.client.health(true); setHealth(h);
       if (!h.ok) { toast(`데스크탑에 연결할 수 없어요 (${h.error})`, "error"); return; }
-      const ok = await confirm(`Supabase 에 있는 원본 ${movable.length}장을 데스크탑으로 옮길까요?\n\n한 장씩 복사하고, 데스크탑에 같은 크기로 저장된 것을 확인한 뒤에만 Supabase 쪽 원본을 지워요. 미리보기·썸네일은 그대로 둬서 갤러리는 바뀌지 않아요. 중간에 멈춰도 안전해요.`, { ok: "옮기기", variant: "lavender" });
+      const ok = await confirm(`Supabase 에 있는 원본 ${movable.length}장을 데스크탑으로 옮길까요?\n\n여러 장씩 복사하고, 데스크탑에 같은 크기로 저장된 것을 확인한 뒤에만 Supabase 쪽 원본을 지워요. 미리보기·썸네일은 그대로 둬서 갤러리는 바뀌지 않아요. 중간에 멈춰도 안전해요.`, { ok: "옮기기", variant: "lavender" });
       if (!ok) return;
       stopRef.current = false;
       const list = [...movable].sort((a, b) => toDate(a.createdAt) - toDate(b.createdAt));
       const st = { done: 0, total: list.length, ok: 0, fail: 0, freed: 0, running: true };
       setMig({ ...st });
-      for (const p of list) {
-        if (stopRef.current) break;
+      await runPool(list, 4, async (p) => {
+        if (stopRef.current) return;
         try {
           const key = p.storagePath;
           const res = await fetchSigned(key);
@@ -7107,7 +7114,7 @@
           st.ok++; st.freed += blob.size;
         } catch (e) { st.fail++; console.warn("원본 옮기기 실패", p.id, e); }
         st.done++; setMig({ ...st });
-      }
+      });
       st.running = false; setMig({ ...st }); setTick((t) => t + 1);
       toast(`${st.ok}장 옮김${st.fail ? ` · ${st.fail}장 실패(다음에 다시)` : ""} · Supabase ${fmtBytes(st.freed)} 비움`, st.fail ? "error" : "success");
     };
@@ -8645,7 +8652,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=73"></script>
+  <script src="vendor/app-compiled.js?v=74"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

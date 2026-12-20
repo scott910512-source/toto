@@ -57,6 +57,8 @@ export interface DeskClientOptions {
   nowFn?: () => number;
   /** health 결과를 다시 묻기까지 (ms). 기본 30초 */
   healthTtlMs?: number;
+  /** 올리기가 거절(429)·끊김일 때 다시 하기까지 쉬는 시간들 (ms). 기본 2·5·10초 */
+  retryMs?: number[];
 }
 
 export interface DeskClient {
@@ -144,9 +146,22 @@ export function createDeskClient(o: DeskClientOptions): DeskClient {
   }
 
   async function put(key: string, body: Blob | ArrayBuffer | Uint8Array, contentType = "application/octet-stream") {
-    const res = await doFetch(objUrl(key), {
-      method: "PUT", headers: { ...(await authed()), "Content-Type": contentType }, body: body as BodyInit,
-    });
+    /* 여러 장을 한꺼번에 보내면 데스크탑이 잠깐 거절(429)하거나 회선이 끊길 수 있다 → 쉬었다 다시 */
+    const waits = o.retryMs ?? [2000, 5000, 10000];
+    const target = objUrl(key), auth = await authed();   // 이상한 키·로그인 없음은 다시 해도 같다
+    let res: Response;
+    for (let i = 0; ; i++) {
+      const again = i < waits.length;
+      try {
+        res = await doFetch(target, {
+          method: "PUT", headers: { ...auth, "Content-Type": contentType }, body: body as BodyInit,
+        });
+        if (res.status !== 429 || !again) break;
+      } catch (e) {
+        if (!again) throw e;
+      }
+      await new Promise((ok) => setTimeout(ok, waits[i]));
+    }
     /* 409 = 그 키에 이미 파일이 있다 (지난번 올리기가 응답만 못 받은 경우 등).
        크기가 같으면 같은 파일로 보고 끝, 다르면 덮어쓰지 않고 실패로 알린다. */
     if (res.status === 409) {

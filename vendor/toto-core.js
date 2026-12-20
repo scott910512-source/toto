@@ -862,12 +862,24 @@ var TotoCoreBundle = function(exports) {
       return h;
     }
     async function put(key, body, contentType = "application/octet-stream") {
-      var _a2;
-      const res = await doFetch(objUrl(key), {
-        method: "PUT",
-        headers: { ...await authed(), "Content-Type": contentType },
-        body
-      });
+      var _a2, _b2;
+      const waits = (_a2 = o.retryMs) != null ? _a2 : [2e3, 5e3, 1e4];
+      const target = objUrl(key), auth = await authed();
+      let res;
+      for (let i = 0; ; i++) {
+        const again = i < waits.length;
+        try {
+          res = await doFetch(target, {
+            method: "PUT",
+            headers: { ...auth, "Content-Type": contentType },
+            body
+          });
+          if (res.status !== 429 || !again) break;
+        } catch (e) {
+          if (!again) throw e;
+        }
+        await new Promise((ok) => setTimeout(ok, waits[i]));
+      }
       if (res.status === 409) {
         const have = await size(key);
         const want = sizeOf(body);
@@ -876,7 +888,7 @@ var TotoCoreBundle = function(exports) {
       }
       if (!res.ok) throw fail(res);
       const j = await res.json().catch(() => ({}));
-      return { bytes: (_a2 = num$1(j.bytes)) != null ? _a2 : sizeOf(body) };
+      return { bytes: (_b2 = num$1(j.bytes)) != null ? _b2 : sizeOf(body) };
     }
     async function get(key) {
       const res = await doFetch(objUrl(key), { method: "GET", headers: await authed() });

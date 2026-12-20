@@ -45,8 +45,9 @@ export function createServer(cfg) {
   const origins = new Set((cfg.allowedOrigins || []).map((s) => s.trim()).filter(Boolean));
   const maxBytes = Math.max(1, Number(cfg.maxMb || 100)) * 1024 * 1024;
   const minFree = Math.max(0, Number(cfg.minFreeMb ?? 1024)) * 1024 * 1024;
-  const maxPuts = Math.max(1, Number(cfg.maxPuts || 4));
-  const maxPutsPerUser = Math.max(1, Number(cfg.maxPutsPerUser || 2));
+  const maxPuts = Math.max(1, Number(cfg.maxPuts || 12));
+  const maxPutsPerUser = Math.max(1, Number(cfg.maxPutsPerUser || 8));
+  const idleMs = Math.max(100, Number(cfg.idleMs || 60000));   // 이만큼 한 바이트도 안 오면 끊는다
   const doFetch = cfg.fetchFn || ((...a) => fetch(...a));
   const log = cfg.log || ((...a) => console.log(new Date().toISOString(), ...a));
   const statfs = cfg.statfsFn || ((p) => fsp.statfs(p));
@@ -253,8 +254,13 @@ export function createServer(cfg) {
       if (!(await realParentOk(file))) return send(res, 400, { error: "bad key" });
       await new Promise((ok, no) => {
         const ws = fs.createWriteStream(tmp, { flags: "wx" });
-        req.on("data", (c) => { n += c.length; if (n > maxBytes && !over) { over = true; req.destroy(); } });
-        req.on("error", no); ws.on("error", no); ws.on("finish", ok);
+        /* 폰이 중간에 멈추면(화면 꺼짐·회선 끊김) 연결이 남아 업로드 자리를 계속 차지한다 → 끊는다 */
+        let idle = null;
+        const arm = () => { clearTimeout(idle); idle = setTimeout(() => req.destroy(new Error("stalled")), idleMs); };
+        const fail = (e) => { clearTimeout(idle); ws.destroy(); no(e); };
+        arm();
+        req.on("data", (c) => { arm(); n += c.length; if (n > maxBytes && !over) { over = true; req.destroy(); } });
+        req.on("error", fail); ws.on("error", fail); ws.on("finish", () => { clearTimeout(idle); ok(); });
         req.pipe(ws);
       });
       if (over) throw Object.assign(new Error("too large"), { status: 413 });

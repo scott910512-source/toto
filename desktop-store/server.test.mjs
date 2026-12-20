@@ -301,18 +301,39 @@ function stalledPut(key, token) {
 }
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
-test("동시 업로드 제한: 한 사람 2개, 전체 4개 — 넘으면 429", async () => {
-  const a = stalledPut("fam-1/2026/12/c1_o.jpg", TOK.dad);
-  const b = stalledPut("fam-1/2026/12/c2_o.jpg", TOK.dad);
-  await pause(150);
+test("동시 업로드 제한: 한 사람 8개, 전체 12개 — 넘으면 429", async () => {
+  const dad = Array.from({ length: 8 }, (_, i) => stalledPut(`fam-1/2026/12/d${i}_o.jpg`, TOK.dad));
+  await pause(200);
   assert.equal((await req("PUT", "/o/fam-1/2026/12/c3_o.jpg", { body: Buffer.from("x"), token: TOK.dad })).status, 429);
-  const c = stalledPut("fam-1/2026/12/c4_o.jpg", TOK.mom);
-  const d = stalledPut("fam-1/2026/12/c5_o.jpg", TOK.mom);
-  await pause(150);
+  const mom = Array.from({ length: 4 }, (_, i) => stalledPut(`fam-1/2026/12/m${i}_o.jpg`, TOK.mom));
+  await pause(200);
   assert.equal((await req("PUT", "/o/fam-1/2026/12/c6_o.jpg", { body: Buffer.from("x"), token: TOK.pa2 })).status, 429);
-  assert.deepEqual(await Promise.all([a.finish(), b.finish(), c.finish(), d.finish()]), [201, 201, 201, 201]);
+  assert.deepEqual(await Promise.all([...dad, ...mom].map((u) => u.finish())), Array(12).fill(201));
   // 풀리면 다시 된다
   assert.equal((await req("PUT", "/o/fam-1/2026/12/c3_o.jpg", { body: Buffer.from("x"), token: TOK.dad })).status, 201);
+});
+
+test("멈춘 업로드는 끊어서 자리를 돌려준다", async () => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), "toto-idle-"));
+  const s = createServer({
+    dataDir: d, supabaseUrl: `http://127.0.0.1:${supa.address().port}`, anonKey: "anon", minFreeMb: 0,
+    maxPutsPerUser: 1, idleMs: 300, log: () => {},
+  });
+  await new Promise((ok) => s.listen(0, ok));
+  const url = `http://127.0.0.1:${s.address().port}/o/fam-1/2026/12/`;
+  const put = (name) => fetch(url + name, { method: "PUT", headers: { Authorization: `Bearer ${TOK.dad}`, "Content-Type": "image/jpeg" }, body: Buffer.from("x") });
+  try {
+    const r = http.request({ host: "127.0.0.1", port: s.address().port, method: "PUT", path: "/o/fam-1/2026/12/s1_o.jpg", headers: { Authorization: `Bearer ${TOK.dad}`, "Content-Length": 10, "Content-Type": "image/jpeg" } });
+    const closed = new Promise((ok) => { r.on("error", ok); r.on("close", ok); r.on("response", (res) => res.resume()); });
+    r.write("12345");                       // 반만 보내고 멈춘다
+    await pause(100);
+    assert.equal((await put("s2_o.jpg")).status, 429);
+    await closed;
+    await pause(200);
+    assert.equal((await put("s2_o.jpg")).status, 201);
+    const left = await fs.readdir(path.join(d, "fam-1", "2026", "12"));
+    assert.deepEqual(left.filter((f) => f.startsWith("s1_") || f.endsWith(".part")), []);
+  } finally { s.closeAllConnections?.(); s.close(); await fs.rm(d, { recursive: true, force: true }); }
 });
 
 test("삭제: 관리자 또는 meta 의 올린 사람만 — 위조된 media 행으로는 못 지운다", async () => {
