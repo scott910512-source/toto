@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=72"></script>
+  <script src="vendor/toto-core.js?v=73"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=72"></script>
+  <script src="vendor/toto-sql.js?v=73"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=72" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=73" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -519,7 +519,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v72";
+  const APP_VERSION = "v73";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1585,6 +1585,8 @@
   const QUICK_ML = ["30", "60", "90", "120", "150", "180"];
   const QUICK_OZ = ["1", "2", "3", "4", "5", "6"];
   const QUICK_MIN = ["5", "10", "15", "20", "30"];
+  // 유축은 시작 시각으로 남긴다 — 끝내고 적으므로 걸린 분만큼 앞당긴다
+  const pumpStartAt = (min) => new Date(Date.now() - Math.min(1440, Math.max(0, min || 0)) * 60000);
   const QuickFeedModal = ({ open, onClose, mode = "feeding", recent }) => {
     const { user, profile } = useAuth();
     const toast = useToast();
@@ -1615,7 +1617,7 @@
         const amt = amount ? units.volToMl(amount) : null;
         const d = dur ? Number(dur) : null;
         if (isPump) {
-          await addRecordUndoable("pump", { side, amount: amt, durationMin: d, at: TS() }, user, profile, toast, `유축 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
+          await addRecordUndoable("pump", { side, amount: amt, durationMin: d, at: d ? pumpStartAt(d) : TS() }, user, profile, toast, `유축 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
         } else {
           const label = { breast: "직수", expressed: "모유", formula: "분유", mixed: "혼합" }[kind] || "수유";
           await addRecordUndoable("feeding", { kind, side: kind === "breast" ? side : null, amount: amt, durationMin: d, at: TS() }, user, profile, toast, `${label} 수유 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
@@ -3154,13 +3156,16 @@
     const [amount, setAmount] = useState("");
     const [dur, setDur] = useState("");
     const [at, setAt] = useState(toLocalInput(new Date()));
+    const [picked, setPicked] = useState(false); // 시각을 직접 골랐는지
     const [busy, setBusy] = useState(false);
     const last = items && items[0];
     const save = async () => {
       setBusy(true);
       try {
-        await addRecord("pump", { side, amount: amount ? units.volToMl(amount) : null, durationMin: dur ? Number(dur) : null, at: fromLocalInput(at) }, user, profile);
-        setAmount(""); setDur(""); setAt(toLocalInput(new Date())); toast("유축 기록을 추가했어요.", "success");
+        const d = dur ? Number(dur) : null;
+        const isNow = !picked || Math.abs(Date.now() - fromLocalInput(at).getTime()) < 2 * 60000;
+        await addRecord("pump", { side, amount: amount ? units.volToMl(amount) : null, durationMin: d, at: isNow ? pumpStartAt(d) : fromLocalInput(at) }, user, profile);
+        setAmount(""); setDur(""); setAt(toLocalInput(new Date())); setPicked(false); toast("유축 기록을 추가했어요.", "success");
       } catch (e) { toast(errMsg(e), "error"); } finally { setBusy(false); }
     };
     const sideL = { left: "왼쪽", right: "오른쪽", both: "양쪽" };
@@ -3172,7 +3177,8 @@
             <Field label={`유축량 (${units.volLabel})`}><input className={inputCls} type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={units.vol === "oz" ? "3" : "80"} /></Field>
             <Field label="시간 (분)"><input className={inputCls} type="number" inputMode="numeric" value={dur} onChange={(e) => setDur(e.target.value)} placeholder="15" /></Field>
           </div>
-          <DateTimeField value={at} onChange={setAt} />
+          <DateTimeField value={at} onChange={(v) => { setAt(v); setPicked(true); }} label="시작 시각" />
+          <p className="text-xs text-slate-500 dark:text-slate-400">지금 저장하면 적은 시간(분)만큼 앞당겨 시작 시각으로 남겨요.</p>
           <Btn onClick={save} disabled={busy} className="w-full">{busy ? "저장 중..." : "유축 기록 저장"}</Btn>
         </Card>
         <RecordList items={items} render={(r) => (<>🤱 {sideL[r.side] || ""}{r.amount ? ` · ${units.fmtVol(r.amount)}` : ""}{r.durationMin ? ` · ${r.durationMin}분` : ""}</>)} />
@@ -8639,7 +8645,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=72"></script>
+  <script src="vendor/app-compiled.js?v=73"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

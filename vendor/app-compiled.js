@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v72";
+const APP_VERSION = "v73";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1801,6 +1801,8 @@ const QuickMemoModal = ({
 const QUICK_ML = ["30", "60", "90", "120", "150", "180"];
 const QUICK_OZ = ["1", "2", "3", "4", "5", "6"];
 const QUICK_MIN = ["5", "10", "15", "20", "30"];
+// 유축은 시작 시각으로 남긴다 — 끝내고 적으므로 걸린 분만큼 앞당긴다
+const pumpStartAt = min => new Date(Date.now() - Math.min(1440, Math.max(0, min || 0)) * 60000);
 const QuickFeedModal = ({
   open,
   onClose,
@@ -1845,7 +1847,7 @@ const QuickFeedModal = ({
           side,
           amount: amt,
           durationMin: d,
-          at: TS()
+          at: d ? pumpStartAt(d) : TS()
         }, user, profile, toast, `유축 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
       } else {
         const label = {
@@ -4497,20 +4499,24 @@ const PumpTracker = () => {
   const [amount, setAmount] = useState("");
   const [dur, setDur] = useState("");
   const [at, setAt] = useState(toLocalInput(new Date()));
+  const [picked, setPicked] = useState(false); // 시각을 직접 골랐는지
   const [busy, setBusy] = useState(false);
   const last = items && items[0];
   const save = async () => {
     setBusy(true);
     try {
+      const d = dur ? Number(dur) : null;
+      const isNow = !picked || Math.abs(Date.now() - fromLocalInput(at).getTime()) < 2 * 60000;
       await addRecord("pump", {
         side,
         amount: amount ? units.volToMl(amount) : null,
-        durationMin: dur ? Number(dur) : null,
-        at: fromLocalInput(at)
+        durationMin: d,
+        at: isNow ? pumpStartAt(d) : fromLocalInput(at)
       }, user, profile);
       setAmount("");
       setDur("");
       setAt(toLocalInput(new Date()));
+      setPicked(false);
       toast("유축 기록을 추가했어요.", "success");
     } catch (e) {
       toast(errMsg(e), "error");
@@ -4563,8 +4569,14 @@ const PumpTracker = () => {
     placeholder: "15"
   }))), /*#__PURE__*/React.createElement(DateTimeField, {
     value: at,
-    onChange: setAt
-  }), /*#__PURE__*/React.createElement(Btn, {
+    onChange: v => {
+      setAt(v);
+      setPicked(true);
+    },
+    label: "\uC2DC\uC791 \uC2DC\uAC01"
+  }), /*#__PURE__*/React.createElement("p", {
+    className: "text-xs text-slate-500 dark:text-slate-400"
+  }, "\uC9C0\uAE08 \uC800\uC7A5\uD558\uBA74 \uC801\uC740 \uC2DC\uAC04(\uBD84)\uB9CC\uD07C \uC55E\uB2F9\uACA8 \uC2DC\uC791 \uC2DC\uAC01\uC73C\uB85C \uB0A8\uACA8\uC694."), /*#__PURE__*/React.createElement(Btn, {
     onClick: save,
     disabled: busy,
     className: "w-full"

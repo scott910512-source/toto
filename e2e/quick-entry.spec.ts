@@ -92,6 +92,20 @@ test("5) 유축: 양을 직접 적어 저장한다", async ({ page }) => {
   expect((await inserted(page, "pump"))[0]).toMatchObject({ side: "left", amount: 75 });
 });
 
+test("5-2) 유축: 걸린 분을 고르면 시작 시각으로 저장한다", async ({ page }) => {
+  await bornHome(page);
+  await page.getByRole("button", { name: "유축", exact: true }).click();
+  const dlg = page.getByRole("dialog", { name: /유축 \(지금\)/ });
+  await dlg.getByRole("radio", { name: "15분" }).click();
+  const before = Date.now();
+  await dlg.getByRole("button", { name: "유축 기록 저장" }).click();
+  await expect.poll(async () => (await inserted(page, "pump")).length).toBe(1);
+  const call = (await calls(page)).find((c) => c.op === "insert" && c.t === "records" && c.row?.type === "pump");
+  const lag = before - new Date(String((call!.row as { at?: string }).at)).getTime();
+  expect(lag).toBeGreaterThan(14 * 60000);
+  expect(lag).toBeLessThan(16 * 60000);
+});
+
 test("6) 소변·대변·메모·전체기록 버튼은 그대로 있다", async ({ page }) => {
   await bornHome(page);
   for (const n of ["소변", "대변", "수유반복", "메모", "전체기록"]) {
