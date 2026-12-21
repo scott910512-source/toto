@@ -769,6 +769,79 @@ begin
   end if;
 end $trg$;
 
+-- ============================================================================
+-- 11. 👀 사진 조회수 — 누가 어떤 사진을 몇 번 봤나 (관리자만 본다)
+--     사진을 열 때 앱이 media_view(id) 를 부른다. 볼 수 있는 사진만 센다.
+--     같은 사람이 10분 안에 다시 열면(넘겨 보기·되돌아오기) 한 번으로 친다.
+--     표는 아무도 직접 읽고 쓰지 못한다(정책 없음) — 두 함수만 쓴다.
+-- ============================================================================
+create table if not exists public.media_views (
+  media_id uuid not null references public.media (id) on delete cascade,
+  user_id  uuid not null,
+  n        int  not null default 1,
+  first_at timestamptz not null default now(),
+  last_at  timestamptz not null default now(),
+  primary key (media_id, user_id)
+);
+alter table public.media_views enable row level security;
+revoke all on public.media_views from public;
+do $mvr$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on public.media_views from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke all on public.media_views from authenticated';
+  end if;
+end $mvr$;
+
+create or replace function public.media_view(p_media uuid)
+returns void
+language plpgsql volatile security definer set search_path = public as $$
+begin
+  if auth.uid() is null or not public.can_view() then return; end if;
+  -- 우리 가족 사진이고, 내가 볼 수 있는 공개 범위일 때만 센다
+  if not exists (select 1 from public.media m
+                  where m.id = p_media
+                    and m.family_id = public.my_family_id()
+                    and public.can_see_media_vis(m.vis, m.uploaded_by)) then
+    return;
+  end if;
+  insert into public.media_views as v (media_id, user_id) values (p_media, auth.uid())
+  on conflict (media_id, user_id) do update
+    set n = v.n + case when v.last_at < now() - interval '10 minutes' then 1 else 0 end,
+        last_at = now();
+end;
+$$;
+
+-- 관리자만: 이 사진을 누가 몇 번 봤나 → {"total": 4, "people": [{"name":"할머니","n":3,"last_at":"…"}, …]}
+create or replace function public.media_view_stats(p_media uuid)
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when not public.is_admin()
+              or not exists (select 1 from public.media m where m.id = p_media and m.family_id = public.my_family_id())
+         then null
+         else jsonb_build_object(
+           'total', coalesce((select sum(v.n) from public.media_views v where v.media_id = p_media), 0),
+           'people', coalesce((
+             select jsonb_agg(jsonb_build_object('name', coalesce(p.display_name, '이름없음'), 'n', v.n, 'last_at', v.last_at)
+                              order by v.n desc, v.last_at desc)
+               from public.media_views v
+               left join public.profiles p on p.id = v.user_id
+              where v.media_id = p_media), '[]'::jsonb))
+         end;
+$$;
+
+revoke execute on function public.media_view(uuid) from public;
+revoke execute on function public.media_view_stats(uuid) from public;
+do $mvg$
+begin
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'grant execute on function public.media_view(uuid) to authenticated';
+    execute 'grant execute on function public.media_view_stats(uuid) to authenticated';
+  end if;
+end $mvg$;
+
 create or replace function public.album_features()
 returns jsonb
 language sql immutable set search_path = public as $$

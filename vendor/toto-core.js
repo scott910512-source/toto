@@ -2,7 +2,7 @@ var TotoCoreBundle = function(exports) {
   "use strict";
   const GESTATION_DAYS = 280;
   const pad2 = (n) => String(n).padStart(2, "0");
-  function toDate(v) {
+  function toDate$1(v) {
     if (v == null || v === "") return null;
     if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
     if (typeof v === "object" && v !== null) {
@@ -23,11 +23,11 @@ var TotoCoreBundle = function(exports) {
     return Math.round((midnight(to).getTime() - midnight(from).getTime()) / 864e5);
   }
   function ymd(v) {
-    const d = toDate(v);
+    const d = toDate$1(v);
     return d ? `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` : "";
   }
   function fmtDot(v) {
-    const d = toDate(v);
+    const d = toDate$1(v);
     return d ? `${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}` : "";
   }
   function isSameDay(a, b) {
@@ -35,19 +35,19 @@ var TotoCoreBundle = function(exports) {
     return x !== "" && x === y;
   }
   function fmtTime(v) {
-    const d = toDate(v);
+    const d = toDate$1(v);
     return d ? d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }) : "-";
   }
   function fmtDate(v) {
-    const d = toDate(v);
+    const d = toDate$1(v);
     return d ? d.toLocaleDateString("ko-KR", { month: "long", day: "numeric" }) : "-";
   }
   function fmtDateTime(v) {
-    const d = toDate(v);
+    const d = toDate$1(v);
     return d ? `${fmtDate(d)} ${fmtTime(d)}` : "-";
   }
   function ago(v, now = /* @__PURE__ */ new Date()) {
-    const d = toDate(v);
+    const d = toDate$1(v);
     if (!d) return "";
     const m = Math.floor((now.getTime() - d.getTime()) / 6e4);
     if (m < 1) return "방금 전";
@@ -64,7 +64,7 @@ var TotoCoreBundle = function(exports) {
   }
   function toLocalInput(v) {
     var _a;
-    const d = (_a = toDate(v)) != null ? _a : /* @__PURE__ */ new Date();
+    const d = (_a = toDate$1(v)) != null ? _a : /* @__PURE__ */ new Date();
     return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   }
   const fromLocalInput = (s) => s ? new Date(s) : /* @__PURE__ */ new Date();
@@ -95,7 +95,7 @@ var TotoCoreBundle = function(exports) {
     return { mode: "unknown", label: "아기 정보를 설정하세요" };
   }
   function dday(baby, when = /* @__PURE__ */ new Date()) {
-    const d = toDate(when);
+    const d = toDate$1(when);
     if (!d) return "";
     if (baby.birthDate && isValidYmd(baby.birthDate)) {
       const n = daysBetween(/* @__PURE__ */ new Date(`${baby.birthDate}T00:00:00`), d);
@@ -410,7 +410,9 @@ var TotoCoreBundle = function(exports) {
       disabled: r.disabled,
       createdAt: r.created_at,
       loginDays: r.login_days || [],
-      letterCount: r.letter_count || 0
+      letterCount: r.letter_count || 0,
+      // 마지막 접속 (touch_login 이 남긴다) — 읽기 전용, split 은 쓰지 않는다
+      lastLogin: r.last_login || null
     }),
     split: (o) => {
       const row = {};
@@ -1203,6 +1205,55 @@ var TotoCoreBundle = function(exports) {
     const value = Math.min(s[m.type], m.goal);
     return { value, goal: m.goal, ratio: m.goal > 0 ? value / m.goal : 0 };
   }
+  function newMedals(u, seen) {
+    const s = new Set(Array.isArray(seen) ? seen : []);
+    return earnedMedals(u).filter((m) => !s.has(m.id));
+  }
+  const KST = 9 * 3600 * 1e3;
+  const DAY = 864e5;
+  function kstDay(d) {
+    return new Date(d.getTime() + KST).toISOString().slice(0, 10);
+  }
+  function toDate(v) {
+    if (v == null || v === "") return null;
+    const d = v instanceof Date ? v : new Date(String(v));
+    return Number.isFinite(d.getTime()) ? d : null;
+  }
+  function timeAgo(v, now) {
+    const d = toDate(v);
+    if (!d) return "-";
+    const ms2 = now.getTime() - d.getTime();
+    if (ms2 < 6e4) return "방금";
+    if (ms2 < 36e5) return `${Math.floor(ms2 / 6e4)}분 전`;
+    const dayDiff = Math.round((Date.parse(kstDay(now)) - Date.parse(kstDay(d))) / DAY);
+    if (dayDiff <= 0) return `${Math.floor(ms2 / 36e5)}시간 전`;
+    if (dayDiff === 1) return "어제";
+    if (dayDiff < 7) return `${dayDiff}일 전`;
+    const k = new Date(d.getTime() + KST);
+    return `${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일`;
+  }
+  function accessSummary(users2, now) {
+    const today = kstDay(now);
+    const days7 = Array.from({ length: 7 }, (_, i) => kstDay(new Date(now.getTime() - (6 - i) * DAY)));
+    const rows = (users2 || []).map((u) => {
+      const set = new Set(Array.isArray(u.loginDays) ? u.loginDays.map(String) : []);
+      const week = days7.map((d) => set.has(d));
+      const lastLogin = toDate(u.lastLogin);
+      return {
+        uid: u.uid,
+        name: u.name || "이름없음",
+        role: u.role,
+        lastLogin,
+        ago: timeAgo(lastLogin, now),
+        today: set.has(today),
+        week,
+        weekDays: week.filter(Boolean).length,
+        totalDays: set.size
+      };
+    });
+    rows.sort((a, b) => (b.lastLogin ? b.lastLogin.getTime() : -1) - (a.lastLogin ? a.lastLogin.getTime() : -1));
+    return { rows, todayCount: rows.filter((r) => r.today).length, weekCount: rows.filter((r) => r.weekDays > 0).length };
+  }
   function tempStage(t) {
     if (t == null || !Number.isFinite(t)) return null;
     if (t < 36) {
@@ -1322,7 +1373,7 @@ var TotoCoreBundle = function(exports) {
     return /JWT expired|token is expired|invalid JWT|JWSError/i.test(raw) || code === "PGRST301";
   }
   function daysOld(baby, when) {
-    const d = toDate(when);
+    const d = toDate$1(when);
     if (!d || !baby.birthDate || !isValidYmd(baby.birthDate)) return null;
     const n = daysBetween(/* @__PURE__ */ new Date(`${baby.birthDate}T00:00:00`), d);
     return n >= 0 ? n : null;
@@ -1337,7 +1388,7 @@ var TotoCoreBundle = function(exports) {
       if (n === 730) return "두 돌";
       return `생후 ${n}일`;
     }
-    const d = toDate(when);
+    const d = toDate$1(when);
     if (d && baby.dueDate && isValidYmd(baby.dueDate)) {
       const left = daysBetween(d, /* @__PURE__ */ new Date(`${baby.dueDate}T00:00:00`));
       if (left > 0) return `D-${left}`;
@@ -1346,7 +1397,7 @@ var TotoCoreBundle = function(exports) {
     return "";
   }
   function stampText(baby, when) {
-    const d = toDate(when);
+    const d = toDate$1(when);
     if (!d) return "";
     const date = `${d.getFullYear()}.${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}`;
     return [date, ageTag(baby, d), (baby.name || "").trim()].filter(Boolean).join(" · ");
@@ -1720,18 +1771,18 @@ var TotoCoreBundle = function(exports) {
     return m ? new Date(+m[1], +m[2] - 1, +m[3]).getTime() : null;
   };
   function rangeBounds(o, now = /* @__PURE__ */ new Date()) {
-    const DAY = 864e5;
+    const DAY2 = 864e5;
     switch (o.range) {
       case "7d":
-        return { from: now.getTime() - 7 * DAY, to: null };
+        return { from: now.getTime() - 7 * DAY2, to: null };
       case "30d":
-        return { from: now.getTime() - 30 * DAY, to: null };
+        return { from: now.getTime() - 30 * DAY2, to: null };
       case "month":
         return { from: new Date(now.getFullYear(), now.getMonth(), 1).getTime(), to: null };
       case "custom": {
         const f = o.from ? ymdStart(o.from) : null;
         const t = o.to ? ymdStart(o.to) : null;
-        return { from: f, to: t == null ? null : t + DAY };
+        return { from: f, to: t == null ? null : t + DAY2 };
       }
       default:
         return { from: null, to: null };
@@ -1822,7 +1873,7 @@ var TotoCoreBundle = function(exports) {
   });
   function buildReport(records2, period, now = /* @__PURE__ */ new Date()) {
     const since = reportSince(period, now).getTime();
-    const live = records2.map((r) => ({ r, at: toDate(r.at) })).filter((x) => !!x.at && !x.r.deleted_at && x.at.getTime() >= since && x.at.getTime() <= now.getTime() + 6e4).sort((a, b) => a.at.getTime() - b.at.getTime());
+    const live = records2.map((r) => ({ r, at: toDate$1(r.at) })).filter((x) => !!x.at && !x.r.deleted_at && x.at.getTime() >= since && x.at.getTime() <= now.getTime() + 6e4).sort((a, b) => a.at.getTime() - b.at.getTime());
     const rows = [];
     const growth = [];
     if (!live.length) return { period, rows, growth };
@@ -1901,7 +1952,7 @@ var TotoCoreBundle = function(exports) {
   function reportToText(report, opts = {}) {
     var _a;
     const now = (_a = opts.now) != null ? _a : /* @__PURE__ */ new Date();
-    const born = opts.birthDate ? toDate(`${opts.birthDate}T00:00:00`) : null;
+    const born = opts.birthDate ? toDate$1(`${opts.birthDate}T00:00:00`) : null;
     const age = born && daysBetween(born, now) >= 0 ? daysBetween(born, now) : null;
     const stamp = `${ymd(now)} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
     const lines = [
@@ -1995,10 +2046,10 @@ var TotoCoreBundle = function(exports) {
   function dailyLog(records2, opts = {}) {
     var _a, _b;
     const now = (_a = opts.now) != null ? _a : /* @__PURE__ */ new Date();
-    const born = opts.birthDate ? toDate(`${opts.birthDate}T00:00:00`) : null;
+    const born = opts.birthDate ? toDate$1(`${opts.birthDate}T00:00:00`) : null;
     const byDay = /* @__PURE__ */ new Map();
     for (const r of records2) {
-      const at = toDate(r.at);
+      const at = toDate$1(r.at);
       if (!at || r.deleted_at) continue;
       const key = ymd(at);
       if (opts.from && key < opts.from || opts.to && key > opts.to) continue;
@@ -2082,7 +2133,7 @@ var TotoCoreBundle = function(exports) {
     // 날짜·시간
     GESTATION_DAYS,
     pad2,
-    toDate,
+    toDate: toDate$1,
     midnight,
     daysBetween,
     ymd,
@@ -2138,6 +2189,9 @@ var TotoCoreBundle = function(exports) {
     medalStats,
     earnedMedals,
     medalProgress,
+    newMedals,
+    accessSummary,
+    timeAgo,
     // 참고 안내 · 등급 이름
     tempStage,
     fhrCheck,

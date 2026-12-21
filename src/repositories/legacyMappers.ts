@@ -126,6 +126,8 @@ const users: Mapper = {
     approved: r.approved, disabled: r.disabled,
     createdAt: r.created_at,
     loginDays: r.login_days || [], letterCount: r.letter_count || 0,
+    // 마지막 접속 (touch_login 이 남긴다) — 읽기 전용, split 은 쓰지 않는다
+    lastLogin: r.last_login || null,
   }),
   split: (o) => {
     const row: Row = {};

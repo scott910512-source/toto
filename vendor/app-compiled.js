@@ -192,6 +192,9 @@ const {
   MEDALS,
   medalStats,
   earnedMedals,
+  newMedals,
+  accessSummary,
+  timeAgo,
   tempStage,
   fhrCheck,
   crlGuide,
@@ -230,7 +233,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v78";
+const APP_VERSION = "v79";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -8817,6 +8820,35 @@ const PhotoDetail = ({
       }
     };
   }, [p && p.id, isVid, parent, deskForVideo.client, noStream]);
+  /* 👀 조회수 — 사진을 1초 넘게 보면 센다 (DB 가 10분 안에 다시 연 것은 한 번으로).
+     관리자는 누가 몇 번 봤는지 본다. 006 11장이 없으면 조용히 넘어간다. */
+  const [views, setViews] = useState(null);
+  useEffect(() => {
+    setViews(null);
+    if (!p || !p.id || !sb) return;
+    let alive = true;
+    const t = setTimeout(async () => {
+      try {
+        await sb.rpc("media_view", {
+          p_media: p.id
+        });
+      } catch (e) {/* 세지 못해도 보기는 그대로 */}
+      if (!isAdmin) return;
+      try {
+        const {
+          data,
+          error
+        } = await sb.rpc("media_view_stats", {
+          p_media: p.id
+        });
+        if (alive && !error && data && typeof data === "object") setViews(data);
+      } catch (e) {/* 없으면 안 보인다 */}
+    }, 1000);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [p && p.id, isAdmin]);
   // 훅은 모두 이른 return 위에 (사진이 지워져 p 가 사라져도 훅 순서가 같게)
   const baby = useBaby();
   const desk = useDesk();
@@ -9093,7 +9125,9 @@ const PhotoDetail = ({
     className: "text-[12px] text-rose-500"
   }, "\uD83C\uDFAC ", videoErr), ready && p.vis && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400"
-  }, "\uACF5\uAC1C \uBC94\uC704: ", AL.VIS_LABEL[p.vis] || p.vis), p.people && p.people.length > 0 && /*#__PURE__*/React.createElement("p", {
+  }, "\uACF5\uAC1C \uBC94\uC704: ", AL.VIS_LABEL[p.vis] || p.vis), isAdmin && views && /*#__PURE__*/React.createElement("p", {
+    className: "photo-views text-[12px] text-slate-500 dark:text-slate-300"
+  }, "\uD83D\uDC40 \uC870\uD68C ", views.total || 0, "\uD68C", (views.people || []).length ? " · " + views.people.slice(0, 6).map(v => `${v.name} ${v.n}`).join(" · ") : ""), p.people && p.people.length > 0 && /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 dark:text-slate-400"
   }, "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67 \uD568\uAED8: ", p.people.join(", ")), p.place && /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 dark:text-slate-400"
@@ -9887,26 +9921,57 @@ const MedalGrid = ({
     }, Math.min(val, m.goal), "/", m.goal));
   }));
 };
-// 새 메달 획득 시 축하 토스트 (모든 역할 공통)
+/* 🎉 새 메달 축하 팝업 (모든 역할 공통)
+   예전엔 토스트였고 처음 열 때는 건너뛰어서, 앱을 여는 순간 생기는 접속 메달은
+   한 번도 축하받지 못했다. 이제 이 기기에서 아직 축하하지 않은 메달을 하나씩
+   팝업으로 보여 준다 (본 메달은 기기에 기억 — 꺼도 다시 안 뜬다). */
 const MedalWatcher = () => {
   const {
+    user,
     profile
   } = useAuth();
-  const toast = useToast();
-  const seen = useRef(null);
+  const key = user ? "toto-medals-seen:" + user.uid : null;
+  const readSeen = () => {
+    try {
+      const v = JSON.parse(localStorage.getItem(key) || "null");
+      return Array.isArray(v) ? v : null;
+    } catch (e) {
+      return null;
+    }
+  };
+  const [queue, setQueue] = useState([]);
   useEffect(() => {
-    if (!profile) return;
-    const ids = earnedMedals(profile).map(m => m.id);
-    if (seen.current === null) {
-      seen.current = new Set(ids);
-      return;
-    } // 최초 진입 시엔 알림 안 함
-    earnedMedals(profile).forEach(m => {
-      if (!seen.current.has(m.id)) toast(`🎉 새 메달 획득! ${m.icon} ${m.name}`, "success");
-    });
-    seen.current = new Set(ids);
-  }, [profile && (profile.loginDays || []).length, profile && profile.letterCount]);
-  return null;
+    if (!profile || !key) return;
+    const fresh = newMedals(profile, readSeen());
+    if (fresh.length) setQueue(q => [...q, ...fresh.filter(m => !q.some(x => x.id === m.id))]);
+  }, [key, profile && (profile.loginDays || []).length, profile && profile.letterCount]);
+  const cur = queue[0];
+  const done = () => {
+    if (!cur) return;
+    try {
+      const seen = readSeen() || [];
+      if (!seen.includes(cur.id)) localStorage.setItem(key, JSON.stringify([...seen, cur.id]));
+    } catch (e) {/* 저장 못 해도 닫는다 */}
+    setQueue(q => q.slice(1));
+  };
+  if (!cur) return null;
+  return /*#__PURE__*/React.createElement(Modal, {
+    open: true,
+    onClose: done,
+    title: "\uD83C\uDF89 \uC0C8 \uBA54\uB2EC!"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "medal-pop text-center space-y-2 py-2"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "text-6xl",
+    "aria-hidden": "true"
+  }, cur.icon), /*#__PURE__*/React.createElement("p", {
+    className: "text-lg font-bold text-slate-800 dark:text-white"
+  }, cur.name), /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-500 dark:text-slate-300"
+  }, cur.desc, " \uB2EC\uC131! \uB610\uB610\uAC00 \uACE0\uB9C8\uC6CC\uD574\uC694 \uD83D\uDC9B"), /*#__PURE__*/React.createElement(Btn, {
+    onClick: done,
+    className: "w-full mt-3"
+  }, queue.length > 1 ? `고마워요 · 다음 메달 (${queue.length - 1})` : "고마워요 🎉")));
 };
 const MyMedals = () => {
   const {
@@ -9924,6 +9989,59 @@ const MyMedals = () => {
   }, "\uC811\uC18D ", s.login, "\uC77C \xB7 \uD3B8\uC9C0 ", s.letter, "\uD68C")), /*#__PURE__*/React.createElement(MedalGrid, {
     u: profile
   }));
+};
+
+/* 👀 가족 접속 현황 — 누가 오늘·이번 주에 들어왔나, 마지막 접속은 언제인가.
+   하루 한 번 앱을 열 때 DB 가 남긴 날짜(login_days)와 시각(last_login)으로 센다 */
+const AccessOverview = ({
+  users,
+  onOpen
+}) => {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  const s = accessSummary(users || [], now);
+  const WD = ["일", "월", "화", "수", "목", "금", "토"];
+  const labels = Array.from({
+    length: 7
+  }, (_, i) => WD[new Date(now.getTime() - (6 - i) * 86400000 + 9 * 3600000).getUTCDay()]);
+  return /*#__PURE__*/React.createElement(Card, {
+    className: "access-overview p-4 space-y-3"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center justify-between"
+  }, /*#__PURE__*/React.createElement("h3", {
+    className: "font-bold text-slate-800 dark:text-white"
+  }, "\uD83D\uDC40 \uC811\uC18D \uD604\uD669"), /*#__PURE__*/React.createElement("span", {
+    className: "text-xs text-slate-500 dark:text-slate-300"
+  }, "\uC624\uB298 ", /*#__PURE__*/React.createElement("b", null, s.todayCount), "\uBA85 \xB7 \uC774\uBC88 \uC8FC ", /*#__PURE__*/React.createElement("b", null, s.weekCount), "\uBA85")), /*#__PURE__*/React.createElement("div", {
+    className: "space-y-1.5"
+  }, s.rows.map(r => /*#__PURE__*/React.createElement("div", {
+    key: r.uid,
+    className: "access-row"
+  }, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => onOpen && onOpen((users || []).find(u => u.uid === r.uid)),
+    className: "w-full flex items-center gap-2 text-left min-h-[44px]",
+    "aria-label": `${r.name} 마지막 접속 ${r.ago}, 최근 7일 중 ${r.weekDays}일`
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "w-2 h-2 rounded-full shrink-0 " + (r.today ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"),
+    "aria-hidden": "true"
+  }), /*#__PURE__*/React.createElement("span", {
+    className: "text-sm text-slate-700 dark:text-slate-200 truncate flex-1"
+  }, r.name), /*#__PURE__*/React.createElement("span", {
+    className: "flex gap-0.5 shrink-0",
+    "aria-hidden": "true"
+  }, r.week.map((on, i) => /*#__PURE__*/React.createElement("span", {
+    key: i,
+    title: labels[i],
+    className: "w-3 h-3 rounded-sm " + (on ? "bg-teal-400" : "bg-slate-100 dark:bg-slate-700")
+  }))), /*#__PURE__*/React.createElement("span", {
+    className: "text-[12px] text-slate-500 dark:text-slate-400 w-16 text-right shrink-0"
+  }, r.ago))))), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uCE78 7\uAC1C = \uCD5C\uADFC 7\uC77C (", labels[0], "\u2192", labels[6], "). \uC571\uC744 \uC5F0 \uB0A0\uB9CC \uCE60\uD574\uC838\uC694. \uC774\uB984\uC744 \uB204\uB974\uBA74 \uC790\uC138\uD788 \uBD10\uC694."));
 };
 
 // 사용자별 현황 (접속기록 + 활동기록)
@@ -9975,7 +10093,7 @@ const UserStatusModal = ({
     u: u
   }), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h4", {
     className: "text-sm font-bold text-slate-700 dark:text-slate-200 mb-1"
-  }, "\uD83D\uDDD3\uFE0F \uC811\uC18D \uAE30\uB85D \xB7 \uCD1D ", (u.loginDays || []).length, "\uC77C"), recentDays.length === 0 ? /*#__PURE__*/React.createElement("p", {
+  }, "\uD83D\uDDD3\uFE0F \uC811\uC18D \uAE30\uB85D \xB7 \uCD1D ", (u.loginDays || []).length, "\uC77C", u.lastLogin ? ` · 마지막 ${timeAgo(u.lastLogin, new Date())}` : ""), recentDays.length === 0 ? /*#__PURE__*/React.createElement("p", {
     className: "text-xs text-slate-400"
   }, "\uAE30\uB85D \uC5C6\uC74C") : /*#__PURE__*/React.createElement("div", {
     className: "flex flex-wrap gap-1"
@@ -10129,7 +10247,7 @@ const DbFixCard = () => {
       }
     };
     (async () => {
-      const [s004, s005, s006a, s006b] = await Promise.all([probe("invite_code_exists", {
+      const [s004, s005, s006a, s006b, s006c] = await Promise.all([probe("invite_code_exists", {
         p_code: ""
       }), probe("can_read_media_path", {
         p: ""
@@ -10137,9 +10255,13 @@ const DbFixCard = () => {
       // 006 에 나중에 더한 함수들로 묻는다 — 예전 006 만 적용했으면 다시 실행하라고 보인다
       probe("pending_info", undefined),
       // 9장 관람자 사진 승인
-      probe("toto_reply_left", undefined) // 10장 또또 답장 하루 5번
+      probe("toto_reply_left", undefined),
+      // 10장 또또 답장 하루 5번
+      probe("media_view_stats", {
+        p_media: null
+      }) // 11장 사진 조회수
       ]);
-      const s006 = s006a === true && s006b === true ? true : s006a === false || s006b === false ? false : "unknown";
+      const s006 = [s006a, s006b, s006c].every(v => v === true) ? true : [s006a, s006b, s006c].some(v => v === false) ? false : "unknown";
       // 006 이 막 적용됐으면 앱 전체가 새 기능을 쓰도록 다시 묻는다
       if (s006 === true) albumFeat.probe(true);
       if (alive) setApplied({
@@ -10272,7 +10394,7 @@ const DbFixCard = () => {
   }, "\uD83D\uDCF8 ", albumPack ? albumPack.label : "006 앨범"), /*#__PURE__*/React.createElement("p", {
     className: "dbfix-006-status text-[12px] leading-relaxed text-slate-500 dark:text-slate-300",
     role: "status"
-  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번)을 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번)이 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
+  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수를 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수가 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-amber-700 dark:text-amber-300"
   }, "\uC704\uC758 004\xB7005 \uB97C \uBA3C\uC800 \uC801\uC6A9\uD55C \uB4A4\uC5D0 \uD558\uC138\uC694."), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-5 gap-1.5"
@@ -11292,7 +11414,10 @@ const Settings = ({
       } catch (e) {/* 무시 */}
       location.reload(true);
     }
-  }, "\uD83D\uDD04 \uCD5C\uC2E0\uC73C\uB85C \uC0C8\uB85C\uACE0\uCE68")), isAdmin && show("family") && /*#__PURE__*/React.createElement(Card, {
+  }, "\uD83D\uDD04 \uCD5C\uC2E0\uC73C\uB85C \uC0C8\uB85C\uACE0\uCE68")), isAdmin && show("family") && users && /*#__PURE__*/React.createElement(AccessOverview, {
+    users: users.filter(u => u.approved !== false && !u.disabled),
+    onOpen: setStatusUser
+  }), isAdmin && show("family") && /*#__PURE__*/React.createElement(Card, {
     className: "p-4 space-y-3"
   }, /*#__PURE__*/React.createElement("div", {
     className: "flex items-center justify-between"

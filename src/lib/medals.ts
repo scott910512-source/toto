@@ -43,3 +43,9 @@ export function medalProgress(u: Parameters<typeof medalStats>[0], m: Medal): { 
   const value = Math.min(s[m.type], m.goal);
   return { value, goal: m.goal, ratio: m.goal > 0 ? value / m.goal : 0 };
 }
+
+/** 아직 축하하지 않은 메달 — seen 은 이 기기에서 이미 축하한 메달 id 들 */
+export function newMedals(u: Parameters<typeof medalStats>[0], seen: readonly string[] | null | undefined): Medal[] {
+  const s = new Set(Array.isArray(seen) ? seen : []);
+  return earnedMedals(u).filter((m) => !s.has(m.id));
+}

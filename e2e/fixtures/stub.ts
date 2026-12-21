@@ -54,6 +54,13 @@ export type Seed = {
   totoReply?: "ok" | "off" | "none" | "limit";
   /** 006 10장(또또 답장 하루 5번, toto_reply_left)이 DB 에 있나. 기본 true (albumReady 일 때) */
   replyLimit?: boolean;
+  /** 006 11장(사진 조회수)이 DB 에 있나. 기본 true (albumReady 일 때) */
+  viewCounts?: boolean;
+  /** 미리 있는 조회 기록 { media_id, user_id, name, n } */
+  mediaViews?: Array<{ media_id: string; user_id: string; name: string; n: number }>;
+  /** 로그인한 사람의 접속 날짜(login_days)·마지막 접속 */
+  loginDays?: string[];
+  lastLogin?: string;
 };
 
 /* 출산 전 화면 테스트용 예정일 — 오늘에서 40일 뒤.
@@ -70,7 +77,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true,
+    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], loginDays: [], lastLogin: "",
     ...seed,
   };
 
@@ -152,7 +159,7 @@ export function stubScript(seed: Seed = {}): string {
   var DB = {
     profiles: [{
       id: UID, email: SEED.email, display_name: "아부지요", role: SEED.role,
-      approved: SEED.approved, disabled: false, login_days: [], letter_count: 0,
+      approved: SEED.approved, disabled: false, login_days: SEED.loginDays, last_login: SEED.lastLogin || null, letter_count: 0,
       family_id: "fam-1", created_at: new Date(now).toISOString()
     }].concat(SEED.extraProfiles || []),
     records: RECORDS,
@@ -289,6 +296,23 @@ export function stubScript(seed: Seed = {}): string {
         }
         var pc = SEED.role === "admin" ? DB.media.filter(function (m) { return m.vis === "pending"; }).length : 0;
         return Promise.resolve({ data: { count: pc }, error: null });
+      }
+      /* 006 11장 — 사진 조회수 (같은 사람은 한 번만 센다고 보고 단순하게) */
+      if (fn === "media_view" || fn === "media_view_stats") {
+        if (!SEED.albumReady || SEED.viewCounts === false) {
+          return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn + " in the schema cache" } });
+        }
+        DB.media_views = DB.media_views || (SEED.mediaViews || []).slice();
+        var mid = args && args.p_media;
+        if (fn === "media_view") {
+          var row = DB.media_views.filter(function (v) { return v.media_id === mid && v.user_id === UID; })[0];
+          if (!row) DB.media_views.push({ media_id: mid, user_id: UID, name: "아부지요", n: 1 });
+          return Promise.resolve({ data: null, error: null });
+        }
+        if (SEED.role !== "admin") return Promise.resolve({ data: null, error: null });
+        var mine = DB.media_views.filter(function (v) { return v.media_id === mid; });
+        return Promise.resolve({ data: { total: mine.reduce(function (a, v) { return a + v.n; }, 0),
+          people: mine.map(function (v) { return { name: v.name, n: v.n, last_at: new Date().toISOString() }; }) }, error: null });
       }
       if (fn === "toto_reply_left") {
         if (!SEED.albumReady || SEED.albumVersion < 7 || SEED.replyLimit === false) {

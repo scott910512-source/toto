@@ -330,6 +330,27 @@ expect "조부모도 영상 원본을 못 받는다"               "$(ask "$A_GR
 expect "엄마(parent)는 영상 원본을 받는다 (재생)"     "$(ask "$A_PARENT" "$VID_O")" 1
 expect "미리보기 없는 옛 사진은 여전히 친척이 받는다" "$(ask "$A_FAMILY" "$NOPV")" 1
 
+echo "▶ 006 · 👀 사진 조회수"
+view() { askq "$1" "select public.media_view('$2'); select 'ok'" authenticated commit; }
+stat() { askq "$1" "select coalesce(public.media_view_stats('$2') ->> '$3', 'null')"; }
+expect "할머니가 공개 사진을 본다"                    "$(view "$A_GRAND"  "$PUB")" ok
+expect "할머니가 바로 다시 열어도 한 번"              "$(view "$A_GRAND"  "$PUB")" ok
+expect "친척도 본다"                                  "$(view "$A_FAMILY" "$PUB")" ok
+expect "아빠는 조회수를 본다 (2명 2회)"               "$(stat "$A_ADMIN"  "$PUB" total)" 2
+expect "누가 봤는지 이름이 나온다"                    "$(askq "$A_ADMIN" "select jsonb_array_length(public.media_view_stats('$PUB') -> 'people')")" 2
+run -d "$DB" -c "update public.media_views set last_at = now() - interval '11 minutes' where user_id = '$A_GRAND'" >/dev/null
+expect "10분 지나 다시 보면 하나 더"                  "$(view "$A_GRAND"  "$PUB")" ok
+expect "그래서 3회"                                   "$(stat "$A_ADMIN"  "$PUB" total)" 3
+expect "친척은 조회수를 못 본다"                      "$(stat "$A_FAMILY" "$PUB" total)" null
+expect "다른집 관리자는 조회수를 못 본다"             "$(stat "$B_ADMIN"  "$PUB" total)" null
+expect "친척이 부모만 사진을 열어도 세지 않는다"      "$(view "$A_FAMILY" "$PAR")" ok
+expect "부모만 사진 조회수 0"                         "$(stat "$A_ADMIN"  "$PAR" total)" 0
+expect "다른집 관리자가 또또네 사진을 열어도 세지 않는다" "$(view "$B_ADMIN" "$PUB")" ok
+expect "그래도 3회"                                   "$(stat "$A_ADMIN"  "$PUB" total)" 3
+expect "조회 기록 표를 직접 읽을 수 없다"             "$(askq "$A_ADMIN"  "select count(*) from public.media_views")" ERR:42501
+expect "조회 기록을 직접 넣을 수 없다"                "$(askq "$A_FAMILY" "insert into public.media_views (media_id, user_id, n) values ('$PUB', '$A_FAMILY', 99) returning 1")" ERR:42501
+expect "로그인 전(anon)은 부를 수 없다"               "$(askq "" "select public.media_view('$PUB')" anon)" ERR:42501
+
 echo "▶ 006 · 🍼 또또 답장 하루 5번 (아이디당)"
 take() { askq "$1" "select public.toto_reply_take()" authenticated commit; }
 expect "처음엔 5번 남음"                              "$(askq "$A_FAMILY" "select public.toto_reply_left()")" 5

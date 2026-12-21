@@ -31,7 +31,8 @@ import { MAPPERS, FIELD_COL, REC_COLS, ROLE_TO_DB, ROLE_FROM_DB } from "@/reposi
 import { createStore } from "@/repositories/legacyStore";
 import { createStorage } from "@/lib/storage";
 import { canSeePhoto, canSeeLetter, likeCountOf, likedByMe } from "@/lib/visibility";
-import { MEDALS, medalStats, earnedMedals, medalProgress } from "@/lib/medals";
+import { MEDALS, medalStats, earnedMedals, medalProgress, newMedals } from "@/lib/medals";
+import { accessSummary, timeAgo } from "@/lib/access";
 import { tempStage, fhrCheck, crlGuide, roleLabel, ROLE_LABEL } from "@/lib/guides";
 import { createDbHealth, isAuthExpired } from "@/lib/dbHealth";
 import { daysOld, ageTag, stampText, photoDay, groupByDay, monthGrid, shiftMonth, WEEKDAYS_KO, dayTitle, daySections } from "@/lib/photoCalendar";
@@ -70,7 +71,8 @@ export const TotoCore = {
   // 일·주·월 통계와 AI 용 요약 글
   Report,
   // 메달
-  MEDALS, medalStats, earnedMedals, medalProgress,
+  MEDALS, medalStats, earnedMedals, medalProgress, newMedals,
+  accessSummary, timeAgo,
   // 참고 안내 · 등급 이름
   tempStage, fhrCheck, crlGuide, roleLabel, ROLE_LABEL,
   // DB 연결 상태 ("불러오지 못함" 을 "없음" 으로 보이지 않게)
