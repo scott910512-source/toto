@@ -351,6 +351,25 @@ expect "조회 기록 표를 직접 읽을 수 없다"             "$(askq "$A_A
 expect "조회 기록을 직접 넣을 수 없다"                "$(askq "$A_FAMILY" "insert into public.media_views (media_id, user_id, n) values ('$PUB', '$A_FAMILY', 99) returning 1")" ERR:42501
 expect "로그인 전(anon)은 부를 수 없다"               "$(askq "" "select public.media_view('$PUB')" anon)" ERR:42501
 
+echo "▶ 006 · 💬 사진 댓글"
+cmt() { askq "$1" "insert into public.media_comments (media_id, body, user_id, author_name) values ('$2', '$3', '$B_ADMIN', '가짜') returning author_name || '|' || (user_id = '$1')::text" authenticated commit; }
+ncmt() { askq "$1" "select count(*) from public.media_comments where media_id = '$2'"; }
+expect "할머니가 공개 사진에 댓글 (이름·작성자는 DB 가 채운다)" "$(cmt "$A_GRAND" "$PUB" "너무 예쁘다")" "$(run -At -d "$DB" -c "select display_name from public.profiles where id = '$A_GRAND'")|true"
+expect "아빠도 댓글"                                  "$(cmt "$A_ADMIN" "$PUB" "고마워요")" "$(run -At -d "$DB" -c "select display_name from public.profiles where id = '$A_ADMIN'")|true"
+expect "친척은 댓글 두 개를 본다"                     "$(ncmt "$A_FAMILY" "$PUB")" 2
+expect "다른집 관리자는 댓글을 못 본다"               "$(ncmt "$B_ADMIN"  "$PUB")" 0
+expect "다른집 관리자는 댓글을 못 단다"               "$(cmt "$B_ADMIN" "$PUB" "침입")" ERR:42501
+expect "친척은 부모만 사진에 댓글을 못 단다"          "$(cmt "$A_FAMILY" "$PAR" "몰래")" ERR:42501
+expect "차단된 친척은 댓글을 못 단다"                 "$(cmt "$A_BLOCKED" "$PUB" "차단")" ERR:42501
+expect "빈 댓글은 안 된다"                            "$(cmt "$A_GRAND" "$PUB" "   ")" ERR:23514
+expect "501자는 안 된다"                              "$(cmt "$A_GRAND" "$PUB" "$(printf '가%.0s' $(seq 1 501))")" ERR:23514
+GC=$(run -At -d "$DB" -c "select id from public.media_comments where user_id = '$A_GRAND' limit 1")
+expect "남의 댓글은 못 고친다"                        "$(askq "$A_FAMILY" "with u as (update public.media_comments set body = '바꿈' where id = '$GC' returning 1) select count(*) from u")" 0
+expect "내 댓글은 고친다 (이름은 그대로)"             "$(askq "$A_GRAND" "with u as (update public.media_comments set body = '정말 예쁘다', author_name = '사칭' returning author_name) select count(*) from u where author_name <> '사칭'")" 1
+expect "남의 댓글은 못 지운다"                        "$(askq "$A_FAMILY" "with d as (delete from public.media_comments where id = '$GC' returning 1) select count(*) from d")" 0
+expect "관리자는 남의 댓글을 지운다"                  "$(askq "$A_ADMIN"  "with d as (delete from public.media_comments where id = '$GC' returning 1) select count(*) from d")" 1
+expect "로그인 전(anon)은 못 본다"                    "$(askq "" "select count(*) from public.media_comments" anon)" ERR:42501
+
 echo "▶ 006 · 🍼 또또 답장 하루 5번 (아이디당)"
 take() { askq "$1" "select public.toto_reply_take()" authenticated commit; }
 expect "처음엔 5번 남음"                              "$(askq "$A_FAMILY" "select public.toto_reply_left()")" 5

@@ -842,6 +842,91 @@ begin
   end if;
 end $mvg$;
 
+-- ============================================================================
+-- 12. 💬 사진 댓글 — 그 사진을 볼 수 있는 가족이면 누구나 단다
+--     · 읽기·쓰기: 우리 가족이고, 그 사진의 공개 범위로 볼 수 있을 때만
+--     · 쓴 사람·이름·가족·시각은 DB 가 정한다 (앱이 보낸 값은 덮어쓴다)
+--     · 고치기: 쓴 사람만 (내용만) · 지우기: 쓴 사람 또는 관리자
+--     · 길이 1~500자
+-- ============================================================================
+create table if not exists public.media_comments (
+  id          uuid primary key default gen_random_uuid(),
+  media_id    uuid not null references public.media (id) on delete cascade,
+  family_id   uuid,
+  user_id     uuid,
+  author_name text,
+  body        text not null check (char_length(btrim(body)) between 1 and 500),
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz
+);
+create index if not exists media_comments_media_idx on public.media_comments (media_id, created_at);
+alter table public.media_comments enable row level security;
+
+create or replace function public.media_comment_guard()
+returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then return new; end if;    -- 대시보드·복원
+  if tg_op = 'INSERT' then
+    new.user_id     := auth.uid();
+    new.family_id   := public.my_family_id();
+    new.author_name := coalesce((select display_name from public.profiles where id = auth.uid()), '가족');
+    new.created_at  := now();
+    new.updated_at  := null;
+  else
+    -- 내용 말고는 못 바꾼다
+    new.id := old.id; new.media_id := old.media_id; new.family_id := old.family_id;
+    new.user_id := old.user_id; new.author_name := old.author_name; new.created_at := old.created_at;
+    new.updated_at := now();
+  end if;
+  new.body := btrim(new.body);
+  return new;
+end;
+$$;
+drop trigger if exists media_comment_guard on public.media_comments;
+create trigger media_comment_guard before insert or update on public.media_comments
+  for each row execute function public.media_comment_guard();
+
+-- 이 사진을 내가 볼 수 있나 (댓글 정책이 같이 쓴다)
+create or replace function public.can_see_media(p_media uuid)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.can_view() and exists (
+    select 1 from public.media m
+     where m.id = p_media
+       and m.family_id = public.my_family_id()
+       and public.can_see_media_vis(m.vis, m.uploaded_by));
+$$;
+
+drop policy if exists media_comments_select on public.media_comments;
+drop policy if exists media_comments_insert on public.media_comments;
+drop policy if exists media_comments_update on public.media_comments;
+drop policy if exists media_comments_delete on public.media_comments;
+create policy media_comments_select on public.media_comments
+  for select using (public.can_see_media(media_id));
+create policy media_comments_insert on public.media_comments
+  for insert with check (public.can_see_media(media_id));
+create policy media_comments_update on public.media_comments
+  for update using (user_id = auth.uid() and public.can_see_media(media_id))
+  with check (user_id = auth.uid());
+create policy media_comments_delete on public.media_comments
+  for delete using (
+    public.can_see_media(media_id)
+    and (user_id = auth.uid() or public.is_admin()));
+
+revoke all on public.media_comments from public;
+revoke execute on function public.can_see_media(uuid) from public;
+do $mcg$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on public.media_comments from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'grant select, insert, update, delete on public.media_comments to authenticated';
+    execute 'grant execute on function public.can_see_media(uuid) to authenticated';
+  end if;
+end $mcg$;
+
 create or replace function public.album_features()
 returns jsonb
 language sql immutable set search_path = public as $$

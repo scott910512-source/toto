@@ -1,0 +1,69 @@
+import { test, expect, type Page } from "@playwright/test";
+import { stubScript, type Seed } from "./fixtures/stub";
+import { serveVendorLocally } from "./fixtures/offline";
+
+/* 💬 사진 댓글 (006 12장). 누가 볼 수 있고 쓸 수 있는지는 DB 가 막는다 (tools/sql-verify.sh).
+   여기선 화면 흐름: 보기 · 쓰기 · 지우기 · 표가 없을 때 숨기기 */
+
+const OTHER = "22222222-2222-2222-2222-222222222222";
+const OLD = [
+  { id: "c1", media_id: "m0", family_id: "fam-1", user_id: OTHER, author_name: "할머니", body: "아이고 예뻐라", created_at: new Date(Date.now() - 3600_000).toISOString() },
+];
+
+async function openPhoto(page: Page, seed: Seed) {
+  await serveVendorLocally(page);
+  await page.route("**/supabase-config.js", (r) =>
+    r.fulfill({ contentType: "application/javascript", body: stubScript({ albumReady: true, photos: 2, privatePhotos: 0, ...seed }) }));
+  await page.goto("/app.html#/gallery", { waitUntil: "load" });
+  await expect(page.locator("nav")).toBeVisible({ timeout: 20_000 });
+  await page.locator('button[aria-label$="사진 열기"]').first().click();
+  return page.getByRole("dialog", { name: "사진 상세" });
+}
+
+test("1) 댓글을 보고, 남긴다 (Enter 로도)", async ({ page }) => {
+  const d = await openPhoto(page, { role: "family", mediaComments: OLD });
+  const box = d.locator(".photo-comments");
+  await expect(box).toContainText("💬 댓글 1");
+  await expect(box).toContainText("할머니");
+  await expect(box).toContainText("아이고 예뻐라");
+  await box.getByLabel("댓글 내용").fill("또또 안녕!");
+  await box.getByLabel("댓글 내용").press("Enter");
+  await expect(box).toContainText("💬 댓글 2");
+  await expect(box.locator(".comment-item").last()).toContainText("또또 안녕!");
+  const ins = await page.evaluate(() => (window as any).__E2E.calls.filter((c: any) => c.op === "insert" && c.t === "media_comments").map((c: any) => c.row));
+  // 앱은 사진과 내용만 보낸다 — 쓴 사람·이름은 DB 가 채운다
+  expect(Object.keys(ins[0]).sort()).toEqual(["author_name", "body", "created_at", "family_id", "id", "media_id", "user_id"].sort());
+  const sent = await page.evaluate(() => (window as any).__E2E.calls.filter((c: any) => c.op === "insert" && c.t === "media_comments").length);
+  expect(sent).toBe(1);
+});
+
+test("2) 내 댓글만 지울 수 있다 (관람자)", async ({ page }) => {
+  const d = await openPhoto(page, { role: "family", mediaComments: OLD });
+  const box = d.locator(".photo-comments");
+  await expect(box.getByRole("button", { name: "할머니의 댓글 지우기" })).toHaveCount(0);
+  await box.getByLabel("댓글 내용").fill("내가 쓴 것");
+  await box.getByRole("button", { name: "등록" }).click();
+  await box.getByRole("button", { name: "아부지요의 댓글 지우기" }).click();
+  await page.getByRole("dialog", { name: "확인" }).getByRole("button", { name: "삭제" }).click();
+  await expect(box).toContainText("💬 댓글 1");
+  await expect(box).not.toContainText("내가 쓴 것");
+});
+
+test("3) 관리자는 남의 댓글도 지운다", async ({ page }) => {
+  const d = await openPhoto(page, { role: "admin", mediaComments: OLD });
+  const box = d.locator(".photo-comments");
+  await box.getByRole("button", { name: "할머니의 댓글 지우기" }).click();
+  await page.getByRole("dialog", { name: "확인" }).getByRole("button", { name: "삭제" }).click();
+  await expect(box).toContainText("첫 댓글을 남겨 보세요");
+});
+
+test("4) 빈 칸이면 등록이 눌리지 않는다", async ({ page }) => {
+  const d = await openPhoto(page, { role: "family" });
+  await expect(d.locator(".photo-comments").getByRole("button", { name: "등록" })).toBeDisabled();
+});
+
+test("5) DB 에 댓글 표가 없으면(006 재실행 전) 댓글 칸을 숨긴다", async ({ page }) => {
+  const d = await openPhoto(page, { role: "admin", comments: false });
+  await expect(d.getByText("공개 범위", { exact: false })).toBeVisible();
+  await expect(d.locator(".photo-comments")).toHaveCount(0);
+});

@@ -58,6 +58,10 @@ export type Seed = {
   viewCounts?: boolean;
   /** 미리 있는 조회 기록 { media_id, user_id, name, n } */
   mediaViews?: Array<{ media_id: string; user_id: string; name: string; n: number }>;
+  /** 006 12장(사진 댓글)이 DB 에 있나. 기본 true (albumReady 일 때) */
+  comments?: boolean;
+  /** 미리 있는 댓글 */
+  mediaComments?: Array<Record<string, unknown>>;
   /** 로그인한 사람의 접속 날짜(login_days)·마지막 접속 */
   loginDays?: string[];
   lastLogin?: string;
@@ -77,7 +81,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], loginDays: [], lastLogin: "",
+    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], loginDays: [], lastLogin: "",
     ...seed,
   };
 
@@ -90,6 +94,9 @@ export function stubScript(seed: Seed = {}): string {
   window.__E2E = { calls: [], reads: [], db: null, dbError: SEED.dbError };
   /* 조회 실패를 흉내낸다. 로그인 자료(profiles)는 멀쩡해야 앱이 뜨므로 제외. */
   function readErr(t) {
+    if (t === "media_comments" && (!SEED.albumReady || SEED.comments === false)) {
+      return { code: "PGRST205", message: "Could not find the table 'public.media_comments' in the schema cache" };
+    }
     if (!window.__E2E.dbError || t === "profiles") return null;
     return { message: window.__E2E.dbError, code: /JWT/.test(window.__E2E.dbError) ? "PGRST301" : "" };
   }
@@ -171,6 +178,7 @@ export function stubScript(seed: Seed = {}): string {
         desk: SEED.deskUrl ? { url: SEED.deskUrl, enabled: !!SEED.deskEnabled } : undefined }
     }],
     saved_photos: [],
+    media_comments: (SEED.mediaComments || []).slice(),
     settings: [{ id: "baby", data: {} }]
   };
   window.__E2E.db = DB;
@@ -223,6 +231,8 @@ export function stubScript(seed: Seed = {}): string {
       single: function () { return Promise.resolve({ data: rows[0] || null, error: null }); },
       insert: function (o) {
         var row = Object.assign({ id: "n" + Math.random().toString(36).slice(2, 8), family_id: "fam-1" }, o);
+        // 💬 댓글: 진짜 DB 트리거처럼 쓴 사람·이름·시각을 채운다 (006 12장)
+        if (t === "media_comments") Object.assign(row, { user_id: UID, author_name: "아부지요", created_at: new Date().toISOString() });
         var dup = o && o.id && (DB[t] || []).some(function (r) { return r.id === o.id; });
         var res;
         if (dup) {

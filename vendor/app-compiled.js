@@ -233,7 +233,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v79";
+const APP_VERSION = "v80";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -8754,6 +8754,127 @@ const Slideshow = ({
 /* ========================================================================
    21. 사진 상세 모달 (스와이프/이전·다음/다운로드/삭제)
    ======================================================================== */
+/* 💬 사진 댓글 — 그 사진을 볼 수 있는 가족이면 누구나 (006 12장).
+   누가 썼는지·이름·시각은 DB 가 채우고, 볼 수 없는 사진에는 읽기·쓰기 모두 막힌다.
+   표가 아직 없으면(006 을 다시 실행하지 않았으면) 아무것도 안 보인다. */
+const PhotoComments = ({
+  mediaId
+}) => {
+  const {
+    user,
+    isAdmin
+  } = useAuth();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [list, setList] = useState(null);
+  const [off, setOff] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [now] = useState(() => new Date());
+  const load = async id => {
+    const {
+      data,
+      error
+    } = await sb.from("media_comments").select("id,user_id,author_name,body,created_at,updated_at").eq("media_id", id).order("created_at", {
+      ascending: true,
+      nullsFirst: false
+    }).limit(200);
+    if (error) {
+      if (/PGRST205|42P01|does not exist|could not find the table/i.test(`${error.code || ""} ${error.message || ""}`)) setOff(true);else setList([]);
+      return;
+    }
+    setList((data || []).slice().sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))));
+  };
+  useEffect(() => {
+    setList(null);
+    setOff(false);
+    setText("");
+    if (mediaId && sb) load(mediaId).catch(() => setList([]));
+  }, [mediaId]);
+  if (off || !sb) return null;
+  const send = async () => {
+    const body = text.trim();
+    if (!body) return;
+    if (body.length > 500) {
+      toast("댓글은 500자까지 쓸 수 있어요.", "error");
+      return;
+    }
+    setBusy(true);
+    try {
+      const {
+        error
+      } = await sb.from("media_comments").insert({
+        media_id: mediaId,
+        body
+      }).select("id").single();
+      if (error) throw error;
+      setText("");
+      await load(mediaId);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async c => {
+    if (!(await confirm("이 댓글을 지울까요?"))) return;
+    try {
+      const {
+        error
+      } = await sb.from("media_comments").delete().eq("id", c.id);
+      if (error) throw error;
+      await load(mediaId);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+  return /*#__PURE__*/React.createElement("div", {
+    className: "photo-comments border-t border-slate-100 dark:border-slate-700 pt-3 space-y-2"
+  }, /*#__PURE__*/React.createElement("h4", {
+    className: "text-sm font-bold text-slate-700 dark:text-slate-200"
+  }, "\uD83D\uDCAC \uB313\uAE00 ", list ? list.length : ""), list == null ? /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uBD88\uB7EC\uC624\uB294 \uC911\u2026") : list.length === 0 ? /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uCCAB \uB313\uAE00\uC744 \uB0A8\uACA8 \uBCF4\uC138\uC694 \uD83D\uDC9B") : /*#__PURE__*/React.createElement("ul", {
+    className: "space-y-1.5"
+  }, list.map(c => /*#__PURE__*/React.createElement("li", {
+    key: c.id,
+    className: "comment-item text-sm bg-slate-50 dark:bg-slate-700/40 rounded-lg px-3 py-2"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center justify-between gap-2"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "text-[12px] font-medium text-slate-600 dark:text-slate-300"
+  }, c.author_name || "가족", " \xB7 ", /*#__PURE__*/React.createElement("span", {
+    className: "font-normal text-slate-400"
+  }, timeAgo(c.created_at, now))), (c.user_id === user.uid || isAdmin) && /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => remove(c),
+    "aria-label": `${c.author_name || "가족"}의 댓글 지우기`,
+    className: "text-[12px] text-slate-400 min-h-[32px] px-1"
+  }, "\uC9C0\uC6B0\uAE30")), /*#__PURE__*/React.createElement("p", {
+    className: "text-slate-700 dark:text-slate-200 whitespace-pre-wrap break-words"
+  }, c.body)))), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls + " flex-1 py-2 text-sm",
+    value: text,
+    maxLength: 500,
+    onChange: e => setText(e.target.value),
+    onKeyDown: e => {
+      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        send();
+      }
+    },
+    placeholder: "\uB313\uAE00 \uB2EC\uAE30\u2026",
+    "aria-label": "\uB313\uAE00 \uB0B4\uC6A9"
+  }), /*#__PURE__*/React.createElement(Btn, {
+    onClick: send,
+    disabled: busy || !text.trim(),
+    className: "text-sm py-2 px-4"
+  }, busy ? "…" : "등록")));
+};
 const PhotoDetail = ({
   list,
   index,
@@ -9127,7 +9248,9 @@ const PhotoDetail = ({
     className: "text-[12px] text-slate-400"
   }, "\uACF5\uAC1C \uBC94\uC704: ", AL.VIS_LABEL[p.vis] || p.vis), isAdmin && views && /*#__PURE__*/React.createElement("p", {
     className: "photo-views text-[12px] text-slate-500 dark:text-slate-300"
-  }, "\uD83D\uDC40 \uC870\uD68C ", views.total || 0, "\uD68C", (views.people || []).length ? " · " + views.people.slice(0, 6).map(v => `${v.name} ${v.n}`).join(" · ") : ""), p.people && p.people.length > 0 && /*#__PURE__*/React.createElement("p", {
+  }, "\uD83D\uDC40 \uC870\uD68C ", views.total || 0, "\uD68C", (views.people || []).length ? " · " + views.people.slice(0, 6).map(v => `${v.name} ${v.n}`).join(" · ") : ""), ready && /*#__PURE__*/React.createElement(PhotoComments, {
+    mediaId: p.id
+  }), p.people && p.people.length > 0 && /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 dark:text-slate-400"
   }, "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67 \uD568\uAED8: ", p.people.join(", ")), p.place && /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 dark:text-slate-400"
@@ -10247,7 +10370,7 @@ const DbFixCard = () => {
       }
     };
     (async () => {
-      const [s004, s005, s006a, s006b, s006c] = await Promise.all([probe("invite_code_exists", {
+      const [s004, s005, s006a, s006b, s006c, s006d] = await Promise.all([probe("invite_code_exists", {
         p_code: ""
       }), probe("can_read_media_path", {
         p: ""
@@ -10259,9 +10382,22 @@ const DbFixCard = () => {
       // 10장 또또 답장 하루 5번
       probe("media_view_stats", {
         p_media: null
-      }) // 11장 사진 조회수
-      ]);
-      const s006 = [s006a, s006b, s006c].every(v => v === true) ? true : [s006a, s006b, s006c].some(v => v === false) ? false : "unknown";
+      }),
+      // 11장 사진 조회수
+      (async () => {
+        // 12장 사진 댓글 (표)
+        try {
+          const {
+            error
+          } = await sb.from("media_comments").select("id").limit(1);
+          if (!error) return true;
+          return /PGRST205|42P01|could not find the table|does not exist/i.test(`${error.code || ""} ${error.message || ""}`) ? false : "unknown";
+        } catch (e) {
+          return "unknown";
+        }
+      })()]);
+      const parts = [s006a, s006b, s006c, s006d];
+      const s006 = parts.every(v => v === true) ? true : parts.some(v => v === false) ? false : "unknown";
       // 006 이 막 적용됐으면 앱 전체가 새 기능을 쓰도록 다시 묻는다
       if (s006 === true) albumFeat.probe(true);
       if (alive) setApplied({
@@ -10394,7 +10530,7 @@ const DbFixCard = () => {
   }, "\uD83D\uDCF8 ", albumPack ? albumPack.label : "006 앨범"), /*#__PURE__*/React.createElement("p", {
     className: "dbfix-006-status text-[12px] leading-relaxed text-slate-500 dark:text-slate-300",
     role: "status"
-  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수를 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수가 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
+  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글을 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글이 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-amber-700 dark:text-amber-300"
   }, "\uC704\uC758 004\xB7005 \uB97C \uBA3C\uC800 \uC801\uC6A9\uD55C \uB4A4\uC5D0 \uD558\uC138\uC694."), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-5 gap-1.5"
