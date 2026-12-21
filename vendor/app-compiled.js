@@ -233,7 +233,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v80";
+const APP_VERSION = "v81";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -7450,12 +7450,14 @@ const AlbumGrid = ({
     className: "space-y-3"
   }, /*#__PURE__*/React.createElement("div", {
     className: "flex items-center justify-between"
-  }, /*#__PURE__*/React.createElement("button", {
+  }, onBack ? /*#__PURE__*/React.createElement("button", {
     onClick: onBack,
     className: "text-sm text-teal-600 dark:text-teal-400"
-  }, "\u2190 \uC804\uCCB4 \uC0AC\uC9C4"), canEdit && /*#__PURE__*/React.createElement("button", {
+  }, "\u2190 \uC804\uCCB4 \uC0AC\uC9C4") : /*#__PURE__*/React.createElement("span", {
+    className: "text-sm font-bold text-slate-600 dark:text-slate-300"
+  }, "\uD83D\uDCDA \uC568\uBC94"), canEdit && /*#__PURE__*/React.createElement("button", {
     onClick: () => setCreating(c => !c),
-    className: "text-sm text-teal-600 dark:text-teal-400"
+    className: "text-sm text-teal-600 dark:text-teal-400 min-h-[44px] px-2 -mr-2"
   }, "\uFF0B \uC0C8 \uC568\uBC94")), creating && canEdit && /*#__PURE__*/React.createElement(Card, {
     className: "p-4 space-y-3"
   }, /*#__PURE__*/React.createElement("div", {
@@ -7702,7 +7704,11 @@ const Gallery = ({
   /* 주소로도 연다 — #/gallery/calendar 또는 #/gallery/2026-12-09 (홈 '오늘의 한 장' 에서) */
   const [calView, setCalView] = useState(!!sub);
   useEffect(() => {
-    if (sub) setCalView(true);
+    if (sub) {
+      setCalView(true);
+      setAlbumView(false);
+      setAlbum(undefined);
+    }
   }, [sub]);
   const [cat, setCat] = useState("all");
   const [sort, setSort] = useState("recent");
@@ -7757,6 +7763,16 @@ const Gallery = ({
     endHide();
   };
   const hideVis = ready ? "parents" : "private";
+  /* 보기 방식은 셋 중 하나다: 기본(날짜순 목록) · 날짜별(달력) · 앨범(앨범 목록이나 그 안).
+     예전에는 '앨범' 은 다른 화면으로 넘어가고 '날짜별' 은 껐다 켜는 버튼이라
+     지금 무엇을 보고 있는지 한눈에 안 보였다. */
+  const mode = calView ? "date" : albumView || album !== undefined ? "album" : "basic";
+  const pickMode = m => {
+    if (m !== mode && hideMode) endHide();
+    setCalView(m === "date");
+    setAlbumView(m === "album");
+    setAlbum(undefined);
+  };
   const cardProps = (p, i) => hideMode ? {
     picked: picked.has(p.id),
     onOpen: () => togglePick(p.id)
@@ -7841,12 +7857,36 @@ const Gallery = ({
     className: "tablet-gallery p-4 space-y-3 pb-safe"
   }, /*#__PURE__*/React.createElement("h1", {
     className: "sr-only"
-  }, "\uC0AC\uC9C4"), albumView && /*#__PURE__*/React.createElement(AlbumGrid, {
+  }, "\uC0AC\uC9C4"), /*#__PURE__*/React.createElement("div", {
+    className: "view-mode grid grid-cols-3 gap-2",
+    role: "group",
+    "aria-label": "\uC0AC\uC9C4 \uBCF4\uAE30 \uBC29\uC2DD"
+  }, [{
+    v: "basic",
+    l: "기본",
+    a: "기본 보기"
+  }, {
+    v: "date",
+    l: "날짜별",
+    a: "날짜별 보기"
+  }, {
+    v: "album",
+    l: "앨범",
+    a: "앨범 보기"
+  }].map(o => {
+    const on = mode === o.v;
+    return /*#__PURE__*/React.createElement("button", {
+      key: o.v,
+      onClick: () => pickMode(o.v),
+      "aria-pressed": on,
+      "aria-label": o.a,
+      className: `min-h-[44px] rounded-xl text-sm font-medium border flex items-center justify-center gap-2 ${on ? "bg-teal-50 dark:bg-slate-700 border-teal-500 text-teal-700 dark:text-teal-200" : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`
+    }, /*#__PURE__*/React.createElement("span", {
+      "aria-hidden": "true",
+      className: `view-check inline-flex items-center justify-center w-[18px] h-[18px] rounded border text-[12px] leading-none ${on ? "bg-teal-500 border-teal-500 text-white" : "bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-500 text-transparent"}`
+    }, "\u2713"), o.l);
+  })), albumView && /*#__PURE__*/React.createElement(AlbumGrid, {
     photos: photos,
-    onBack: () => {
-      setAlbumView(false);
-      setAlbum(undefined);
-    },
     onOpen: a => {
       setAlbum(a);
       setAlbumView(false);
@@ -7860,9 +7900,12 @@ const Gallery = ({
   }, album ? `${album.emoji} ${album.title}` : "🗂️ 앨범 없음"), /*#__PURE__*/React.createElement("p", {
     className: "text-xs text-slate-400"
   }, list.length, "\uC7A5")), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setAlbum(undefined),
-    className: "text-xs text-teal-600 dark:text-teal-400 whitespace-nowrap"
-  }, "\uC804\uCCB4 \uC0AC\uC9C4 \u2192")), !albumView && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    onClick: () => {
+      setAlbum(undefined);
+      setAlbumView(true);
+    },
+    className: "text-xs text-teal-600 dark:text-teal-400 whitespace-nowrap min-h-[44px] px-2 -mr-2"
+  }, "\u2190 \uC568\uBC94 \uBAA9\uB85D")), !albumView && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     className: "flex gap-2"
   }, /*#__PURE__*/React.createElement("input", {
     className: inputCls + " flex-1",
@@ -7878,20 +7921,11 @@ const Gallery = ({
   }, "\uD544\uD130", activeCount ? ` ${activeCount}` : "")), /*#__PURE__*/React.createElement("div", {
     className: "flex gap-2"
   }, /*#__PURE__*/React.createElement("button", {
-    onClick: () => setAlbumView(true),
-    "aria-label": "\uC568\uBC94 \uBCF4\uAE30",
-    className: "flex-1 min-h-[44px] rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-sm font-medium"
-  }, "\uD83D\uDCDA \uC568\uBC94"), /*#__PURE__*/React.createElement("button", {
-    onClick: () => setCalView(v => !v),
-    "aria-label": "\uB0A0\uC9DC\uBCC4 \uBCF4\uAE30",
-    "aria-pressed": calView,
-    className: `flex-1 min-h-[44px] rounded-xl text-sm font-medium border ${calView ? "bg-teal-500 border-teal-500 text-white" : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`
-  }, "\uD83D\uDCC5 \uB0A0\uC9DC\uBCC4"), /*#__PURE__*/React.createElement("button", {
     onClick: () => setFavOnly(v => !v),
     "aria-pressed": favOnly,
     "aria-label": "\uC990\uACA8\uCC3E\uAE30\uB9CC \uBCF4\uAE30",
-    className: `shrink-0 w-12 min-h-[44px] rounded-xl text-base border ${favOnly ? "bg-amber-400 border-amber-400 text-white" : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`
-  }, "\u2B50"), /*#__PURE__*/React.createElement("button", {
+    className: `flex-1 min-h-[44px] rounded-xl text-sm font-medium border ${favOnly ? "bg-amber-400 border-amber-400 text-white" : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`
+  }, "\u2B50 \uC990\uACA8\uCC3E\uAE30"), /*#__PURE__*/React.createElement("button", {
     onClick: () => setShowSlide(true),
     "aria-label": "\uC2AC\uB77C\uC774\uB4DC\uC1FC \uC2DC\uC791",
     className: "flex-1 min-h-[44px] rounded-xl bg-violet-400 text-white text-sm font-medium"
