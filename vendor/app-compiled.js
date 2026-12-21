@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v71";
+const APP_VERSION = "v77";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1210,7 +1210,15 @@ const useRecords = (type, max = 200) => {
         ...d.data()
       }));
       arr.sort((a, b) => (toDate(b.at) || 0) - (toDate(a.at) || 0)); // 최신순 클라이언트 정렬
-      setItems(arr);
+      /* 지운 기록(data.deleted_at — HA 카드/서버가 붙이는 표시)은 기본 배열에서 뺀다.
+         홈·통계·"마지막 수유 경과"가 전부 이 배열을 쓰므로 한 번에 맞는다.
+         기록 목록만 지운 행도 보여주려고 .all 에 전체를 달아 둔다(열거되지 않는 속성). */
+      const live = arr.filter(r => !r.deleted_at);
+      Object.defineProperty(live, "all", {
+        value: arr,
+        enumerable: false
+      });
+      setItems(live);
     },
     /* 빈 목록을 넣되 배너가 "불러오지 못함" 을 알린다 — 스피너가 영영
        돌지도, "없어요" 만 보이지도 않게 */
@@ -1789,10 +1797,12 @@ const QuickMemoModal = ({
 /* 홈에서 수유·유축을 한 번에 적는 창.
    아기를 안고 한 손으로 누르는 상황이라 종류·쪽·양만 큰 버튼으로 고르고
    시각은 '지금' 으로 둔다. 시각을 고치거나 자세히 적으려면 기록 탭으로.
-   기본값은 직전 기록(종류·양)과, 모유면 지난번 반대쪽을 미리 골라 둔다. */
+   기본값은 직전 기록(종류·양)과, 직수면 지난번 반대쪽을 미리 골라 둔다. */
 const QUICK_ML = ["30", "60", "90", "120", "150", "180"];
 const QUICK_OZ = ["1", "2", "3", "4", "5", "6"];
 const QUICK_MIN = ["5", "10", "15", "20", "30"];
+// 유축은 시작 시각으로 남긴다 — 끝내고 적으므로 걸린 분만큼 앞당긴다
+const pumpStartAt = min => new Date(Date.now() - Math.min(1440, Math.max(0, min || 0)) * 60000);
 const QuickFeedModal = ({
   open,
   onClose,
@@ -1837,11 +1847,12 @@ const QuickFeedModal = ({
           side,
           amount: amt,
           durationMin: d,
-          at: TS()
+          at: d ? pumpStartAt(d) : TS()
         }, user, profile, toast, `유축 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
       } else {
         const label = {
-          breast: "모유",
+          breast: "직수",
+          expressed: "모유",
           formula: "분유",
           mixed: "혼합"
         }[kind] || "수유";
@@ -1872,7 +1883,10 @@ const QuickFeedModal = ({
     onChange: setKind,
     options: [{
       value: "breast",
-      label: "🤱 모유"
+      label: "🤱 직수"
+    }, {
+      value: "expressed",
+      label: "🍼 모유"
     }, {
       value: "formula",
       label: "🍼 분유"
@@ -1922,6 +1936,234 @@ const QuickFeedModal = ({
     disabled: busy,
     className: "w-full"
   }, busy ? "저장 중..." : isPump ? "유축 기록 저장" : "수유 기록 저장")));
+};
+
+/* 통계·내려받기용 읽기. 서버가 한 번에 1000줄까지만 주므로 나눠 읽는다. */
+const fetchReportRecords = async (types, since, until) => {
+  const all = [];
+  for (let from = 0; from < 20000; from += 1000) {
+    let q = sb.from("records").select("type,at,data").in("type", [...types]).gte("at", since);
+    if (until) q = q.lt("at", until);
+    const {
+      data,
+      error
+    } = await q.order("at", {
+      ascending: false
+    }).range(from, from + 999);
+    if (error) throw error;
+    (data || []).forEach(r => all.push({
+      ...(r.data || {}),
+      type: r.type,
+      at: r.at
+    }));
+    if (!data || data.length < 1000) break;
+  }
+  return all;
+};
+const copyReport = async (text, toast) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("복사했어요. AI 대화창에 붙여 넣으세요.", "success");
+  } catch (e) {
+    toast("복사하지 못했어요. 파일로 받아 주세요.", "error");
+  }
+};
+const saveReport = async (text, name) => {
+  const file = new File([text], name, {
+    type: "text/plain;charset=utf-8"
+  });
+  /* 아이폰은 공유 창으로 넘겨야 '파일에 저장' 이나 ChatGPT 로 보낼 수 있다 */
+  if (navigator.canShare && navigator.canShare({
+    files: [file]
+  })) {
+    try {
+      await navigator.share({
+        files: [file]
+      });
+      return;
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+    }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+/* 🗂 고른 날짜의 전체 기록 받기. 먼저 불러온 뒤 복사·저장한다 —
+   아이폰은 누른 직후가 아니면 공유 창과 복사를 막는다. */
+const LogDownload = () => {
+  const RP = window.TotoCore.Report;
+  const baby = useBaby();
+  const toast = useToast();
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [log, setLog] = useState(null);
+  const load = async () => {
+    if (from && to && from > to) {
+      toast("시작 날짜가 끝 날짜보다 늦어요.", "error");
+      return;
+    }
+    setBusy(true);
+    setLog(null);
+    try {
+      const since = new Date(`${from || "2000-01-01"}T00:00:00`);
+      let until = null;
+      if (to) {
+        until = new Date(`${to}T00:00:00`);
+        until.setDate(until.getDate() + 1);
+      }
+      const recs = await fetchReportRecords(RP.LOG_TYPES, since.toISOString(), until && until.toISOString());
+      if (recs.length >= 20000) toast("기록이 너무 많아 최근 20,000건만 담았어요.", "error");
+      setLog(RP.dailyLog(recs, {
+        from,
+        to,
+        birthDate: baby && baby.birthDate
+      }));
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pick = set => e => {
+    set(e.target.value);
+    setLog(null);
+  };
+  return /*#__PURE__*/React.createElement("div", {
+    className: "log-download space-y-2"
+  }, /*#__PURE__*/React.createElement("h4", {
+    className: "text-sm font-bold text-slate-700 dark:text-slate-200"
+  }, "\uD83D\uDDC2 \uB0A0\uC9DC\uBCC4 \uC804\uCCB4 \uAE30\uB85D"), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-2 gap-2"
+  }, /*#__PURE__*/React.createElement("label", {
+    className: "text-[12px] text-slate-400"
+  }, "\uC2DC\uC791 (\uBE44\uC6B0\uBA74 \uCC98\uC74C\uBD80\uD130)", /*#__PURE__*/React.createElement("input", {
+    type: "date",
+    className: inputCls,
+    value: from,
+    onChange: pick(setFrom),
+    "aria-label": "\uC2DC\uC791 \uB0A0\uC9DC"
+  })), /*#__PURE__*/React.createElement("label", {
+    className: "text-[12px] text-slate-400"
+  }, "\uB05D (\uBE44\uC6B0\uBA74 \uC624\uB298\uAE4C\uC9C0)", /*#__PURE__*/React.createElement("input", {
+    type: "date",
+    className: inputCls,
+    value: to,
+    onChange: pick(setTo),
+    "aria-label": "\uB05D \uB0A0\uC9DC"
+  }))), /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: load,
+    disabled: busy,
+    className: "w-full text-sm py-2.5"
+  }, busy ? "불러오는 중…" : "기록 불러오기"), log && (log.count === 0 ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400"
+  }, "\uADF8 \uAE30\uAC04\uC5D0\uB294 \uAE30\uB85D\uC774 \uC5C6\uC5B4\uC694.") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-teal-600 dark:text-teal-400",
+    role: "status"
+  }, log.days, "\uC77C \xB7 ", log.count, "\uAC74 \uC900\uBE44\uB410\uC5B4\uC694."), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-2 gap-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: () => copyReport(log.text, toast),
+    className: "text-sm py-2.5"
+  }, "\uD83D\uDCCB \uC804\uCCB4 \uBCF5\uC0AC"), /*#__PURE__*/React.createElement(Btn, {
+    onClick: () => saveReport(log.text, `육아기록_날짜별_${ymd(new Date())}.txt`),
+    className: "text-sm py-2.5"
+  }, "\u2B07\uFE0F \uC804\uCCB4 \uBC1B\uAE30")))));
+};
+
+/* 📅 일·주·월 통계 + AI 에게 보여줄 요약 내려받기.
+   숫자만 담는다 (이름·메모·병원·약은 읽지도 않거나 버린다 — src/lib/report.ts). */
+const PeriodReport = () => {
+  const RP = window.TotoCore.Report;
+  const baby = useBaby();
+  const toast = useToast();
+  const [period, setPeriod] = useState("day");
+  const [records, setRecords] = useState(null);
+  const [failed, setFailed] = useState("");
+  useEffect(() => {
+    let alive = true;
+    setRecords(null);
+    setFailed("");
+    (async () => {
+      try {
+        const all = await fetchReportRecords(RP.REPORT_TYPES, RP.reportSince(period).toISOString());
+        if (alive) setRecords(all);
+      } catch (e) {
+        if (alive) {
+          setRecords([]);
+          setFailed(errMsg(e));
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [period]);
+  const report = records && !failed ? RP.buildReport(records, period) : null;
+  const text = () => RP.reportToText(report, {
+    birthDate: baby && baby.birthDate
+  });
+  const copy = () => copyReport(text(), toast);
+  const save = () => saveReport(text(), `육아기록_${{
+    day: "일별",
+    week: "주별",
+    month: "월별"
+  }[period]}_${ymd(new Date())}.txt`);
+  const many = period !== "day";
+  return /*#__PURE__*/React.createElement("div", {
+    className: "period-report space-y-2"
+  }, /*#__PURE__*/React.createElement("h4", {
+    className: "text-sm font-bold text-slate-700 dark:text-slate-200"
+  }, "\uD83D\uDCC5 \uAE30\uAC04\uBCC4 \uD1B5\uACC4"), /*#__PURE__*/React.createElement(ChipGroup, {
+    label: "\uBB36\uB294 \uB2E8\uC704",
+    value: period,
+    onChange: setPeriod,
+    options: [{
+      value: "day",
+      label: "하루"
+    }, {
+      value: "week",
+      label: "주간"
+    }, {
+      value: "month",
+      label: "월간"
+    }]
+  }), !records ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400"
+  }, "\uBD88\uB7EC\uC624\uB294 \uC911\u2026") : failed ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-rose-500",
+    role: "alert"
+  }, "\uBD88\uB7EC\uC624\uC9C0 \uBABB\uD588\uC5B4\uC694. ", failed) : !report.rows.length ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400"
+  }, "\uC774 \uAE30\uAC04\uC5D0\uB294 \uAE30\uB85D\uC774 \uC5C6\uC5B4\uC694.") : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+    className: "max-h-80 overflow-y-auto space-y-2"
+  }, report.rows.map(r => /*#__PURE__*/React.createElement("div", {
+    key: r.label,
+    className: "period-row bg-slate-50 dark:bg-slate-700/40 rounded-xl p-3 text-sm text-slate-600 dark:text-slate-300 space-y-0.5"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "font-bold text-slate-700 dark:text-slate-100"
+  }, r.label, many && /*#__PURE__*/React.createElement("span", {
+    className: "font-normal text-slate-400"
+  }, " \xB7 \uAE30\uB85D ", r.recordedDays, "\uC77C")), /*#__PURE__*/React.createElement("p", null, "\uD83C\uDF7C \uBA39\uC778 \uC591 ", /*#__PURE__*/React.createElement("b", null, r.milkMl, "mL"), " \xB7 \uC9C1\uC218 ", r.breast.n, "\uD68C ", r.breast.min, "\uBD84"), /*#__PURE__*/React.createElement("p", null, "\uBD84\uC720 ", r.formula.n, "\uD68C ", r.formula.ml, "mL \xB7 \uBAA8\uC720 ", r.expressed.n, "\uD68C ", r.expressed.ml, "mL"), /*#__PURE__*/React.createElement("p", null, "\uD83E\uDD31 \uC720\uCD95 ", r.pump.n, "\uD68C ", r.pump.ml, "mL"), /*#__PURE__*/React.createElement("p", null, "\uD83D\uDE34 \uC7A0 ", RP.minutesText(r.sleep.min), " \xB7 \uD83D\uDCA7 \uC18C\uBCC0 ", r.diaper.pee, " \xB7 \uD83D\uDCA9 \uB300\uBCC0 ", r.diaper.poo), many && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-teal-600 dark:text-teal-400"
+  }, "\uD558\uB8E8 \uD3C9\uADE0 ", RP.perDay(r.milkMl, r), "mL \xB7 \uC720\uCD95 ", RP.perDay(r.pump.ml, r), "mL \xB7 \uC18C\uBCC0 ", RP.perDay(r.diaper.pee, r), " \xB7 \uB300\uBCC0 ", RP.perDay(r.diaper.poo, r))))), /*#__PURE__*/React.createElement("div", {
+    className: "grid grid-cols-2 gap-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    onClick: copy,
+    className: "text-sm py-2.5"
+  }, "\uD83D\uDCCB AI\uC6A9 \uBCF5\uC0AC"), /*#__PURE__*/React.createElement(Btn, {
+    onClick: save,
+    className: "text-sm py-2.5"
+  }, "\u2B07\uFE0F \uD30C\uC77C\uB85C \uBC1B\uAE30")), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uC22B\uC790\uB9CC \uB2F4\uC544\uC694. \uC774\uB984\xB7\uBA54\uBAA8\xB7\uBCD1\uC6D0\xB7\uC57D \uAE30\uB85D\uC740 \uBE60\uC838\uC694.")));
 };
 
 // 상세 통계 (수면 패턴 · 시간대별 수유 · 주간/월간 리포트)
@@ -1982,7 +2224,7 @@ const StatsModal = ({
     title: "\uD83D\uDCCA \uC0C1\uC138 \uD1B5\uACC4"
   }, /*#__PURE__*/React.createElement("div", {
     className: "space-y-5"
-  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h4", {
+  }, /*#__PURE__*/React.createElement(PeriodReport, null), /*#__PURE__*/React.createElement(LogDownload, null), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h4", {
     className: "text-sm font-bold text-slate-700 dark:text-slate-200 mb-2"
   }, "\uD558\uB8E8 \uD3C9\uADE0 (\uC8FC\uAC04 / \uC6D4\uAC04)"), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-3 gap-2 text-center"
@@ -2729,7 +2971,8 @@ const BornHome = ({
     const td = [...tF, ...tD, ...(pumps || []).filter(r => isSameDay(r.at, today)), ...(solids || []).filter(r => isSameDay(r.at, today)), ...(meds || []).filter(r => isSameDay(r.at, today)), ...tS].sort((a, b) => toDate(b.at) - toDate(a.at)).slice(0, 20);
     const line = r => {
       if (r.type === "feeding") return `${{
-        breast: "모유",
+        breast: "직수",
+        expressed: "모유",
         formula: "분유",
         mixed: "혼합"
       }[r.kind] || "수유"}${r.amount ? ` ${units.fmtVol(r.amount)}` : ""}`;
@@ -2966,12 +3209,13 @@ const FeedingTracker = () => {
   const elapsedMin = lastDate ? Math.floor((now - lastDate) / 60000) : null;
   const overdue = elapsedMin != null && elapsedMin > 180;
   const kindLabel = {
-    breast: "모유",
+    breast: "직수",
+    expressed: "모유",
     formula: "분유",
     mixed: "혼합"
   };
 
-  // 좌/우 자동 추천: 지난 모유 수유 반대쪽 (모유 첫 선택 시)
+  // 좌/우 자동 추천: 지난 직수 반대쪽 (직수 첫 선택 시)
   const lastBreast = items && items.find(r => r.kind === "breast" && r.side);
   const suggestSide = lastBreast ? lastBreast.side === "left" ? "right" : lastBreast.side === "right" ? "left" : "left" : null;
   useEffect(() => {
@@ -3022,7 +3266,10 @@ const FeedingTracker = () => {
     onChange: setKind,
     options: [{
       value: "breast",
-      label: "🤱 모유"
+      label: "🤱 직수"
+    }, {
+      value: "expressed",
+      label: "🍼 모유"
     }, {
       value: "formula",
       label: "🍼 분유"
@@ -4252,20 +4499,24 @@ const PumpTracker = () => {
   const [amount, setAmount] = useState("");
   const [dur, setDur] = useState("");
   const [at, setAt] = useState(toLocalInput(new Date()));
+  const [picked, setPicked] = useState(false); // 시각을 직접 골랐는지
   const [busy, setBusy] = useState(false);
   const last = items && items[0];
   const save = async () => {
     setBusy(true);
     try {
+      const d = dur ? Number(dur) : null;
+      const isNow = !picked || Math.abs(Date.now() - fromLocalInput(at).getTime()) < 2 * 60000;
       await addRecord("pump", {
         side,
         amount: amount ? units.volToMl(amount) : null,
-        durationMin: dur ? Number(dur) : null,
-        at: fromLocalInput(at)
+        durationMin: d,
+        at: isNow ? pumpStartAt(d) : fromLocalInput(at)
       }, user, profile);
       setAmount("");
       setDur("");
       setAt(toLocalInput(new Date()));
+      setPicked(false);
       toast("유축 기록을 추가했어요.", "success");
     } catch (e) {
       toast(errMsg(e), "error");
@@ -4318,8 +4569,14 @@ const PumpTracker = () => {
     placeholder: "15"
   }))), /*#__PURE__*/React.createElement(DateTimeField, {
     value: at,
-    onChange: setAt
-  }), /*#__PURE__*/React.createElement(Btn, {
+    onChange: v => {
+      setAt(v);
+      setPicked(true);
+    },
+    label: "\uC2DC\uC791 \uC2DC\uAC01"
+  }), /*#__PURE__*/React.createElement("p", {
+    className: "text-xs text-slate-500 dark:text-slate-400"
+  }, "\uC9C0\uAE08 \uC800\uC7A5\uD558\uBA74 \uC801\uC740 \uC2DC\uAC04(\uBD84)\uB9CC\uD07C \uC55E\uB2F9\uACA8 \uC2DC\uC791 \uC2DC\uAC01\uC73C\uB85C \uB0A8\uACA8\uC694."), /*#__PURE__*/React.createElement(Btn, {
     onClick: save,
     disabled: busy,
     className: "w-full"
@@ -5078,7 +5335,10 @@ const renderEditFields = (e, upd) => {
         }),
         options: [{
           value: "breast",
-          label: "🤱 모유"
+          label: "🤱 직수"
+        }, {
+          value: "expressed",
+          label: "🍼 모유"
         }, {
           value: "formula",
           label: "🍼 분유"
@@ -5296,9 +5556,20 @@ const RecordList = ({
   const confirm = useConfirm();
   const [editing, setEditing] = useState(null); // 수정 중인 기록(복사본)
   if (!items) return /*#__PURE__*/React.createElement(Spinner, null);
-  if (items.length === 0) return /*#__PURE__*/React.createElement(Card, {
+  const rows = items.all || items; // .all = 지운 기록 포함(useRecords 가 달아 줌)
+  if (rows.length === 0) return /*#__PURE__*/React.createElement(Card, {
     className: "p-6 text-center text-sm text-slate-400"
   }, "\uC544\uC9C1 \uAE30\uB85D\uC774 \uC5C6\uC5B4\uC694.");
+  const restore = async id => {
+    try {
+      await COL.records().doc(id).update({
+        deleted_at: null
+      });
+      toast("기록을 되살렸어요.", "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
   const saveEdit = async () => {
     try {
       await COL.records().doc(editing.id).update(buildEditUpdate(editing));
@@ -5312,8 +5583,28 @@ const RecordList = ({
     className: "p-2"
   }, /*#__PURE__*/React.createElement("ul", {
     className: "divide-y divide-slate-100 dark:divide-slate-700"
-  }, items.slice(0, 50).map(r => {
+  }, rows.slice(0, 50).map(r => {
     const mine = isAdmin || r.createdBy === user.uid;
+    if (r.deleted_at) return /*#__PURE__*/React.createElement("li", {
+      key: r.id,
+      className: "flex items-center gap-2 px-2 py-3",
+      style: {
+        opacity: 0.6
+      },
+      "data-deleted": "1"
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "flex-1 min-w-0"
+    }, /*#__PURE__*/React.createElement("p", {
+      className: "text-sm text-slate-500 dark:text-slate-400 truncate line-through"
+    }, render(r)), /*#__PURE__*/React.createElement("p", {
+      className: "text-[12px] text-slate-400"
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "inline-block rounded-full bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-300 px-2 py-0.5 mr-1"
+    }, "\uC0AD\uC81C\uB428"), fmtDateTime(r.at), " \xB7 ", r.creatorName)), mine && /*#__PURE__*/React.createElement("button", {
+      onClick: () => restore(r.id),
+      "aria-label": "\uAE30\uB85D \uBCF5\uAD6C",
+      className: "min-h-[44px] text-sm text-teal-600 dark:text-teal-300 px-3 rounded-lg border border-teal-200 dark:border-teal-800"
+    }, "\u21A9 \uBCF5\uAD6C"));
     return /*#__PURE__*/React.createElement("li", {
       key: r.id,
       className: "flex items-center gap-2 px-2 py-3"
@@ -5518,8 +5809,17 @@ const Records = ({
    17. 이미지 압축 → base64 데이터URL (Firestore 무료 저장용) — 시니어 검토 #5
       Firestore 문서 1MB 한도 안에 들어가도록 화질/크기를 점진 축소
    ======================================================================== */
-// 한 번에 고를 수 있는 사진·영상 수 (예전 5장·10개 → 일괄 등록용으로 50)
-const MAX_ALBUM_FILES = 50;
+// 한 번에 고를 수 있는 사진·영상 수 (예전 5장·10개 → 50 → 일괄 등록용으로 200)
+const MAX_ALBUM_FILES = 200;
+/* 여러 개를 limit 개씩 동시에 처리한다 (한 장씩 하면 회선이 놀아서 느리다) */
+const runPool = async (list, limit, fn) => {
+  let next = 0;
+  await Promise.all(Array.from({
+    length: Math.min(limit, list.length)
+  }, async () => {
+    while (next < list.length) await fn(list[next++]);
+  }));
+};
 const MAX_PHOTO_BYTES = 900 * 1024; // base64 길이 상한 (1MB 한도 대비 여유)
 const compressToDataURL = file => new Promise((resolve, reject) => {
   const img = new Image();
@@ -5834,16 +6134,14 @@ const findUploadedDup = async (takenAt, size) => {
 };
 /* 사진 묶음을 살펴 [이미 올렸음 | 이번에 두 번 골랐음 | null] 을 돌려준다 */
 const checkDups = async shots => {
-  const out = [];
-  for (let i = 0; i < shots.length; i++) {
+  const out = new Array(shots.length).fill(null);
+  // 조회를 한 장씩 기다리면 장수만큼 느려진다 → 8개씩
+  await runPool(shots.map((_, i) => i), 8, async i => {
     const s = shots[i];
-    if (!s || !s.takenAt) {
-      out.push(null);
-      continue;
-    }
+    if (!s || !s.takenAt) return;
     const twice = shots.slice(0, i).some(p => p && p.takenAt && DD.looksSame(s, p));
-    out.push(twice ? "batch" : (await findUploadedDup(s.takenAt, s)) ? "uploaded" : null);
-  }
+    out[i] = twice ? "batch" : (await findUploadedDup(s.takenAt, s)) ? "uploaded" : null;
+  });
   return out;
 };
 
@@ -5932,7 +6230,7 @@ const LegacyUploadModal = ({
   }, [files]);
   const pick = async e => {
     const all = Array.from(e.target.files || []);
-    const list = all.slice(0, MAX_ALBUM_FILES); // 한 번에 50장 (예전엔 5장)
+    const list = all.slice(0, MAX_ALBUM_FILES); // 한 번에 MAX_ALBUM_FILES 장
     if (!list.length) return;
     if (all.length > list.length) toast(`한 번에 ${MAX_ALBUM_FILES}장까지예요. 앞의 ${MAX_ALBUM_FILES}장만 골랐어요.`, "info");
     const token = ++selection.current;
@@ -6291,26 +6589,40 @@ const readVideoMeta = file => new Promise(resolve => {
       frame
     });
   };
-  const timer = setTimeout(() => finish(null), 10000);
+  let timer = setTimeout(() => finish(null), 10000);
   v.addEventListener("loadedmetadata", () => {
     duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : null;
     width = v.videoWidth || null;
     height = v.videoHeight || null;
-    v.addEventListener("seeked", async () => {
+    /* 길이는 읽었다. 첫 장면은 4초만 더 기다린다 — 아이폰은 여기서 끝내 안 주는 일이 잦아
+       영상 하나에 10초씩 멈췄다. 못 만들면 데스크탑이 대신 만든다 (uploadVideoFile). */
+    clearTimeout(timer);
+    timer = setTimeout(() => finish(null), 4000);
+    let shot = false;
+    const shoot = async () => {
+      if (shot || done || !v.videoWidth || v.readyState < 2) return; // 아직 그릴 화면이 없다
+      shot = true;
       const preview = await grabFrame(v, PREVIEW_PX, 0.85);
       const thumb = preview ? await grabFrame(v, 400, 0.8) : null;
+      try {
+        v.pause();
+      } catch (e) {/* 무시 */}
       finish(preview ? {
         preview,
         thumb
       } : null);
-    }, {
-      once: true
-    });
+    };
+    for (const ev of ["seeked", "loadeddata", "timeupdate"]) v.addEventListener(ev, shoot);
     try {
       v.currentTime = Math.min(0.1, duration ? duration / 2 : 0.1);
     } catch (e) {
       finish(null);
     }
+    /* 아이폰 사파리는 재생을 시작해야 화면을 읽어 온다 (소리 없이·playsInline 이라 허용된다) */
+    try {
+      const pr = v.play();
+      if (pr && pr.catch) pr.catch(() => {});
+    } catch (e) {/* 무시 */}
   }, {
     once: true
   });
@@ -6355,6 +6667,15 @@ const uploadVideoFile = async (file, frame, onStep, desk = null) => {
   let previewPath = null,
     thumbPath = null;
   if (onStep) onStep(70);
+  if (onDesk && !(frame && frame.preview)) {
+    /* 폰이 첫 장면을 못 만들었다 → 방금 원본을 받은 데스크탑이 만들어 준다 (없으면 썸네일 없이) */
+    const pv = await desk.client.frame(key, "p");
+    if (pv) frame = {
+      ...(frame || {}),
+      preview: pv,
+      thumb: await desk.client.frame(key, "t")
+    };
+  }
   if (frame && frame.preview) {
     const p = `${base}_p.jpg`;
     if (!(await sb.storage.from(BUCKET).upload(p, frame.preview, {
@@ -6464,32 +6785,31 @@ const AlbumUploadModal = ({
   const selection = useRef(0);
   const inputRef = useRef();
   const camRef = useRef();
-  const urlsRef = useRef([]);
-  const dropUrls = () => {
-    urlsRef.current.forEach(u => {
-      try {
-        URL.revokeObjectURL(u);
-      } catch (e) {}
-    });
-    urlsRef.current = [];
-  };
-  useEffect(() => () => dropUrls(), []);
+  const [readCount, setReadCount] = useState({
+    done: 0,
+    total: 0
+  });
   const patch = (id, o) => setItems(arr => arr.map(it => it.id === id ? {
     ...it,
     ...o
   } : it));
   const intake = async list => {
     const token = ++selection.current;
-    dropUrls();
     setReading(true);
-    const out = [];
-    for (const file of list.slice(0, MAX_ALBUM_FILES)) {
+    const picked = list.slice(0, MAX_ALBUM_FILES);
+    const out = new Array(picked.length);
+    let done = 0;
+    setReadCount({
+      done: 0,
+      total: picked.length
+    });
+    await runPool(picked.map((_, i) => i), 4, async index => {
+      const file = picked[index];
       const kind = AL.mediaKindOf(file);
       const it = {
         id: AL.newMediaId(),
         file,
         kind,
-        preview: null,
         frame: null,
         dur: null,
         gps: null,
@@ -6499,11 +6819,6 @@ const AlbumUploadModal = ({
         takenAt: toLocalInput(file.lastModified ? new Date(file.lastModified) : new Date())
       };
       if (kind === "image") {
-        try {
-          const u = URL.createObjectURL(file);
-          urlsRef.current.push(u);
-          it.preview = u;
-        } catch (e) {/* 미리보기 없이 */}
         const m = await readPhotoMeta(file);
         if (m.takenAt) it.takenAt = toLocalInput(m.takenAt);
         it.gps = m.gps || null;
@@ -6520,11 +6835,6 @@ const AlbumUploadModal = ({
             width: m.width,
             height: m.height
           };
-          try {
-            const u = URL.createObjectURL(m.frame.thumb || m.frame.preview);
-            urlsRef.current.push(u);
-            it.preview = u;
-          } catch (e) {}
         }
       }
       it.err = AL.checkMediaLimits({
@@ -6532,8 +6842,13 @@ const AlbumUploadModal = ({
         bytes: file.size || 0,
         durationSec: it.dur
       });
-      out.push(it);
-    }
+      out[index] = it;
+      done++;
+      if (selection.current === token) setReadCount({
+        done,
+        total: picked.length
+      });
+    });
     // 같은 사진 두 번 막기 — 이미 올렸거나 이번에 두 번 고른 사진은 기본으로 건너뛴다
     const d = await checkDups(out.map(x => x.err ? null : x.shot || null));
     out.forEach((x, i) => {
@@ -6636,7 +6951,7 @@ const AlbumUploadModal = ({
     let ok = 0,
       fail = 0,
       fellBack = null;
-    for (const it of todo) {
+    await runPool(todo, 3, async it => {
       patch(it.id, {
         status: "up",
         pct: 5,
@@ -6657,7 +6972,7 @@ const AlbumUploadModal = ({
         });
         fail++;
       }
-    }
+    });
     locked.current = false;
     setBusy(false);
     if (fellBack) toast(`데스크탑에 못 올려 Supabase 에 원본을 저장했어요 (${fellBack})`, "error");
@@ -6717,34 +7032,37 @@ const AlbumUploadModal = ({
   }, "\uD55C \uBC88\uC5D0 ", MAX_ALBUM_FILES, "\uAC1C \xB7 \uC0AC\uC9C4 20MB \xB7 \uC601\uC0C1(mp4\xB7mov) 100MB\xB71\uBD84\uAE4C\uC9C0"), reading && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400 text-center",
     role: "status"
-  }, "\uD30C\uC77C\uC744 \uC77D\uB294 \uC911\u2026"), items.length > 0 && /*#__PURE__*/React.createElement("ul", {
-    className: "upload-items space-y-2"
+  }, "\uD30C\uC77C\uC744 \uC77D\uB294 \uC911\u2026 ", readCount.done, "/", readCount.total), items.some(it => it.dup && it.status !== "done") && /*#__PURE__*/React.createElement("div", {
+    className: "upload-dup-summary flex items-center justify-between gap-2 rounded-xl bg-amber-50 dark:bg-amber-900/20 p-2 text-[12px] text-amber-800 dark:text-amber-200"
+  }, /*#__PURE__*/React.createElement("span", null, items.length, "\uAC1C \uC911 ", items.filter(it => it.dup && !it.force && it.status !== "done").length, "\uAC1C\uB294 \uC774\uBBF8 \uC788\uC5B4\uC11C \uAC74\uB108\uB6F0\uC5B4\uC694"), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    className: "px-3 min-h-[44px] shrink-0 rounded-lg border border-amber-300 dark:border-amber-700",
+    onClick: () => setItems(arr => arr.map(it => it.dup ? {
+      ...it,
+      force: true
+    } : it))
+  }, "\uC804\uBD80 \uC62C\uB9AC\uAE30")), items.length > 0 && /*#__PURE__*/React.createElement("ul", {
+    className: "upload-items space-y-1"
   }, items.map((it, i) => {
     const when = it.takenAt ? fromLocalInput(it.takenAt) : null;
     const age = when ? ageTag(baby, when) : "";
     return /*#__PURE__*/React.createElement("li", {
       key: it.id,
-      className: `upload-item flex gap-3 rounded-xl border p-2 ${it.err || it.status === "fail" ? "border-rose-200 bg-rose-50/60 dark:bg-rose-900/20" : "border-slate-100 dark:border-slate-700"}`,
+      className: `upload-item rounded-lg border px-2 py-1 ${it.err || it.status === "fail" ? "border-rose-200 bg-rose-50/60 dark:bg-rose-900/20" : "border-slate-100 dark:border-slate-700"}`,
       "data-status": it.err ? "rejected" : it.status,
       "aria-label": `${i + 1}번째 ${it.kind === "video" ? "영상" : "사진"}`
     }, /*#__PURE__*/React.createElement("div", {
-      className: "relative w-20 h-20 shrink-0 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700"
-    }, it.preview ? /*#__PURE__*/React.createElement("img", {
-      src: it.preview,
-      alt: `선택한 ${it.kind === "video" ? "영상" : "사진"} ${i + 1}`,
-      className: "w-full h-full object-cover"
-    }) : /*#__PURE__*/React.createElement("span", {
-      className: "absolute inset-0 flex items-center justify-center text-2xl",
+      className: "flex items-center gap-2"
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "w-7 shrink-0 text-right text-sm font-bold text-slate-400"
+    }, i + 1), it.kind === "video" && /*#__PURE__*/React.createElement("span", {
+      className: "shrink-0",
       "aria-hidden": "true"
-    }, it.kind === "video" ? "🎬" : "🖼️"), it.kind === "video" && /*#__PURE__*/React.createElement("span", {
-      className: "absolute bottom-0.5 right-0.5 text-[12px] bg-black/60 text-white rounded-full px-1"
-    }, "\u25B6 ", AL.fmtDuration(it.dur))), /*#__PURE__*/React.createElement("div", {
-      className: "flex-1 min-w-0 space-y-1"
-    }, it.err ? /*#__PURE__*/React.createElement("p", {
-      className: "text-[12px] text-rose-600 dark:text-rose-300",
+    }, "\uD83C\uDFAC"), it.err ? /*#__PURE__*/React.createElement("p", {
+      className: "flex-1 min-w-0 text-[12px] text-rose-600 dark:text-rose-300",
       role: "alert"
-    }, it.err) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("input", {
-      className: inputCls + " py-2 text-sm",
+    }, it.err) : /*#__PURE__*/React.createElement("input", {
+      className: inputCls + " flex-1 min-w-0 !py-1 !px-2 !text-[13px]",
       type: "datetime-local",
       value: it.takenAt,
       onChange: e => patch(it.id, {
@@ -6752,10 +7070,30 @@ const AlbumUploadModal = ({
       }),
       "aria-label": `${i + 1}번째 촬영 시각`,
       disabled: it.status === "done"
-    }), /*#__PURE__*/React.createElement("p", {
-      className: "text-[12px] text-violet-500 font-medium"
-    }, age ? `👶 ${age}` : " "), it.dup && it.status !== "done" && /*#__PURE__*/React.createElement("div", {
-      className: "photo-dup flex items-center gap-2 text-[12px] text-rose-600 dark:text-rose-300"
+    }), age && !it.err && /*#__PURE__*/React.createElement("span", {
+      className: "shrink-0 text-[12px] text-violet-500 font-medium"
+    }, "\uD83D\uDC76 ", age), it.status !== "done" && it.status !== "up" && /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      onClick: () => setItems(arr => arr.filter(x => x.id !== it.id)),
+      "aria-label": `${i + 1}번째 빼기`,
+      className: "w-11 h-11 shrink-0 flex items-center justify-center text-lg text-slate-400"
+    }, "\xD7")), !it.err && (it.kind === "video" || it.status === "up" || it.status === "done" || it.status === "fail" || it.dup) && /*#__PURE__*/React.createElement("div", {
+      className: "pl-9 flex flex-wrap items-center gap-x-2 text-[12px]"
+    }, it.kind === "video" && /*#__PURE__*/React.createElement("span", {
+      className: "text-slate-400"
+    }, "\u25B6 ", AL.fmtDuration(it.dur)), it.status === "up" && /*#__PURE__*/React.createElement("span", {
+      className: "text-teal-600 dark:text-teal-400",
+      role: "progressbar",
+      "aria-valuenow": it.pct,
+      "aria-valuemin": "0",
+      "aria-valuemax": "100",
+      "aria-label": `${i + 1}번째 올리는 중`
+    }, "\u2B06\uFE0F \uC62C\uB9AC\uB294 \uC911 ", it.pct, "%"), it.status === "done" && /*#__PURE__*/React.createElement("span", {
+      className: "text-teal-600 dark:text-teal-400"
+    }, "\u2705 \uC62C\uB9BC"), it.status === "fail" && /*#__PURE__*/React.createElement("span", {
+      className: "text-rose-600 dark:text-rose-300"
+    }, "\u26A0\uFE0F \uC2E4\uD328 \xB7 ", it.failMsg), it.dup && it.status !== "done" && /*#__PURE__*/React.createElement("span", {
+      className: "photo-dup flex items-center gap-2 text-rose-600 dark:text-rose-300"
     }, /*#__PURE__*/React.createElement("span", null, "\uD83D\uDD01 ", it.dup === "batch" ? "위에서 이미 고른 사진" : "이미 올린 사진 같아요", " \u2192 ", it.force ? "그래도 올려요" : "건너뛰어요"), /*#__PURE__*/React.createElement("button", {
       type: "button",
       "aria-pressed": !!it.force,
@@ -6763,28 +7101,7 @@ const AlbumUploadModal = ({
         force: !it.force
       }),
       className: "px-2 min-h-[44px] rounded-lg border border-rose-200 dark:border-rose-700"
-    }, it.force ? "건너뛰기" : "그래도 올리기"))), it.status === "up" && /*#__PURE__*/React.createElement("div", {
-      className: "h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"
-    }, /*#__PURE__*/React.createElement("div", {
-      className: "h-full bg-teal-500 transition-all",
-      style: {
-        width: `${it.pct}%`
-      },
-      role: "progressbar",
-      "aria-valuenow": it.pct,
-      "aria-valuemin": "0",
-      "aria-valuemax": "100",
-      "aria-label": `${i + 1}번째 올리는 중`
-    })), it.status === "done" && /*#__PURE__*/React.createElement("p", {
-      className: "text-[12px] text-teal-600 dark:text-teal-400"
-    }, "\u2705 \uC62C\uB9BC"), it.status === "fail" && /*#__PURE__*/React.createElement("p", {
-      className: "text-[12px] text-rose-600 dark:text-rose-300"
-    }, "\u26A0\uFE0F \uC2E4\uD328 \xB7 ", it.failMsg)), it.status !== "done" && it.status !== "up" && /*#__PURE__*/React.createElement("button", {
-      type: "button",
-      onClick: () => setItems(arr => arr.filter(x => x.id !== it.id)),
-      "aria-label": `${i + 1}번째 빼기`,
-      className: "w-11 h-11 shrink-0 flex items-center justify-center text-lg text-slate-400"
-    }, "\xD7"));
+    }, it.force ? "건너뛰기" : "그래도 올리기"))));
   })), /*#__PURE__*/React.createElement(Field, {
     label: "\uD55C \uC904 \uBA54\uBAA8"
   }, /*#__PURE__*/React.createElement("input", {
@@ -7881,6 +8198,11 @@ const Slideshow = ({
     (async () => {
       try {
         if (isDeskPath(cur.storagePath)) {
+          const su = desk.client ? await desk.client.streamUrl(deskKey(cur.storagePath)) : null;
+          if (su) {
+            if (alive) setVsrc(su);
+            return;
+          }
           const {
             blob,
             original
@@ -8453,6 +8775,7 @@ const PhotoDetail = ({
      받아서 blob 주소로. 초대 가족은 첫 프레임 미리보기만 본다. */
   const [videoSrc, setVideoSrc] = useState(null);
   const [videoErr, setVideoErr] = useState(null);
+  const [noStream, setNoStream] = useState(null); // 바로 재생이 안 된 영상 id → 통째로 받아서 튼다
   const isVid = !!p && AL.isVideo(p);
   useEffect(() => {
     setVideoSrc(null);
@@ -8463,6 +8786,12 @@ const PhotoDetail = ({
     (async () => {
       try {
         if (isDeskPath(p.storagePath)) {
+          /* 데스크탑 영상 — 다 받을 때까지 기다리지 않게 10분짜리 주소로 바로 튼다 (옛 서버면 null) */
+          const su = deskForVideo.client && noStream !== p.id ? await deskForVideo.client.streamUrl(deskKey(p.storagePath)) : null;
+          if (su) {
+            if (alive) setVideoSrc(su);
+            return;
+          }
           const {
             blob,
             original
@@ -8487,7 +8816,7 @@ const PhotoDetail = ({
         } catch (e) {}
       }
     };
-  }, [p && p.id, isVid, parent, deskForVideo.client]);
+  }, [p && p.id, isVid, parent, deskForVideo.client, noStream]);
   // 훅은 모두 이른 return 위에 (사진이 지워져 p 가 사라져도 훅 순서가 같게)
   const baby = useBaby();
   const desk = useDesk();
@@ -8687,6 +9016,9 @@ const PhotoDetail = ({
     controls: true,
     playsInline: true,
     preload: "metadata",
+    onError: () => {
+      if (!String(videoSrc).startsWith("blob:") && isDeskPath(p.storagePath) && noStream !== p.id) setNoStream(p.id);
+    },
     className: "max-h-full max-w-full",
     "aria-label": p.caption || "영상"
   }) : p.url ? /*#__PURE__*/React.createElement("div", {
@@ -9610,7 +9942,7 @@ const UserStatusModal = ({
       setRecs(rs.docs.map(d => ({
         id: d.id,
         ...d.data()
-      })));
+      })).filter(r => !r.deleted_at));
       setPhotoN(ps.size);
     }).catch(() => setRecs([]));
   }, [open, u && u.uid]);
@@ -10292,7 +10624,7 @@ const StorageCards = () => {
       toast(`데스크탑에 연결할 수 없어요 (${h.error})`, "error");
       return;
     }
-    const ok = await confirm(`Supabase 에 있는 원본 ${movable.length}장을 데스크탑으로 옮길까요?\n\n한 장씩 복사하고, 데스크탑에 같은 크기로 저장된 것을 확인한 뒤에만 Supabase 쪽 원본을 지워요. 미리보기·썸네일은 그대로 둬서 갤러리는 바뀌지 않아요. 중간에 멈춰도 안전해요.`, {
+    const ok = await confirm(`Supabase 에 있는 원본 ${movable.length}장을 데스크탑으로 옮길까요?\n\n여러 장씩 복사하고, 데스크탑에 같은 크기로 저장된 것을 확인한 뒤에만 Supabase 쪽 원본을 지워요. 미리보기·썸네일은 그대로 둬서 갤러리는 바뀌지 않아요. 중간에 멈춰도 안전해요.`, {
       ok: "옮기기",
       variant: "lavender"
     });
@@ -10310,8 +10642,8 @@ const StorageCards = () => {
     setMig({
       ...st
     });
-    for (const p of list) {
-      if (stopRef.current) break;
+    await runPool(list, 4, async p => {
+      if (stopRef.current) return;
       try {
         const key = p.storagePath;
         const res = await fetchSigned(key);
@@ -10334,7 +10666,7 @@ const StorageCards = () => {
       setMig({
         ...st
       });
-    }
+    });
     st.running = false;
     setMig({
       ...st
@@ -10597,13 +10929,14 @@ const Settings = ({
     return snap.docs.map(d => ({
       id: d.id,
       ...d.data()
-    })).sort((a, b) => toDate(a.at) - toDate(b.at));
+    })).filter(r => !r.deleted_at).sort((a, b) => toDate(a.at) - toDate(b.at));
   };
   const detailOf = r => {
     switch (r.type) {
       case "feeding":
         return `${{
-          breast: "모유",
+          breast: "직수",
+          expressed: "모유",
           formula: "분유",
           mixed: "혼합"
         }[r.kind] || ""}${r.side ? "/" + {

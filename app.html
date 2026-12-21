@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=71"></script>
+  <script src="vendor/toto-core.js?v=77"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=71"></script>
+  <script src="vendor/toto-sql.js?v=77"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=71" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=77" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -519,7 +519,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v71";
+  const APP_VERSION = "v77";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1220,7 +1220,12 @@
             w.ok();
             const arr = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
             arr.sort((a, b) => (toDate(b.at) || 0) - (toDate(a.at) || 0)); // 최신순 클라이언트 정렬
-            setItems(arr);
+            /* 지운 기록(data.deleted_at — HA 카드/서버가 붙이는 표시)은 기본 배열에서 뺀다.
+               홈·통계·"마지막 수유 경과"가 전부 이 배열을 쓰므로 한 번에 맞는다.
+               기록 목록만 지운 행도 보여주려고 .all 에 전체를 달아 둔다(열거되지 않는 속성). */
+            const live = arr.filter((r) => !r.deleted_at);
+            Object.defineProperty(live, "all", { value: arr, enumerable: false });
+            setItems(live);
           },
           /* 빈 목록을 넣되 배너가 "불러오지 못함" 을 알린다 — 스피너가 영영
              돌지도, "없어요" 만 보이지도 않게 */
@@ -1576,10 +1581,12 @@
   /* 홈에서 수유·유축을 한 번에 적는 창.
      아기를 안고 한 손으로 누르는 상황이라 종류·쪽·양만 큰 버튼으로 고르고
      시각은 '지금' 으로 둔다. 시각을 고치거나 자세히 적으려면 기록 탭으로.
-     기본값은 직전 기록(종류·양)과, 모유면 지난번 반대쪽을 미리 골라 둔다. */
+     기본값은 직전 기록(종류·양)과, 직수면 지난번 반대쪽을 미리 골라 둔다. */
   const QUICK_ML = ["30", "60", "90", "120", "150", "180"];
   const QUICK_OZ = ["1", "2", "3", "4", "5", "6"];
   const QUICK_MIN = ["5", "10", "15", "20", "30"];
+  // 유축은 시작 시각으로 남긴다 — 끝내고 적으므로 걸린 분만큼 앞당긴다
+  const pumpStartAt = (min) => new Date(Date.now() - Math.min(1440, Math.max(0, min || 0)) * 60000);
   const QuickFeedModal = ({ open, onClose, mode = "feeding", recent }) => {
     const { user, profile } = useAuth();
     const toast = useToast();
@@ -1610,9 +1617,9 @@
         const amt = amount ? units.volToMl(amount) : null;
         const d = dur ? Number(dur) : null;
         if (isPump) {
-          await addRecordUndoable("pump", { side, amount: amt, durationMin: d, at: TS() }, user, profile, toast, `유축 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
+          await addRecordUndoable("pump", { side, amount: amt, durationMin: d, at: d ? pumpStartAt(d) : TS() }, user, profile, toast, `유축 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
         } else {
-          const label = { breast: "모유", formula: "분유", mixed: "혼합" }[kind] || "수유";
+          const label = { breast: "직수", expressed: "모유", formula: "분유", mixed: "혼합" }[kind] || "수유";
           await addRecordUndoable("feeding", { kind, side: kind === "breast" ? side : null, amount: amt, durationMin: d, at: TS() }, user, profile, toast, `${label} 수유 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
         }
         onClose();
@@ -1623,7 +1630,7 @@
         <div className="space-y-4">
           {!isPump && (
             <ChipGroup label="수유 종류" value={kind} onChange={setKind}
-              options={[{ value: "breast", label: "🤱 모유" }, { value: "formula", label: "🍼 분유" }, { value: "mixed", label: "🥛 혼합" }]} />
+              options={[{ value: "breast", label: "🤱 직수" }, { value: "expressed", label: "🍼 모유" }, { value: "formula", label: "🍼 분유" }, { value: "mixed", label: "🥛 혼합" }]} />
           )}
           {(isPump || kind === "breast") && (
             <ChipGroup label={isPump ? "유축 위치" : "수유 위치"} value={side} onChange={setSide}
@@ -1641,6 +1648,145 @@
           <Btn onClick={save} disabled={busy} className="w-full">{busy ? "저장 중..." : (isPump ? "유축 기록 저장" : "수유 기록 저장")}</Btn>
         </div>
       </Modal>
+    );
+  };
+
+  /* 통계·내려받기용 읽기. 서버가 한 번에 1000줄까지만 주므로 나눠 읽는다. */
+  const fetchReportRecords = async (types, since, until) => {
+    const all = [];
+    for (let from = 0; from < 20000; from += 1000) {
+      let q = sb.from("records").select("type,at,data").in("type", [...types]).gte("at", since);
+      if (until) q = q.lt("at", until);
+      const { data, error } = await q.order("at", { ascending: false }).range(from, from + 999);
+      if (error) throw error;
+      (data || []).forEach((r) => all.push({ ...(r.data || {}), type: r.type, at: r.at }));
+      if (!data || data.length < 1000) break;
+    }
+    return all;
+  };
+  const copyReport = async (text, toast) => {
+    try { await navigator.clipboard.writeText(text); toast("복사했어요. AI 대화창에 붙여 넣으세요.", "success"); }
+    catch (e) { toast("복사하지 못했어요. 파일로 받아 주세요.", "error"); }
+  };
+  const saveReport = async (text, name) => {
+    const file = new File([text], name, { type: "text/plain;charset=utf-8" });
+    /* 아이폰은 공유 창으로 넘겨야 '파일에 저장' 이나 ChatGPT 로 보낼 수 있다 */
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; }
+      catch (e) { if (e && e.name === "AbortError") return; }
+    }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  /* 🗂 고른 날짜의 전체 기록 받기. 먼저 불러온 뒤 복사·저장한다 —
+     아이폰은 누른 직후가 아니면 공유 창과 복사를 막는다. */
+  const LogDownload = () => {
+    const RP = window.TotoCore.Report;
+    const baby = useBaby();
+    const toast = useToast();
+    const [from, setFrom] = useState("");
+    const [to, setTo] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [log, setLog] = useState(null);
+
+    const load = async () => {
+      if (from && to && from > to) { toast("시작 날짜가 끝 날짜보다 늦어요.", "error"); return; }
+      setBusy(true); setLog(null);
+      try {
+        const since = new Date(`${from || "2000-01-01"}T00:00:00`);
+        let until = null;
+        if (to) { until = new Date(`${to}T00:00:00`); until.setDate(until.getDate() + 1); }
+        const recs = await fetchReportRecords(RP.LOG_TYPES, since.toISOString(), until && until.toISOString());
+        if (recs.length >= 20000) toast("기록이 너무 많아 최근 20,000건만 담았어요.", "error");
+        setLog(RP.dailyLog(recs, { from, to, birthDate: baby && baby.birthDate }));
+      } catch (e) { toast(errMsg(e), "error"); } finally { setBusy(false); }
+    };
+    const pick = (set) => (e) => { set(e.target.value); setLog(null); };
+
+    return (
+      <div className="log-download space-y-2">
+        <h4 className="text-sm font-bold text-slate-700 dark:text-slate-200">🗂 날짜별 전체 기록</h4>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-[12px] text-slate-400">시작 (비우면 처음부터)
+            <input type="date" className={inputCls} value={from} onChange={pick(setFrom)} aria-label="시작 날짜" />
+          </label>
+          <label className="text-[12px] text-slate-400">끝 (비우면 오늘까지)
+            <input type="date" className={inputCls} value={to} onChange={pick(setTo)} aria-label="끝 날짜" />
+          </label>
+        </div>
+        <Btn variant="ghost" onClick={load} disabled={busy} className="w-full text-sm py-2.5">{busy ? "불러오는 중…" : "기록 불러오기"}</Btn>
+        {log && (log.count === 0
+          ? <p className="text-sm text-slate-400">그 기간에는 기록이 없어요.</p>
+          : <>
+              <p className="text-sm text-teal-600 dark:text-teal-400" role="status">{log.days}일 · {log.count}건 준비됐어요.</p>
+              <div className="grid grid-cols-2 gap-2">
+                <Btn variant="ghost" onClick={() => copyReport(log.text, toast)} className="text-sm py-2.5">📋 전체 복사</Btn>
+                <Btn onClick={() => saveReport(log.text, `육아기록_날짜별_${ymd(new Date())}.txt`)} className="text-sm py-2.5">⬇️ 전체 받기</Btn>
+              </div>
+            </>)}
+      </div>
+    );
+  };
+
+  /* 📅 일·주·월 통계 + AI 에게 보여줄 요약 내려받기.
+     숫자만 담는다 (이름·메모·병원·약은 읽지도 않거나 버린다 — src/lib/report.ts). */
+  const PeriodReport = () => {
+    const RP = window.TotoCore.Report;
+    const baby = useBaby();
+    const toast = useToast();
+    const [period, setPeriod] = useState("day");
+    const [records, setRecords] = useState(null);
+    const [failed, setFailed] = useState("");
+
+    useEffect(() => {
+      let alive = true;
+      setRecords(null); setFailed("");
+      (async () => {
+        try {
+          const all = await fetchReportRecords(RP.REPORT_TYPES, RP.reportSince(period).toISOString());
+          if (alive) setRecords(all);
+        } catch (e) { if (alive) { setRecords([]); setFailed(errMsg(e)); } }
+      })();
+      return () => { alive = false; };
+    }, [period]);
+
+    const report = records && !failed ? RP.buildReport(records, period) : null;
+    const text = () => RP.reportToText(report, { birthDate: baby && baby.birthDate });
+    const copy = () => copyReport(text(), toast);
+    const save = () => saveReport(text(), `육아기록_${({ day: "일별", week: "주별", month: "월별" })[period]}_${ymd(new Date())}.txt`);
+
+    const many = period !== "day";
+    return (
+      <div className="period-report space-y-2">
+        <h4 className="text-sm font-bold text-slate-700 dark:text-slate-200">📅 기간별 통계</h4>
+        <ChipGroup label="묶는 단위" value={period} onChange={setPeriod}
+          options={[{ value: "day", label: "하루" }, { value: "week", label: "주간" }, { value: "month", label: "월간" }]} />
+        {!records ? <p className="text-sm text-slate-400">불러오는 중…</p>
+          : failed ? <p className="text-sm text-rose-500" role="alert">불러오지 못했어요. {failed}</p>
+          : !report.rows.length ? <p className="text-sm text-slate-400">이 기간에는 기록이 없어요.</p>
+          : (
+            <>
+              <div className="max-h-80 overflow-y-auto space-y-2">
+                {report.rows.map((r) => (
+                  <div key={r.label} className="period-row bg-slate-50 dark:bg-slate-700/40 rounded-xl p-3 text-sm text-slate-600 dark:text-slate-300 space-y-0.5">
+                    <p className="font-bold text-slate-700 dark:text-slate-100">{r.label}{many && <span className="font-normal text-slate-400"> · 기록 {r.recordedDays}일</span>}</p>
+                    <p>🍼 먹인 양 <b>{r.milkMl}mL</b> · 직수 {r.breast.n}회 {r.breast.min}분</p>
+                    <p>분유 {r.formula.n}회 {r.formula.ml}mL · 모유 {r.expressed.n}회 {r.expressed.ml}mL</p>
+                    <p>🤱 유축 {r.pump.n}회 {r.pump.ml}mL</p>
+                    <p>😴 잠 {RP.minutesText(r.sleep.min)} · 💧 소변 {r.diaper.pee} · 💩 대변 {r.diaper.poo}</p>
+                    {many && <p className="text-[12px] text-teal-600 dark:text-teal-400">하루 평균 {RP.perDay(r.milkMl, r)}mL · 유축 {RP.perDay(r.pump.ml, r)}mL · 소변 {RP.perDay(r.diaper.pee, r)} · 대변 {RP.perDay(r.diaper.poo, r)}</p>}
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <Btn variant="ghost" onClick={copy} className="text-sm py-2.5">📋 AI용 복사</Btn>
+                <Btn onClick={save} className="text-sm py-2.5">⬇️ 파일로 받기</Btn>
+              </div>
+              <p className="text-[12px] text-slate-400">숫자만 담아요. 이름·메모·병원·약 기록은 빠져요.</p>
+            </>
+          )}
+      </div>
     );
   };
 
@@ -1668,6 +1814,8 @@
     return (
       <Modal open={open} onClose={onClose} title="📊 상세 통계">
         <div className="space-y-5">
+          <PeriodReport />
+          <LogDownload />
           {/* 리포트 */}
           <div>
             <h4 className="text-sm font-bold text-slate-700 dark:text-slate-200 mb-2">하루 평균 (주간 / 월간)</h4>
@@ -2143,7 +2291,7 @@
           const td = [...tF, ...tD, ...(pumps || []).filter((r) => isSameDay(r.at, today)), ...(solids || []).filter((r) => isSameDay(r.at, today)), ...(meds || []).filter((r) => isSameDay(r.at, today)), ...tS]
             .sort((a, b) => toDate(b.at) - toDate(a.at)).slice(0, 20);
           const line = (r) => {
-            if (r.type === "feeding") return `${({ breast: "모유", formula: "분유", mixed: "혼합" })[r.kind] || "수유"}${r.amount ? ` ${units.fmtVol(r.amount)}` : ""}`;
+            if (r.type === "feeding") return `${({ breast: "직수", expressed: "모유", formula: "분유", mixed: "혼합" })[r.kind] || "수유"}${r.amount ? ` ${units.fmtVol(r.amount)}` : ""}`;
             if (r.type === "diaper") return ({ pee: "소변", poo: "대변", both: "소변+대변" })[r.diaperType] || "기저귀";
             if (r.type === "sleep") return `수면 ${r.durationMin ? hm(Math.min(1440, r.durationMin)) : ""}`;
             if (r.type === "pump") return `유축${r.amount ? ` ${units.fmtVol(r.amount)}` : ""}`;
@@ -2284,9 +2432,9 @@
     const lastDate = last && toDate(last.at);
     const elapsedMin = lastDate ? Math.floor((now - lastDate) / 60000) : null;
     const overdue = elapsedMin != null && elapsedMin > 180;
-    const kindLabel = { breast: "모유", formula: "분유", mixed: "혼합" };
+    const kindLabel = { breast: "직수", expressed: "모유", formula: "분유", mixed: "혼합" };
 
-    // 좌/우 자동 추천: 지난 모유 수유 반대쪽 (모유 첫 선택 시)
+    // 좌/우 자동 추천: 지난 직수 반대쪽 (직수 첫 선택 시)
     const lastBreast = items && items.find((r) => r.kind === "breast" && r.side);
     const suggestSide = lastBreast ? (lastBreast.side === "left" ? "right" : lastBreast.side === "right" ? "left" : "left") : null;
     useEffect(() => { if (kind === "breast" && suggestSide) setSide(suggestSide); }, [kind, suggestSide]);
@@ -2319,7 +2467,7 @@
 
         <Card className="p-4 space-y-4">
           <ChipGroup label="수유 종류" value={kind} onChange={setKind}
-            options={[{ value: "breast", label: "🤱 모유" }, { value: "formula", label: "🍼 분유" }, { value: "mixed", label: "🥛 혼합" }]} />
+            options={[{ value: "breast", label: "🤱 직수" }, { value: "expressed", label: "🍼 모유" }, { value: "formula", label: "🍼 분유" }, { value: "mixed", label: "🥛 혼합" }]} />
           {kind === "breast" && (
             <div>
               <ChipGroup label="수유 위치" value={side} onChange={setSide}
@@ -3008,13 +3156,16 @@
     const [amount, setAmount] = useState("");
     const [dur, setDur] = useState("");
     const [at, setAt] = useState(toLocalInput(new Date()));
+    const [picked, setPicked] = useState(false); // 시각을 직접 골랐는지
     const [busy, setBusy] = useState(false);
     const last = items && items[0];
     const save = async () => {
       setBusy(true);
       try {
-        await addRecord("pump", { side, amount: amount ? units.volToMl(amount) : null, durationMin: dur ? Number(dur) : null, at: fromLocalInput(at) }, user, profile);
-        setAmount(""); setDur(""); setAt(toLocalInput(new Date())); toast("유축 기록을 추가했어요.", "success");
+        const d = dur ? Number(dur) : null;
+        const isNow = !picked || Math.abs(Date.now() - fromLocalInput(at).getTime()) < 2 * 60000;
+        await addRecord("pump", { side, amount: amount ? units.volToMl(amount) : null, durationMin: d, at: isNow ? pumpStartAt(d) : fromLocalInput(at) }, user, profile);
+        setAmount(""); setDur(""); setAt(toLocalInput(new Date())); setPicked(false); toast("유축 기록을 추가했어요.", "success");
       } catch (e) { toast(errMsg(e), "error"); } finally { setBusy(false); }
     };
     const sideL = { left: "왼쪽", right: "오른쪽", both: "양쪽" };
@@ -3026,7 +3177,8 @@
             <Field label={`유축량 (${units.volLabel})`}><input className={inputCls} type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={units.vol === "oz" ? "3" : "80"} /></Field>
             <Field label="시간 (분)"><input className={inputCls} type="number" inputMode="numeric" value={dur} onChange={(e) => setDur(e.target.value)} placeholder="15" /></Field>
           </div>
-          <DateTimeField value={at} onChange={setAt} />
+          <DateTimeField value={at} onChange={(v) => { setAt(v); setPicked(true); }} label="시작 시각" />
+          <p className="text-xs text-slate-500 dark:text-slate-400">지금 저장하면 적은 시간(분)만큼 앞당겨 시작 시각으로 남겨요.</p>
           <Btn onClick={save} disabled={busy} className="w-full">{busy ? "저장 중..." : "유축 기록 저장"}</Btn>
         </Card>
         <RecordList items={items} render={(r) => (<>🤱 {sideL[r.side] || ""}{r.amount ? ` · ${units.fmtVol(r.amount)}` : ""}{r.durationMin ? ` · ${r.durationMin}분` : ""}</>)} />
@@ -3400,7 +3552,7 @@
       case "feeding": return (
         <>
           <ChipGroup label="수유 종류" value={e.kind} onChange={(v) => upd({ ...e, kind: v })}
-            options={[{ value: "breast", label: "🤱 모유" }, { value: "formula", label: "🍼 분유" }, { value: "mixed", label: "🥛 혼합" }]} />
+            options={[{ value: "breast", label: "🤱 직수" }, { value: "expressed", label: "🍼 모유" }, { value: "formula", label: "🍼 분유" }, { value: "mixed", label: "🥛 혼합" }]} />
           {e.kind === "breast" && <ChipGroup label="위치" value={e.side || "left"} onChange={(v) => upd({ ...e, side: v })}
             options={[{ value: "left", label: "왼쪽" }, { value: "right", label: "오른쪽" }, { value: "both", label: "양쪽" }]} />}
           <div className="grid grid-cols-2 gap-3">
@@ -3467,8 +3619,13 @@
     const confirm = useConfirm();
     const [editing, setEditing] = useState(null); // 수정 중인 기록(복사본)
     if (!items) return <Spinner />;
-    if (items.length === 0) return <Card className="p-6 text-center text-sm text-slate-400">아직 기록이 없어요.</Card>;
+    const rows = items.all || items; // .all = 지운 기록 포함(useRecords 가 달아 줌)
+    if (rows.length === 0) return <Card className="p-6 text-center text-sm text-slate-400">아직 기록이 없어요.</Card>;
 
+    const restore = async (id) => {
+      try { await COL.records().doc(id).update({ deleted_at: null }); toast("기록을 되살렸어요.", "success"); }
+      catch (e) { toast(errMsg(e), "error"); }
+    };
     const saveEdit = async () => {
       try { await COL.records().doc(editing.id).update(buildEditUpdate(editing)); toast("기록을 수정했어요.", "success"); setEditing(null); }
       catch (e) { toast(errMsg(e), "error"); }
@@ -3477,8 +3634,23 @@
     return (
       <Card className="p-2">
         <ul className="divide-y divide-slate-100 dark:divide-slate-700">
-          {items.slice(0, 50).map((r) => {
+          {rows.slice(0, 50).map((r) => {
             const mine = isAdmin || r.createdBy === user.uid;
+            if (r.deleted_at) return (
+              <li key={r.id} className="flex items-center gap-2 px-2 py-3" style={{ opacity: 0.6 }} data-deleted="1">
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm text-slate-500 dark:text-slate-400 truncate line-through">{render(r)}</p>
+                  <p className="text-[12px] text-slate-400">
+                    <span className="inline-block rounded-full bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-300 px-2 py-0.5 mr-1">삭제됨</span>
+                    {fmtDateTime(r.at)} · {r.creatorName}
+                  </p>
+                </div>
+                {mine && (
+                  <button onClick={() => restore(r.id)} aria-label="기록 복구"
+                    className="min-h-[44px] text-sm text-teal-600 dark:text-teal-300 px-3 rounded-lg border border-teal-200 dark:border-teal-800">↩ 복구</button>
+                )}
+              </li>
+            );
             return (
               <li key={r.id} className="flex items-center gap-2 px-2 py-3">
                 <div className="flex-1 min-w-0">
@@ -3634,8 +3806,15 @@
      17. 이미지 압축 → base64 데이터URL (Firestore 무료 저장용) — 시니어 검토 #5
         Firestore 문서 1MB 한도 안에 들어가도록 화질/크기를 점진 축소
      ======================================================================== */
-  // 한 번에 고를 수 있는 사진·영상 수 (예전 5장·10개 → 일괄 등록용으로 50)
-  const MAX_ALBUM_FILES = 50;
+  // 한 번에 고를 수 있는 사진·영상 수 (예전 5장·10개 → 50 → 일괄 등록용으로 200)
+  const MAX_ALBUM_FILES = 200;
+  /* 여러 개를 limit 개씩 동시에 처리한다 (한 장씩 하면 회선이 놀아서 느리다) */
+  const runPool = async (list, limit, fn) => {
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(limit, list.length) }, async () => {
+      while (next < list.length) await fn(list[next++]);
+    }));
+  };
   const MAX_PHOTO_BYTES = 900 * 1024; // base64 길이 상한 (1MB 한도 대비 여유)
   const compressToDataURL = (file) =>
     new Promise((resolve, reject) => {
@@ -3838,13 +4017,14 @@
   };
   /* 사진 묶음을 살펴 [이미 올렸음 | 이번에 두 번 골랐음 | null] 을 돌려준다 */
   const checkDups = async (shots) => {
-    const out = [];
-    for (let i = 0; i < shots.length; i++) {
+    const out = new Array(shots.length).fill(null);
+    // 조회를 한 장씩 기다리면 장수만큼 느려진다 → 8개씩
+    await runPool(shots.map((_, i) => i), 8, async (i) => {
       const s = shots[i];
-      if (!s || !s.takenAt) { out.push(null); continue; }
+      if (!s || !s.takenAt) return;
       const twice = shots.slice(0, i).some((p) => p && p.takenAt && DD.looksSame(s, p));
-      out.push(twice ? "batch" : (await findUploadedDup(s.takenAt, s)) ? "uploaded" : null);
-    }
+      out[i] = twice ? "batch" : (await findUploadedDup(s.takenAt, s)) ? "uploaded" : null;
+    });
     return out;
   };
 
@@ -3903,7 +4083,7 @@
 
     const pick = async (e) => {
       const all = Array.from(e.target.files || []);
-      const list = all.slice(0, MAX_ALBUM_FILES);   // 한 번에 50장 (예전엔 5장)
+      const list = all.slice(0, MAX_ALBUM_FILES);   // 한 번에 MAX_ALBUM_FILES 장
       if (!list.length) return;
       if (all.length > list.length) toast(`한 번에 ${MAX_ALBUM_FILES}장까지예요. 앞의 ${MAX_ALBUM_FILES}장만 골랐어요.`, "info");
       const token = ++selection.current;
@@ -4131,16 +4311,26 @@
       try { URL.revokeObjectURL(url); } catch (e) { /* 무시 */ }
       resolve({ duration, width, height, frame });
     };
-    const timer = setTimeout(() => finish(null), 10000);
+    let timer = setTimeout(() => finish(null), 10000);
     v.addEventListener("loadedmetadata", () => {
       duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : null;
       width = v.videoWidth || null; height = v.videoHeight || null;
-      v.addEventListener("seeked", async () => {
+      /* 길이는 읽었다. 첫 장면은 4초만 더 기다린다 — 아이폰은 여기서 끝내 안 주는 일이 잦아
+         영상 하나에 10초씩 멈췄다. 못 만들면 데스크탑이 대신 만든다 (uploadVideoFile). */
+      clearTimeout(timer); timer = setTimeout(() => finish(null), 4000);
+      let shot = false;
+      const shoot = async () => {
+        if (shot || done || !v.videoWidth || v.readyState < 2) return;   // 아직 그릴 화면이 없다
+        shot = true;
         const preview = await grabFrame(v, PREVIEW_PX, 0.85);
         const thumb = preview ? await grabFrame(v, 400, 0.8) : null;
+        try { v.pause(); } catch (e) { /* 무시 */ }
         finish(preview ? { preview, thumb } : null);
-      }, { once: true });
+      };
+      for (const ev of ["seeked", "loadeddata", "timeupdate"]) v.addEventListener(ev, shoot);
       try { v.currentTime = Math.min(0.1, duration ? duration / 2 : 0.1); } catch (e) { finish(null); }
+      /* 아이폰 사파리는 재생을 시작해야 화면을 읽어 온다 (소리 없이·playsInline 이라 허용된다) */
+      try { const pr = v.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) { /* 무시 */ }
     }, { once: true });
     v.addEventListener("error", () => finish(null), { once: true });
     v.src = url;
@@ -4172,6 +4362,11 @@
     }
     let previewPath = null, thumbPath = null;
     if (onStep) onStep(70);
+    if (onDesk && !(frame && frame.preview)) {
+      /* 폰이 첫 장면을 못 만들었다 → 방금 원본을 받은 데스크탑이 만들어 준다 (없으면 썸네일 없이) */
+      const pv = await desk.client.frame(key, "p");
+      if (pv) frame = { ...(frame || {}), preview: pv, thumb: await desk.client.frame(key, "t") };
+    }
     if (frame && frame.preview) {
       const p = `${base}_p.jpg`;
       if (!(await sb.storage.from(BUCKET).upload(p, frame.preview, { contentType: "image/jpeg" })).error) previewPath = p;
@@ -4241,24 +4436,23 @@
     const selection = useRef(0);
     const inputRef = useRef();
     const camRef = useRef();
-    const urlsRef = useRef([]);
-
-    const dropUrls = () => { urlsRef.current.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) {} }); urlsRef.current = []; };
-    useEffect(() => () => dropUrls(), []);
+    const [readCount, setReadCount] = useState({ done: 0, total: 0 });
 
     const patch = (id, o) => setItems((arr) => arr.map((it) => (it.id === id ? { ...it, ...o } : it)));
 
     const intake = async (list) => {
       const token = ++selection.current;
-      dropUrls();
       setReading(true);
-      const out = [];
-      for (const file of list.slice(0, MAX_ALBUM_FILES)) {
+      const picked = list.slice(0, MAX_ALBUM_FILES);
+      const out = new Array(picked.length);
+      let done = 0;
+      setReadCount({ done: 0, total: picked.length });
+      await runPool(picked.map((_, i) => i), 4, async (index) => {
+        const file = picked[index];
         const kind = AL.mediaKindOf(file);
-        const it = { id: AL.newMediaId(), file, kind, preview: null, frame: null, dur: null, gps: null, status: "ready", pct: 0, failMsg: null,
+        const it = { id: AL.newMediaId(), file, kind, frame: null, dur: null, gps: null, status: "ready", pct: 0, failMsg: null,
           takenAt: toLocalInput(file.lastModified ? new Date(file.lastModified) : new Date()) };
         if (kind === "image") {
-          try { const u = URL.createObjectURL(file); urlsRef.current.push(u); it.preview = u; } catch (e) { /* 미리보기 없이 */ }
           const m = await readPhotoMeta(file);
           if (m.takenAt) it.takenAt = toLocalInput(m.takenAt);
           it.gps = m.gps || null;
@@ -4268,12 +4462,13 @@
           it.dur = m.duration;
           if (m.frame) {
             it.frame = { ...m.frame, width: m.width, height: m.height };
-            try { const u = URL.createObjectURL(m.frame.thumb || m.frame.preview); urlsRef.current.push(u); it.preview = u; } catch (e) {}
           }
         }
         it.err = AL.checkMediaLimits({ kind, bytes: file.size || 0, durationSec: it.dur });
-        out.push(it);
-      }
+        out[index] = it;
+        done++;
+        if (selection.current === token) setReadCount({ done, total: picked.length });
+      });
       // 같은 사진 두 번 막기 — 이미 올렸거나 이번에 두 번 고른 사진은 기본으로 건너뛴다
       const d = await checkDups(out.map((x) => (x.err ? null : x.shot || null)));
       out.forEach((x, i) => { x.dup = d[i]; x.force = false; });
@@ -4338,7 +4533,7 @@
       if (locked.current) return;
       locked.current = true; setBusy(true);
       let ok = 0, fail = 0, fellBack = null;
-      for (const it of todo) {
+      await runPool(todo, 3, async (it) => {
         patch(it.id, { status: "up", pct: 5, failMsg: null });
         try {
           const fb = await uploadOne(it);
@@ -4347,7 +4542,7 @@
         } catch (e) {
           patch(it.id, { status: "fail", failMsg: errMsg(e) }); fail++;
         }
-      }
+      });
       locked.current = false; setBusy(false);
       if (fellBack) toast(`데스크탑에 못 올려 Supabase 에 원본을 저장했어요 (${fellBack})`, "error");
       if (!fail) { toast(`${ok}개 올렸어요!` + (asViewer ? " 관리자가 승인하면 가족에게 보여요." : "") + (skipped ? ` (같은 사진 ${skipped}장은 건너뜀)` : ""), "success"); onClose(); }
@@ -4375,49 +4570,53 @@
             </button>
           </div>
           <p className="text-[12px] text-slate-400 text-center">한 번에 {MAX_ALBUM_FILES}개 · 사진 20MB · 영상(mp4·mov) 100MB·1분까지</p>
-          {reading && <p className="text-[12px] text-slate-400 text-center" role="status">파일을 읽는 중…</p>}
+          {reading && <p className="text-[12px] text-slate-400 text-center" role="status">파일을 읽는 중… {readCount.done}/{readCount.total}</p>}
+
+          {items.some((it) => it.dup && it.status !== "done") && (
+            <div className="upload-dup-summary flex items-center justify-between gap-2 rounded-xl bg-amber-50 dark:bg-amber-900/20 p-2 text-[12px] text-amber-800 dark:text-amber-200">
+              <span>{items.length}개 중 {items.filter((it) => it.dup && !it.force && it.status !== "done").length}개는 이미 있어서 건너뛰어요</span>
+              <button type="button" className="px-3 min-h-[44px] shrink-0 rounded-lg border border-amber-300 dark:border-amber-700"
+                onClick={() => setItems((arr) => arr.map((it) => (it.dup ? { ...it, force: true } : it)))}>전부 올리기</button>
+            </div>
+          )}
 
           {items.length > 0 && (
-            <ul className="upload-items space-y-2">
+            <ul className="upload-items space-y-1">
               {items.map((it, i) => {
                 const when = it.takenAt ? fromLocalInput(it.takenAt) : null;
                 const age = when ? ageTag(baby, when) : "";
                 return (
-                  <li key={it.id} className={`upload-item flex gap-3 rounded-xl border p-2 ${it.err || it.status === "fail" ? "border-rose-200 bg-rose-50/60 dark:bg-rose-900/20" : "border-slate-100 dark:border-slate-700"}`}
+                  <li key={it.id} className={`upload-item rounded-lg border px-2 py-1 ${it.err || it.status === "fail" ? "border-rose-200 bg-rose-50/60 dark:bg-rose-900/20" : "border-slate-100 dark:border-slate-700"}`}
                     data-status={it.err ? "rejected" : it.status} aria-label={`${i + 1}번째 ${it.kind === "video" ? "영상" : "사진"}`}>
-                    <div className="relative w-20 h-20 shrink-0 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700">
-                      {it.preview ? <img src={it.preview} alt={`선택한 ${it.kind === "video" ? "영상" : "사진"} ${i + 1}`} className="w-full h-full object-cover" />
-                        : <span className="absolute inset-0 flex items-center justify-center text-2xl" aria-hidden="true">{it.kind === "video" ? "🎬" : "🖼️"}</span>}
-                      {it.kind === "video" && <span className="absolute bottom-0.5 right-0.5 text-[12px] bg-black/60 text-white rounded-full px-1">▶ {AL.fmtDuration(it.dur)}</span>}
-                    </div>
-                    <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="w-7 shrink-0 text-right text-sm font-bold text-slate-400">{i + 1}</span>
+                      {it.kind === "video" && <span className="shrink-0" aria-hidden="true">🎬</span>}
                       {it.err ? (
-                        <p className="text-[12px] text-rose-600 dark:text-rose-300" role="alert">{it.err}</p>
+                        <p className="flex-1 min-w-0 text-[12px] text-rose-600 dark:text-rose-300" role="alert">{it.err}</p>
                       ) : (
-                        <>
-                          <input className={inputCls + " py-2 text-sm"} type="datetime-local" value={it.takenAt}
-                            onChange={(e) => patch(it.id, { takenAt: e.target.value })} aria-label={`${i + 1}번째 촬영 시각`} disabled={it.status === "done"} />
-                          <p className="text-[12px] text-violet-500 font-medium">{age ? `👶 ${age}` : " "}</p>
-                          {it.dup && it.status !== "done" && (
-                            <div className="photo-dup flex items-center gap-2 text-[12px] text-rose-600 dark:text-rose-300">
-                              <span>🔁 {it.dup === "batch" ? "위에서 이미 고른 사진" : "이미 올린 사진 같아요"} → {it.force ? "그래도 올려요" : "건너뛰어요"}</span>
-                              <button type="button" aria-pressed={!!it.force} onClick={() => patch(it.id, { force: !it.force })}
-                                className="px-2 min-h-[44px] rounded-lg border border-rose-200 dark:border-rose-700">{it.force ? "건너뛰기" : "그래도 올리기"}</button>
-                            </div>
-                          )}
-                        </>
+                        <input className={inputCls + " flex-1 min-w-0 !py-1 !px-2 !text-[13px]"} type="datetime-local" value={it.takenAt}
+                          onChange={(e) => patch(it.id, { takenAt: e.target.value })} aria-label={`${i + 1}번째 촬영 시각`} disabled={it.status === "done"} />
                       )}
-                      {it.status === "up" && (
-                        <div className="h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                          <div className="h-full bg-teal-500 transition-all" style={{ width: `${it.pct}%` }} role="progressbar" aria-valuenow={it.pct} aria-valuemin="0" aria-valuemax="100" aria-label={`${i + 1}번째 올리는 중`}></div>
-                        </div>
+                      {age && !it.err && <span className="shrink-0 text-[12px] text-violet-500 font-medium">👶 {age}</span>}
+                      {it.status !== "done" && it.status !== "up" && (
+                        <button type="button" onClick={() => setItems((arr) => arr.filter((x) => x.id !== it.id))} aria-label={`${i + 1}번째 빼기`}
+                          className="w-11 h-11 shrink-0 flex items-center justify-center text-lg text-slate-400">×</button>
                       )}
-                      {it.status === "done" && <p className="text-[12px] text-teal-600 dark:text-teal-400">✅ 올림</p>}
-                      {it.status === "fail" && <p className="text-[12px] text-rose-600 dark:text-rose-300">⚠️ 실패 · {it.failMsg}</p>}
                     </div>
-                    {it.status !== "done" && it.status !== "up" && (
-                      <button type="button" onClick={() => setItems((arr) => arr.filter((x) => x.id !== it.id))} aria-label={`${i + 1}번째 빼기`}
-                        className="w-11 h-11 shrink-0 flex items-center justify-center text-lg text-slate-400">×</button>
+                    {!it.err && (it.kind === "video" || it.status === "up" || it.status === "done" || it.status === "fail" || it.dup) && (
+                      <div className="pl-9 flex flex-wrap items-center gap-x-2 text-[12px]">
+                        {it.kind === "video" && <span className="text-slate-400">▶ {AL.fmtDuration(it.dur)}</span>}
+                        {it.status === "up" && <span className="text-teal-600 dark:text-teal-400" role="progressbar" aria-valuenow={it.pct} aria-valuemin="0" aria-valuemax="100" aria-label={`${i + 1}번째 올리는 중`}>⬆️ 올리는 중 {it.pct}%</span>}
+                        {it.status === "done" && <span className="text-teal-600 dark:text-teal-400">✅ 올림</span>}
+                        {it.status === "fail" && <span className="text-rose-600 dark:text-rose-300">⚠️ 실패 · {it.failMsg}</span>}
+                        {it.dup && it.status !== "done" && (
+                          <span className="photo-dup flex items-center gap-2 text-rose-600 dark:text-rose-300">
+                            <span>🔁 {it.dup === "batch" ? "위에서 이미 고른 사진" : "이미 올린 사진 같아요"} → {it.force ? "그래도 올려요" : "건너뛰어요"}</span>
+                            <button type="button" aria-pressed={!!it.force} onClick={() => patch(it.id, { force: !it.force })}
+                              className="px-2 min-h-[44px] rounded-lg border border-rose-200 dark:border-rose-700">{it.force ? "건너뛰기" : "그래도 올리기"}</button>
+                          </span>
+                        )}
+                      </div>
                     )}
                   </li>
                 );
@@ -5212,6 +5411,8 @@
       (async () => {
         try {
           if (isDeskPath(cur.storagePath)) {
+            const su = desk.client ? await desk.client.streamUrl(deskKey(cur.storagePath)) : null;
+            if (su) { if (alive) setVsrc(su); return; }
             const { blob, original } = await fetchOriginalBlob(cur, desk);
             if (!original) return;
             objUrl = URL.createObjectURL(blob);
@@ -5577,6 +5778,7 @@
        받아서 blob 주소로. 초대 가족은 첫 프레임 미리보기만 본다. */
     const [videoSrc, setVideoSrc] = useState(null);
     const [videoErr, setVideoErr] = useState(null);
+    const [noStream, setNoStream] = useState(null);   // 바로 재생이 안 된 영상 id → 통째로 받아서 튼다
     const isVid = !!p && AL.isVideo(p);
     useEffect(() => {
       setVideoSrc(null); setVideoErr(null);
@@ -5585,6 +5787,9 @@
       (async () => {
         try {
           if (isDeskPath(p.storagePath)) {
+            /* 데스크탑 영상 — 다 받을 때까지 기다리지 않게 10분짜리 주소로 바로 튼다 (옛 서버면 null) */
+            const su = deskForVideo.client && noStream !== p.id ? await deskForVideo.client.streamUrl(deskKey(p.storagePath)) : null;
+            if (su) { if (alive) setVideoSrc(su); return; }
             const { blob, original } = await fetchOriginalBlob(p, deskForVideo);
             if (!original) throw new Error("데스크탑이 꺼져 있어 영상을 열 수 없어요.");
             objUrl = URL.createObjectURL(blob);
@@ -5597,7 +5802,7 @@
         } catch (e) { if (alive) setVideoErr(errMsg(e)); }
       })();
       return () => { alive = false; if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (e) {} } };
-    }, [p && p.id, isVid, parent, deskForVideo.client]);
+    }, [p && p.id, isVid, parent, deskForVideo.client, noStream]);
     // 훅은 모두 이른 return 위에 (사진이 지워져 p 가 사라져도 훅 순서가 같게)
     const baby = useBaby();
     const desk = useDesk();
@@ -5729,6 +5934,7 @@
           <button onClick={prev} aria-label="이전 사진" disabled={index === 0} className="absolute left-2 text-white text-4xl w-12 h-12 disabled:opacity-20 z-10">‹</button>
           {isVid && videoSrc ? (
             <video key={p.id} src={videoSrc} poster={p.url || undefined} controls playsInline preload="metadata"
+              onError={() => { if (!String(videoSrc).startsWith("blob:") && isDeskPath(p.storagePath) && noStream !== p.id) setNoStream(p.id); }}
               className="max-h-full max-w-full" aria-label={p.caption || "영상"} />
           ) : p.url ? (
             <div className="absolute inset-0" style={{ transform: drag ? `translateX(${drag}px)` : undefined, transition: drag ? "none" : "transform .18s ease-out" }}>
@@ -6297,7 +6503,7 @@
         COL.records().where("createdBy", "==", u.uid).limit(300).get(),
         COL.photos().where("uploadedBy", "==", u.uid).limit(300).get(),
       ]).then(([rs, ps]) => {
-        setRecs(rs.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setRecs(rs.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => !r.deleted_at));
         setPhotoN(ps.size);
       }).catch(() => setRecs([]));
     }, [open, u && u.uid]);
@@ -6914,14 +7120,14 @@
       if (!desk.client) return;
       const h = await desk.client.health(true); setHealth(h);
       if (!h.ok) { toast(`데스크탑에 연결할 수 없어요 (${h.error})`, "error"); return; }
-      const ok = await confirm(`Supabase 에 있는 원본 ${movable.length}장을 데스크탑으로 옮길까요?\n\n한 장씩 복사하고, 데스크탑에 같은 크기로 저장된 것을 확인한 뒤에만 Supabase 쪽 원본을 지워요. 미리보기·썸네일은 그대로 둬서 갤러리는 바뀌지 않아요. 중간에 멈춰도 안전해요.`, { ok: "옮기기", variant: "lavender" });
+      const ok = await confirm(`Supabase 에 있는 원본 ${movable.length}장을 데스크탑으로 옮길까요?\n\n여러 장씩 복사하고, 데스크탑에 같은 크기로 저장된 것을 확인한 뒤에만 Supabase 쪽 원본을 지워요. 미리보기·썸네일은 그대로 둬서 갤러리는 바뀌지 않아요. 중간에 멈춰도 안전해요.`, { ok: "옮기기", variant: "lavender" });
       if (!ok) return;
       stopRef.current = false;
       const list = [...movable].sort((a, b) => toDate(a.createdAt) - toDate(b.createdAt));
       const st = { done: 0, total: list.length, ok: 0, fail: 0, freed: 0, running: true };
       setMig({ ...st });
-      for (const p of list) {
-        if (stopRef.current) break;
+      await runPool(list, 4, async (p) => {
+        if (stopRef.current) return;
         try {
           const key = p.storagePath;
           const res = await fetchSigned(key);
@@ -6935,7 +7141,7 @@
           st.ok++; st.freed += blob.size;
         } catch (e) { st.fail++; console.warn("원본 옮기기 실패", p.id, e); }
         st.done++; setMig({ ...st });
-      }
+      });
       st.running = false; setMig({ ...st }); setTick((t) => t + 1);
       toast(`${st.ok}장 옮김${st.fail ? ` · ${st.fail}장 실패(다음에 다시)` : ""} · Supabase ${fmtBytes(st.freed)} 비움`, st.fail ? "error" : "success");
     };
@@ -7083,11 +7289,11 @@
     };
     const fetchAllRecords = async () => {
       const snap = await COL.records().limit(3000).get();
-      return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => toDate(a.at) - toDate(b.at));
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => !r.deleted_at).sort((a, b) => toDate(a.at) - toDate(b.at));
     };
     const detailOf = (r) => {
       switch (r.type) {
-        case "feeding": return `${({ breast: "모유", formula: "분유", mixed: "혼합" })[r.kind] || ""}${r.side ? "/" + ({ left: "왼쪽", right: "오른쪽", both: "양쪽" })[r.side] : ""}${r.amount ? " " + r.amount + "ml" : ""}${r.durationMin ? " " + r.durationMin + "분" : ""}`;
+        case "feeding": return `${({ breast: "직수", expressed: "모유", formula: "분유", mixed: "혼합" })[r.kind] || ""}${r.side ? "/" + ({ left: "왼쪽", right: "오른쪽", both: "양쪽" })[r.side] : ""}${r.amount ? " " + r.amount + "ml" : ""}${r.durationMin ? " " + r.durationMin + "분" : ""}`;
         case "sleep": return `${r.naptype === "night" ? "밤잠" : "낮잠"} ${r.durationMin ? Math.min(1440, r.durationMin) + "분" : ""}`;
         case "diaper": return ({ pee: "소변", poo: "대변", both: "소변+대변" })[r.diaperType] || "";
         case "pump": return `${({ left: "왼쪽", right: "오른쪽", both: "양쪽" })[r.side] || ""}${r.amount ? " " + r.amount + "ml" : ""}`;
@@ -8473,7 +8679,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=71"></script>
+  <script src="vendor/app-compiled.js?v=77"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

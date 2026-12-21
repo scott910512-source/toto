@@ -17,6 +17,11 @@
        만든다 (끊기면 반쪽짜리가 남지 않고, 같은 이름이 있으면 실패). 올린 사람은 옆에
        `<파일>.meta.json` 으로 적어 둔다 — 삭제 권한은 DB 행이 아니라 이 기록으로 판단.
    · 삭제는 관리자, 또는 meta 의 올린 사람 본인. meta 없는 옛 파일은 관리자만.
+   · 영상 바로 재생: POST /sign/<키>(부모) → 그 영상 하나만 10분 동안 열리는 주소
+       (/o/<키>?st=…). <video> 는 로그인 토큰을 못 보내서 필요하다. 서명 비밀값은 메모리에만
+       있어 재시작하면 옛 주소는 모두 무효. 사진에는 안 만든다. 부분 전송(Range)도 한다.
+   · 영상 첫 장면: GET /o/<키>?frame=p|t (부모) → ffmpeg 가 있으면 jpg, 없으면 501.
+       폰이 첫 장면을 못 만들었을 때 앱이 받아 간다.
    · 심볼릭 링크로 /data 밖을 가리켜도 못 나가게 실제 경로(realpath)를 확인한다.
    ========================================================================== */
 import http from "node:http";
@@ -25,9 +30,10 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { execFile } from "node:child_process";
 import { createBackup } from "./backup.mjs";
 
-export const VERSION = "1.1.0";
+export const VERSION = "1.2.0";
 
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*(\/[A-Za-z0-9][A-Za-z0-9_-]*)*\.[a-z0-9]{1,5}$/;
 const RESERVED_TOP = new Set(["mirror", "backups"]);   // /data 안의 백업 폴더 — 키로 못 쓴다
@@ -37,6 +43,8 @@ const OWN_PUT_TTL = 30 * 60 * 1000;
 const META_SUFFIX = ".meta.json";
 const MIME = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", heic: "image/heic", heif: "image/heif", webp: "image/webp", gif: "image/gif", mp4: "video/mp4", mov: "video/quicktime" };
 const PUT_TYPES = new Set([...Object.values(MIME), "application/octet-stream"]);
+const VIDEO_EXT = new Set(["mp4", "mov"]);
+const FRAME = { p: { side: 1280, q: "3" }, t: { side: 400, q: "5" } };   // 앱의 미리보기·썸네일 크기와 같다
 
 export function createServer(cfg) {
   const dataDir = path.resolve(cfg.dataDir);
@@ -45,8 +53,9 @@ export function createServer(cfg) {
   const origins = new Set((cfg.allowedOrigins || []).map((s) => s.trim()).filter(Boolean));
   const maxBytes = Math.max(1, Number(cfg.maxMb || 100)) * 1024 * 1024;
   const minFree = Math.max(0, Number(cfg.minFreeMb ?? 1024)) * 1024 * 1024;
-  const maxPuts = Math.max(1, Number(cfg.maxPuts || 4));
-  const maxPutsPerUser = Math.max(1, Number(cfg.maxPutsPerUser || 2));
+  const maxPuts = Math.max(1, Number(cfg.maxPuts || 12));
+  const maxPutsPerUser = Math.max(1, Number(cfg.maxPutsPerUser || 8));
+  const idleMs = Math.max(100, Number(cfg.idleMs || 60000));   // 이만큼 한 바이트도 안 오면 끊는다
   const doFetch = cfg.fetchFn || ((...a) => fetch(...a));
   const log = cfg.log || ((...a) => console.log(new Date().toISOString(), ...a));
   const statfs = cfg.statfsFn || ((p) => fsp.statfs(p));
@@ -58,6 +67,38 @@ export function createServer(cfg) {
     ...(cfg.backup || {}),
   });
   const tokenHash = (t) => crypto.createHash("sha256").update(t).digest("hex");
+
+  /* ── 영상 임시 주소 (서명) ─────────────────────────────────────────
+     <video> 는 Authorization 을 못 보낸다 → 부모가 확인된 뒤 그 키 하나에만 통하는
+     짧은 주소를 준다. 비밀값은 켤 때마다 새로 만들고 어디에도 적지 않는다. */
+  const signSecret = crypto.randomBytes(32);
+  const signTtl = Math.max(1, Number(cfg.signTtlSec || 600)) * 1000;
+  const signOf = (key, exp) => crypto.createHmac("sha256", signSecret).update(`${key}\n${exp}`).digest("base64url");
+  const makeSigned = (key) => { const exp = Date.now() + signTtl; return { st: `${exp}.${signOf(key, exp)}`, exp }; };
+  const signedOk = (key, st) => {
+    const m = /^(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(String(st || ""));
+    if (!m) return false;
+    const exp = Number(m[1]), t = Date.now();
+    if (!(exp > t) || exp > t + signTtl + 1000) return false;
+    const a = Buffer.from(m[2]), b = Buffer.from(signOf(key, exp));
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  };
+
+  /* ── 영상 첫 장면 (ffmpeg) ─────────────────────────────────────────
+     셸을 거치지 않고(execFile) 검증된 파일 경로만 넘긴다. 20초·8MB 제한, 동시에 4개까지. */
+  const ffmpegPath = cfg.ffmpegPath || "ffmpeg";
+  let framing = 0;
+  const grab = cfg.frameFn || ((file, side, q, at) => new Promise((ok, no) => {
+    const vf = `scale='if(gt(iw,ih),min(${side},iw),-2)':'if(gt(iw,ih),-2,min(${side},ih))'`;
+    execFile(ffmpegPath, ["-v", "error", "-nostdin", "-ss", String(at), "-i", file, "-frames:v", "1", "-vf", vf, "-q:v", q, "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
+      { encoding: "buffer", maxBuffer: 8 * 1024 * 1024, timeout: 20000, windowsHide: true }, (e, out) => (e ? no(e) : ok(out)));
+  }));
+  async function frameOf(file, kind) {
+    const f = FRAME[kind];
+    let out = await grab(file, f.side, f.q, 0.1);
+    if (!out || out.length < 100) out = await grab(file, f.side, f.q, 0);   // 0.1초보다 짧은 영상
+    return out && out.length >= 100 ? out : null;
+  }
 
   /* ── 토큰 → 가족 확인 (1분 캐시, 실패도 잠깐 기억) ───────────────────
      차단된 계정이 캐시 덕에 오래 버티지 않도록 짧게 둔다. 가짜 토큰을 계속
@@ -202,8 +243,8 @@ export function createServer(cfg) {
       res.setHeader("Access-Control-Allow-Origin", o);
       res.setHeader("Vary", "Origin");
       res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, PUT, POST, DELETE, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
-      res.setHeader("Access-Control-Expose-Headers", "Content-Length");
+      res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Range");
+      res.setHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
       res.setHeader("Access-Control-Max-Age", "600");
       return true;
     }
@@ -253,8 +294,13 @@ export function createServer(cfg) {
       if (!(await realParentOk(file))) return send(res, 400, { error: "bad key" });
       await new Promise((ok, no) => {
         const ws = fs.createWriteStream(tmp, { flags: "wx" });
-        req.on("data", (c) => { n += c.length; if (n > maxBytes && !over) { over = true; req.destroy(); } });
-        req.on("error", no); ws.on("error", no); ws.on("finish", ok);
+        /* 폰이 중간에 멈추면(화면 꺼짐·회선 끊김) 연결이 남아 업로드 자리를 계속 차지한다 → 끊는다 */
+        let idle = null;
+        const arm = () => { clearTimeout(idle); idle = setTimeout(() => req.destroy(new Error("stalled")), idleMs); };
+        const fail = (e) => { clearTimeout(idle); ws.destroy(); no(e); };
+        arm();
+        req.on("data", (c) => { arm(); n += c.length; if (n > maxBytes && !over) { over = true; req.destroy(); } });
+        req.on("error", fail); ws.on("error", fail); ws.on("finish", () => { clearTimeout(idle); ok(); });
         req.pipe(ws);
       });
       if (over) throw Object.assign(new Error("too large"), { status: 413 });
@@ -284,6 +330,38 @@ export function createServer(cfg) {
     }
   }
 
+  /** 파일 내보내기 — 부분 전송(Range) 지원. 영상은 이게 있어야 다 받기 전에 재생된다 */
+  async function serveFile(req, res, key, file) {
+    let st;
+    try {
+      if (!insideData(await fsp.realpath(file))) return send(res, 404, { error: "no such photo" });
+      st = await fsp.stat(file);
+    } catch { return send(res, 404, { error: "no such photo" }); }
+    if (!st.isFile()) return send(res, 404, { error: "no such photo" });
+    const ext = key.split(".").pop();
+    const head = {
+      "Content-Type": MIME[ext] || "application/octet-stream", "Accept-Ranges": "bytes",
+      "Cache-Control": "private, no-store", "Last-Modified": st.mtime.toUTCString(),
+    };
+    const r = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || "").trim());
+    if (r && (r[1] || r[2])) {
+      let start, end;
+      if (r[1] === "") { const n = Number(r[2]); start = Math.max(0, st.size - n); end = n > 0 ? st.size - 1 : -1; }
+      else { start = Number(r[1]); end = r[2] === "" ? st.size - 1 : Math.min(Number(r[2]), st.size - 1); }
+      if (!(start <= end) || start >= st.size) {
+        res.writeHead(416, { ...head, "Content-Range": `bytes */${st.size}`, "Content-Length": 0 });
+        return res.end();
+      }
+      res.writeHead(206, { ...head, "Content-Length": end - start + 1, "Content-Range": `bytes ${start}-${end}/${st.size}` });
+      if (req.method === "HEAD") return res.end();
+      fs.createReadStream(file, { start, end }).on("error", () => res.destroy()).pipe(res);
+      return;
+    }
+    res.writeHead(200, { ...head, "Content-Length": st.size });
+    if (req.method === "HEAD") return res.end();
+    fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+  }
+
   async function handle(req, res) {
     const allowed = cors(req, res);
     if (req.method === "OPTIONS") { res.writeHead(allowed ? 204 : 403); res.end(); return; }
@@ -311,12 +389,23 @@ export function createServer(cfg) {
       return send(res, 202, { ok: true, started: true });
     }
 
-    if (!url.pathname.startsWith("/o/")) return send(res, 404, { error: "not found" });
+    const isSign = url.pathname.startsWith("/sign/");
+    if (!isSign && !url.pathname.startsWith("/o/")) return send(res, 404, { error: "not found" });
 
     let key;
-    try { key = decodeURIComponent(url.pathname.slice(3)); } catch { return send(res, 400, { error: "bad key" }); }
+    try { key = decodeURIComponent(url.pathname.slice(isSign ? 6 : 3)); } catch { return send(res, 400, { error: "bad key" }); }
     const file = safePath(key);
     if (!file) return send(res, 400, { error: "bad key" });
+    const isVideo = VIDEO_EXT.has(key.split(".").pop());
+
+    /* 임시 주소로 온 요청 — 로그인 토큰 없이, 그 영상 하나만, 읽기만 */
+    const st = isSign ? null : url.searchParams.get("st");
+    if (st != null) {
+      if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: "method not allowed" });
+      if (!isVideo || !signedOk(key, st)) return send(res, 403, { error: "bad link" });
+      if (!(await realParentOk(file))) return send(res, 400, { error: "bad key" });
+      return serveFile(req, res, key, file);
+    }
 
     const user = await identify(bearer(req));
     if (!user) return send(res, 401, { error: "login required" });
@@ -324,24 +413,38 @@ export function createServer(cfg) {
     if (!isParent(user)) return send(res, 403, { error: "parents only" });
     if (!(await realParentOk(file))) return send(res, 400, { error: "bad key" });
 
+    if (isSign) {
+      if (req.method !== "POST") return send(res, 405, { error: "method not allowed" });
+      if (!isVideo) return send(res, 400, { error: "video only" });
+      if (!(await canReadOriginal(user, key, file))) return send(res, 403, { error: "not visible" });
+      try { if (!insideData(await fsp.realpath(file)) || !(await fsp.stat(file)).isFile()) throw new Error("x"); }
+      catch { return send(res, 404, { error: "no such photo" }); }
+      const s = makeSigned(key);
+      return send(res, 200, { path: `/o/${key}?st=${s.st}`, expiresAt: s.exp });
+    }
+
     if (req.method === "PUT") return handlePut(req, res, user, key, file);
 
     if (req.method === "GET" || req.method === "HEAD") {
       if (!(await canReadOriginal(user, key, file))) return send(res, 403, { error: "not visible" });
-      let st;
-      try {
-        if (!insideData(await fsp.realpath(file))) return send(res, 404, { error: "no such photo" });
-        st = await fsp.stat(file);
-      } catch { return send(res, 404, { error: "no such photo" }); }
-      if (!st.isFile()) return send(res, 404, { error: "no such photo" });
-      const ext = key.split(".").pop();
-      res.writeHead(200, {
-        "Content-Type": MIME[ext] || "application/octet-stream", "Content-Length": st.size,
-        "Cache-Control": "private, no-store", "Last-Modified": st.mtime.toUTCString(),
-      });
-      if (req.method === "HEAD") return res.end();
-      fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
-      return;
+      const kind = url.searchParams.get("frame");
+      if (kind != null) {
+        if (req.method !== "GET" || !isVideo || !FRAME[kind]) return send(res, 400, { error: "bad frame request" });
+        try { if (!insideData(await fsp.realpath(file)) || !(await fsp.stat(file)).isFile()) throw new Error("x"); }
+        catch { return send(res, 404, { error: "no such photo" }); }
+        if (framing >= 4) return send(res, 429, { error: "busy" }, { "Retry-After": "2" });
+        framing++;
+        let out = null;
+        try { out = await frameOf(file, kind); }
+        catch (e) {
+          if (e && e.code === "ENOENT") return send(res, 501, { error: "no ffmpeg" });
+          log("첫 장면 실패", key, e && (e.code || e.message));
+        } finally { framing--; }
+        if (!out) return send(res, 422, { error: "no frame" });
+        res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": out.length, "Cache-Control": "private, no-store" });
+        return res.end(out);
+      }
+      return serveFile(req, res, key, file);
     }
 
     if (req.method === "DELETE") {
@@ -378,6 +481,7 @@ export function startFromEnv(env = process.env) {
     anonKey: env.SUPABASE_ANON_KEY,
     allowedOrigins: (env.ALLOWED_ORIGINS || "https://scott910512-source.github.io").split(","),
     maxMb: env.MAX_MB || 100,
+    ffmpegPath: env.FFMPEG_PATH || undefined,
     minFreeMb: env.MIN_FREE_MB ?? 1024,
     backup: {
       email: env.TOTO_BACKUP_EMAIL, password: env.TOTO_BACKUP_PASSWORD,

@@ -89,6 +89,21 @@ describe("createDeskClient", () => {
     expect((init.headers as Record<string, string>)["Content-Type"]).toBe("image/jpeg");
   });
 
+  it("put: 429·끊김이면 쉬었다 다시 올리고, 끝까지 안 되면 실패", async () => {
+    let n = 0;
+    const f = fakeFetch(() => {
+      n++;
+      if (n === 1) return new Response("", { status: 429 });
+      if (n === 2) throw new TypeError("network");
+      return new Response(JSON.stringify({ bytes: 1 }), { status: 201 });
+    });
+    const c = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: f.fn, retryMs: [1, 1] });
+    await expect(c.put("fam-1/a.jpg", new Uint8Array(1))).resolves.toEqual({ bytes: 1 });
+    expect(n).toBe(3);
+    const busy = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: fakeFetch(() => new Response("", { status: 429 })).fn, retryMs: [1] });
+    await expect(busy.put("fam-1/a.jpg", new Uint8Array(1))).rejects.toThrow();
+  });
+
   it("이상한 키는 서버에 보내지도 않는다", async () => {
     const f = fakeFetch(() => new Response("", { status: 200 }));
     const c = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: f.fn });
@@ -262,5 +277,44 @@ describe("fmtBytes", () => {
     expect(fmtBytes(1.5 * 1024 ** 3)).toBe("1.50 GB");
     expect(fmtBytes(2 * 1024 ** 4)).toBe("2.00 TB");
     expect(fmtBytes(null)).toBe("-");
+  });
+});
+
+describe("영상 — 바로 재생 주소와 첫 장면", () => {
+  const KEY = "fam-1/2026/12/v_o.mov";
+  const token = async () => "tok";
+  it("서명 주소: 서버가 준 그 키의 경로만 쓴다", async () => {
+    const f = fakeFetch((_url, init) => {
+      expect(init.method).toBe("POST");
+      expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok");
+      return new Response(JSON.stringify({ path: `/o/${KEY}?st=1234567890123.abc`, expiresAt: 1 }), { status: 200 });
+    });
+    const c = createDeskClient({ url: "https://d.test/photos", getToken: token, fetchFn: f.fn });
+    expect(await c.streamUrl(KEY)).toBe(`https://d.test/photos/o/${KEY}?st=1234567890123.abc`);
+    expect(f.calls[0]?.url).toBe(`https://d.test/photos/sign/${KEY}`);
+  });
+  it("서명 주소: 옛 서버(404)·엉뚱한 경로·끊김·이상한 키는 null", async () => {
+    const mk = (h: Parameters<typeof fakeFetch>[0]) => createDeskClient({ url: "https://d.test", getToken: token, fetchFn: fakeFetch(h).fn });
+    expect(await mk(() => new Response("{}", { status: 404 })).streamUrl(KEY)).toBeNull();
+    expect(await mk(() => new Response(JSON.stringify({ path: "/o/fam-9/other_o.mov?st=1.a" }), { status: 200 })).streamUrl(KEY)).toBeNull();
+    expect(await mk(() => new Response(JSON.stringify({ path: "https://evil.test/x" }), { status: 200 })).streamUrl(KEY)).toBeNull();
+    expect(await mk(() => { throw new TypeError("net"); }).streamUrl(KEY)).toBeNull();
+    expect(await mk(() => new Response("{}", { status: 200 })).streamUrl("../x.mov")).toBeNull();
+  });
+  it("첫 장면: jpg 를 받고, 바쁘면(429) 다시, 없으면(501) null", async () => {
+    let n = 0;
+    const f = fakeFetch(() => {
+      n++;
+      if (n === 1) return new Response("{}", { status: 429 });
+      return new Response(new Uint8Array(300), { status: 200, headers: { "Content-Type": "image/jpeg" } });
+    });
+    const c = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: f.fn, retryMs: [1] });
+    const b = await c.frame(KEY, "t");
+    expect(b && b.size).toBe(300);
+    expect(f.calls.map((x) => x.url)).toEqual([`https://d.test/o/${KEY}?frame=t`, `https://d.test/o/${KEY}?frame=t`]);
+    const none = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: fakeFetch(() => new Response("{}", { status: 501 })).fn });
+    expect(await none.frame(KEY, "p")).toBeNull();
+    const tiny = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: fakeFetch(() => new Response("x", { status: 200 })).fn });
+    expect(await tiny.frame(KEY, "p")).toBeNull();
   });
 });

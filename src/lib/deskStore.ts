@@ -57,6 +57,8 @@ export interface DeskClientOptions {
   nowFn?: () => number;
   /** health 결과를 다시 묻기까지 (ms). 기본 30초 */
   healthTtlMs?: number;
+  /** 올리기가 거절(429)·끊김일 때 다시 하기까지 쉬는 시간들 (ms). 기본 2·5·10초 */
+  retryMs?: number[];
 }
 
 export interface DeskClient {
@@ -66,6 +68,10 @@ export interface DeskClient {
   get: (key: string) => Promise<Response>;
   size: (key: string) => Promise<number | null>;
   del: (key: string) => Promise<void>;
+  /** 영상을 바로 재생할 임시 주소(그 영상만, 10분). 옛 서버거나 실패하면 null → 통째로 받아서 튼다 */
+  streamUrl: (key: string) => Promise<string | null>;
+  /** 영상 첫 장면 jpg (p=미리보기, t=썸네일). 서버에 ffmpeg 가 없거나 실패하면 null */
+  frame: (key: string, kind: "p" | "t") => Promise<Blob | null>;
   /** 데스크탑 백업 상태. 옛 서버(404)면 available=false */
   backupStatus: () => Promise<DeskBackupStatus>;
   /** 지금 백업 (admin). 이미 돌고 있으면(409) running=true */
@@ -144,9 +150,22 @@ export function createDeskClient(o: DeskClientOptions): DeskClient {
   }
 
   async function put(key: string, body: Blob | ArrayBuffer | Uint8Array, contentType = "application/octet-stream") {
-    const res = await doFetch(objUrl(key), {
-      method: "PUT", headers: { ...(await authed()), "Content-Type": contentType }, body: body as BodyInit,
-    });
+    /* 여러 장을 한꺼번에 보내면 데스크탑이 잠깐 거절(429)하거나 회선이 끊길 수 있다 → 쉬었다 다시 */
+    const waits = o.retryMs ?? [2000, 5000, 10000];
+    const target = objUrl(key), auth = await authed();   // 이상한 키·로그인 없음은 다시 해도 같다
+    let res: Response;
+    for (let i = 0; ; i++) {
+      const again = i < waits.length;
+      try {
+        res = await doFetch(target, {
+          method: "PUT", headers: { ...auth, "Content-Type": contentType }, body: body as BodyInit,
+        });
+        if (res.status !== 429 || !again) break;
+      } catch (e) {
+        if (!again) throw e;
+      }
+      await new Promise((ok) => setTimeout(ok, waits[i]));
+    }
     /* 409 = 그 키에 이미 파일이 있다 (지난번 올리기가 응답만 못 받은 경우 등).
        크기가 같으면 같은 파일로 보고 끝, 다르면 덮어쓰지 않고 실패로 알린다. */
     if (res.status === 409) {
@@ -180,6 +199,30 @@ export function createDeskClient(o: DeskClientOptions): DeskClient {
     if (!res.ok) throw fail(res);
   }
 
+  async function streamUrl(key: string): Promise<string | null> {
+    try {
+      if (!isValidDeskKey(key)) return null;
+      const res = await doFetch(`${url}/sign/${key}`, { method: "POST", headers: await authed() });
+      if (!res.ok) return null;
+      const j = (await res.json().catch(() => ({}))) as { path?: unknown };
+      // 서버가 준 경로가 바로 그 키의 것일 때만 쓴다
+      return typeof j.path === "string" && j.path.startsWith(`/o/${key}?st=`) ? url + j.path : null;
+    } catch { return null; }
+  }
+
+  async function frame(key: string, kind: "p" | "t"): Promise<Blob | null> {
+    const waits = o.retryMs ?? [1500, 3000];
+    try {
+      for (let i = 0; ; i++) {
+        const res = await doFetch(`${objUrl(key)}?frame=${kind}`, { method: "GET", headers: await authed() });
+        if (res.status === 429 && i < waits.length) { await new Promise((ok) => setTimeout(ok, waits[i])); continue; }
+        if (!res.ok) return null;
+        const b = await res.blob();
+        return b.size > 100 ? b : null;
+      }
+    } catch { return null; }
+  }
+
   async function backupStatus(): Promise<DeskBackupStatus> {
     const res = await doFetch(`${url}/backup/status`, { method: "GET", headers: await authed(), cache: "no-store" });
     if (res.status === 404) return { ...parseBackupStatus({}), available: false, enabled: false };
@@ -197,7 +240,7 @@ export function createDeskClient(o: DeskClientOptions): DeskClient {
     return { started: true, running: true };
   }
 
-  return { url, health, put, get, size, del, backupStatus, backupRun };
+  return { url, health, put, get, size, del, streamUrl, frame, backupStatus, backupRun };
 }
 
 /** 서버 응답 코드 → 가족에게 보여줄 문구 */

@@ -3,7 +3,7 @@ import { stubScript } from "./fixtures/stub";
 import { serveVendorLocally } from "./fixtures/offline";
 import { readFileSync } from "node:fs";
 
-/* 일괄 등록 — 한 번에 50장까지 (예전엔 5장·10개). 실제 아기 사진 대신 앱 아이콘을 쓴다. */
+/* 일괄 등록 — 한 번에 200장까지 (예전엔 5장·10개 → 50장). 실제 아기 사진 대신 앱 아이콘을 쓴다. */
 const ICON = readFileSync("icon-192.png");
 const files = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `bulk${i}.png`, mimeType: "image/png", buffer: ICON }));
 const mediaInserts = (page: Page) => page.evaluate(() =>
@@ -27,18 +27,18 @@ for (const albumReady of [false, true]) {
     test("1) 12장을 한 번에 골라 모두 올린다 (예전엔 5장에서 잘림)", async ({ page }) => {
       test.slow();
       const dlg = await open(page, albumReady);
-      await expect(dlg).toContainText("한 번에 50");
+      await expect(dlg).toContainText("한 번에 200");
       await dlg.locator("input[multiple]").setInputFiles(files(12));
       await dlg.getByRole("button", { name: "업로드", exact: true }).click();
       await expect(dlg).not.toBeVisible({ timeout: 60_000 });
       expect(await mediaInserts(page)).toBe(12);
     });
 
-    test("2) 50장이 넘으면 앞의 50장만 고르고 알려 준다", async ({ page }) => {
+    test("2) 200장이 넘으면 앞의 200장만 고르고 알려 준다", async ({ page }) => {
       test.slow();
       const dlg = await open(page, albumReady);
-      await dlg.locator("input[multiple]").setInputFiles(files(52));
-      await expect(page.getByText(/50(장|개)까지예요/).first()).toBeVisible({ timeout: 30_000 });
+      await dlg.locator("input[multiple]").setInputFiles(files(202));
+      await expect(page.getByText(/200(장|개)까지예요/).first()).toBeVisible({ timeout: 90_000 });
     });
   });
 }
