@@ -364,7 +364,9 @@ language sql stable security definer set search_path = public as $$
        and public.can_see_media_vis(m.vis, m.uploaded_by)
        and (
          p in (m.preview_path, m.thumb_path)
-         or nullif(m.preview_path, '') is null
+         -- 미리보기가 없는 옛 사진은 원본을 대신 보여 준다. 영상은 예외 — 영상 원본은
+         -- 크고(전송량) 부모만 재생한다. 관람자는 첫 장면(미리보기)만 본다.
+         or (nullif(m.preview_path, '') is null and m.type is distinct from 'video')
          or public.can_upload()
        )
   );

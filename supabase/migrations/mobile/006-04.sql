@@ -51,7 +51,7 @@ language sql stable security definer set search_path = public as $$
        and public.can_see_media_vis(m.vis, m.uploaded_by)
        and (
          p in (m.preview_path, m.thumb_path)
-         or nullif(m.preview_path, '') is null
+         or (nullif(m.preview_path, '') is null and m.type is distinct from 'video')
          or public.can_upload()
        )
   );

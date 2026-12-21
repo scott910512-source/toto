@@ -230,7 +230,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v70";
+const APP_VERSION = "v71";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -8756,7 +8756,7 @@ const PhotoDetail = ({
     key: t,
     className: "text-[12px] px-2 py-1 rounded-full bg-violet-50 dark:bg-violet-900/30 text-violet-600 dark:text-violet-300"
   }, "#", t))), isVid && !parent && /*#__PURE__*/React.createElement("p", {
-    className: "text-[12px] text-slate-400"
+    className: "viewer-video-note text-[12px] text-slate-400"
   }, "\uD83C\uDFAC \uC601\uC0C1\uC740 \uC5C4\uB9C8\xB7\uC544\uBE60\uB9CC \uC7AC\uC0DD\uD560 \uC218 \uC788\uC5B4\uC694. \uC5EC\uAE30 \uBCF4\uC774\uB294 \uAC74 \uCCAB \uC7A5\uBA74\uC774\uC5D0\uC694."), isVid && parent && videoErr && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-rose-500"
   }, "\uD83C\uDFAC ", videoErr), ready && p.vis && /*#__PURE__*/React.createElement("p", {

@@ -321,6 +321,15 @@ expect "남(친척)의 대기 사진은 못 지운다"             "$(askq "$A_F
 expect "올린 사람은 승인 전 사진을 지운다 (취소)"     "$(askq "$A_GRAND"  "$(del $PEN2)")" 1
 expect "아빠는 대기 사진을 지운다 (거절)"             "$(askq "$A_ADMIN"  "$(del $PEN2)")" 1
 
+echo "▶ 006 · 관람자는 동영상 원본(재생)을 못 받는다 — 미리보기가 없어도"
+VID=f1000000-0000-0000-0000-000000000077; VID_O=$FA/2026/12/vid_o.mp4
+run -d "$DB" -c "insert into public.media (id, family_id, storage_path, preview_path, thumb_path, uploaded_by, uploader_name, caption, vis, category, type, bytes) values ('$VID', '$FA', '$VID_O', null, null, '$A_ADMIN', '아부지요', '영상', 'public', 'baby', 'video', 1024)" \
+    -c "insert into storage.objects (bucket_id, name, owner) values ('family-media', '$VID_O', '$A_ADMIN')" >/dev/null
+expect "친척은 미리보기 없는 영상 원본을 못 받는다"   "$(ask "$A_FAMILY" "$VID_O")" 0
+expect "조부모도 영상 원본을 못 받는다"               "$(ask "$A_GRAND"  "$VID_O")" 0
+expect "엄마(parent)는 영상 원본을 받는다 (재생)"     "$(ask "$A_PARENT" "$VID_O")" 1
+expect "미리보기 없는 옛 사진은 여전히 친척이 받는다" "$(ask "$A_FAMILY" "$NOPV")" 1
+
 echo "▶ 006 · 🍼 또또 답장 하루 5번 (아이디당)"
 take() { askq "$1" "select public.toto_reply_take()" authenticated commit; }
 expect "처음엔 5번 남음"                              "$(askq "$A_FAMILY" "select public.toto_reply_left()")" 5
