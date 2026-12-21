@@ -266,7 +266,7 @@ test.describe("사진 탭", () => {
     }, "#/gallery");
     await page.locator('button[aria-label$="영상 열기"]').click();
     const d = page.getByRole("dialog", { name: "사진 상세" });
-    await expect(d.getByText("영상은 엄마·아빠만 재생할 수 있어요", { exact: false })).toBeVisible();
+    await expect(d.getByText("동영상 보기는 추후 제공될 예정입니다", { exact: false })).toBeVisible();
     await expect(d.locator("video")).toHaveCount(0);
     for (const name of ["⬇️ 다운로드", "✏️ 수정", "🗑️ 삭제", "날짜 도장 찍어 저장"]) {
       await expect(d.getByRole("button", { name })).toHaveCount(0);

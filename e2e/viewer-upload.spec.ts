@@ -91,7 +91,7 @@ test("7) 관람자는 동영상을 재생하지 않고 안내만 본다 (원본 
   await boot(page, { role: "family", mediaPatch: { m0: { type: "video", duration_sec: 12 } } });
   await page.getByRole("button", { name: /님의 영상 열기/ }).first().click();
   const dlg = page.getByRole("dialog", { name: "사진 상세" });
-  await expect(dlg.locator(".viewer-video-note")).toContainText("영상은 엄마·아빠만 재생할 수 있어요");
+  await expect(dlg.locator(".viewer-video-note")).toContainText("동영상 보기는 추후 제공될 예정입니다");
   await expect(dlg.locator("video")).toHaveCount(0);
 });
 
