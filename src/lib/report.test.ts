@@ -62,7 +62,7 @@ describe("buildReport", () => {
 describe("reportToText", () => {
   it("숫자만 담고 메모·이름은 넣지 않는다", () => {
     const text = reportToText(buildReport(records, "week", now), { now, birthDate: "2026-12-01" });
-    expect(text).toContain("생후 19일");
+    expect(text).toContain("생후 20일");
     expect(text).toContain("| 12/14~12/20 | 3일 | 1회 19분 |");
     expect(text).not.toContain("비밀 메모");
     expect(text).not.toContain("2026-12-01");

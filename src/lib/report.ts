@@ -163,7 +163,7 @@ const PERIOD_NAME: Record<Period, string> = { day: "일별", week: "주별", mon
 export function reportToText(report: Report, opts: { now?: Date; birthDate?: string | null } = {}): string {
   const now = opts.now ?? new Date();
   const born = opts.birthDate ? toDate(`${opts.birthDate}T00:00:00`) : null;
-  const age = born && daysBetween(born, now) >= 0 ? daysBetween(born, now) : null;
+  const age = born && daysBetween(born, now) >= 0 ? daysBetween(born, now) + 1 : null;   // 태어난 날이 1일
   const stamp = `${ymd(now)} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
   const lines: string[] = [
     `# 아기 육아기록 요약 (${PERIOD_NAME[report.period]})`,
@@ -274,7 +274,7 @@ export function dailyLog(records: LogRecord[], opts: { from?: string; to?: strin
     const d = list[0]!.at;
     const end = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59);
     const sum = buildReport(list.map((x) => x.r), "day", end).rows[0];
-    const age = born && daysBetween(born, d) >= 0 ? ` · 생후 ${daysBetween(born, d)}일` : "";
+    const age = born && daysBetween(born, d) >= 0 ? ` · 생후 ${daysBetween(born, d) + 1}일` : "";
     lines.push("", `## ${key} (${WEEKDAYS_KO[d.getDay()]})${age}`);
     if (sum) {
       lines.push(`합계: 먹인 양 ${sum.milkMl}mL · 직수 ${sum.breast.n}회 ${sum.breast.min}분 · 유축 ${sum.pump.n}회 ${sum.pump.ml}mL · 잠 ${minutesText(sum.sleep.min)} · 소변 ${sum.diaper.pee} · 대변 ${sum.diaper.poo}`);

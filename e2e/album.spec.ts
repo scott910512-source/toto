@@ -135,7 +135,7 @@ test.describe("올리기 (006 있음)", () => {
     await expect(dlg.locator("li.upload-item")).toHaveCount(2);
     await dlg.getByLabel("1번째 촬영 시각").fill(localInput(daysAgo(1), "10:00"));
     await dlg.getByLabel("2번째 촬영 시각").fill(localInput(born, "09:30"));
-    await expect(dlg.getByRole("listitem", { name: "1번째 사진" })).toContainText("👶 생후 1일");
+    await expect(dlg.getByRole("listitem", { name: "1번째 사진" })).toContainText("👶 생후 2일");
     await expect(dlg.getByRole("listitem", { name: "2번째 사진" })).toContainText("👶 태어난 날");
     await dlg.getByRole("button", { name: "업로드", exact: true }).click();
     await expect(dlg).not.toBeVisible();
@@ -228,8 +228,8 @@ test.describe("사진 탭", () => {
     }, "#/gallery");
     const heads = page.locator(".day-head");
     await expect(heads).toHaveCount(3);
-    await expect(heads.nth(0)).toContainText("생후 3일");
-    await expect(heads.nth(1)).toContainText("생후 2일");
+    await expect(heads.nth(0)).toContainText("생후 4일");
+    await expect(heads.nth(1)).toContainText("생후 3일");
     await expect(heads.nth(0)).toHaveText(/\d+월 \d+일 \([일월화수목금토]\)/);
     await expect(page.locator(".video-len")).toHaveText("1:15");
     await expect(page.locator(".video-badge")).toHaveCount(1);

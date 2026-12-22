@@ -101,6 +101,7 @@ export const fromLocalInput = (s: string): Date => (s ? new Date(s) : new Date()
  * 아기 나이 계산.
  * 출생일이 있고 오늘 이후가 아니면 '출생 후', 없으면 예정일 기준 '임신 중'.
  * 출생일이 미래면 아직 안 태어난 것으로 본다(오타 방어).
+ * days 는 태어난 뒤 지난 날(0부터) — 주·개월 계산용. 보여주는 글자는 태어난 날을 1일로 센다.
  */
 export function babyAge(baby: BabyInfo, now: Date = new Date()): BabyAge {
   if (baby.birthDate && isValidYmd(baby.birthDate)) {
@@ -109,7 +110,7 @@ export function babyAge(baby: BabyInfo, now: Date = new Date()): BabyAge {
     if (days >= 0) {
       const weeks = Math.floor(days / 7);
       const months = Math.floor(days / 30.44);
-      return { mode: "born", days, weeks, months, label: `생후 ${days}일 (${weeks}주 / 약 ${months}개월)` };
+      return { mode: "born", days, weeks, months, label: `생후 ${days + 1}일 (${weeks}주 / 약 ${months}개월)` };
     }
   }
   if (baby.dueDate && isValidYmd(baby.dueDate)) {
@@ -126,13 +127,13 @@ export function babyAge(baby: BabyInfo, now: Date = new Date()): BabyAge {
   return { mode: "unknown", label: "아기 정보를 설정하세요" };
 }
 
-/** 화면에 띄울 D-day 문자열 (출생 전 D-, 출생 후 D+) */
+/** 화면에 띄울 D-day 문자열 (출생 전 D-, 출생 후 D+ — 태어난 날이 D+1) */
 export function dday(baby: BabyInfo, when: unknown = new Date()): string {
   const d = toDate(when);
   if (!d) return "";
   if (baby.birthDate && isValidYmd(baby.birthDate)) {
     const n = daysBetween(new Date(`${baby.birthDate}T00:00:00`), d);
-    return n >= 0 ? `D+${n}` : "";
+    return n >= 0 ? `D+${n + 1}` : "";
   }
   if (baby.dueDate && isValidYmd(baby.dueDate)) {
     const n = daysBetween(d, new Date(`${baby.dueDate}T00:00:00`));

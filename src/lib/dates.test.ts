@@ -24,7 +24,8 @@ describe("babyAge", () => {
   it("출생일이 있으면 생후 일수", () => {
     const a = babyAge({ birthDate: "2026-08-10" }, D("2026-09-27"));
     expect(a.mode).toBe("born");
-    if (a.mode === "born") expect(a.days).toBe(48);
+    if (a.mode === "born") expect(a.days).toBe(48);          // 지난 날 (주·개월 계산용)
+    expect(a.label).toBe("생후 49일 (6주 / 약 1개월)");      // 보이는 글자는 태어난 날이 1일
   });
   it("출생일이 미래면 아직 임신 중으로 본다", () => {
     const a = babyAge({ birthDate: "2027-03-18", dueDate: "2027-03-20" }, D("2026-09-27"));
@@ -58,7 +59,7 @@ describe("dday", () => {
     expect(dday({ dueDate: "2026-12-14" }, D("2026-12-17"))).toBe("D+3");
   });
   it("출생일이 들어오면 D+ 로 바뀐다", () => {
-    expect(dday({ dueDate: "2026-12-14", birthDate: "2026-08-10" }, D("2026-09-27"))).toBe("D+48");
+    expect(dday({ dueDate: "2026-12-14", birthDate: "2026-08-10" }, D("2026-09-27"))).toBe("D+49");
   });
 });
 

@@ -85,13 +85,13 @@ describe("D-day 위젯 — 상태 계산", () => {
     const w = load({ name: "또또", dueDate: "2026-12-14", birthDate: "2026-12-08", birthTime: "03:20" }, {});
     const s = w.computeState();
     expect(s.mode).toBe("born");
-    expect(s.big).toBe("D+0");
-    expect(s.sub).toBe("생후 0일");
+    expect(s.big).toBe("D+1");
+    expect(s.sub).toBe("생후 1일");
     expect(s.detail).toBe("오늘 태어났어요 🎉");
     expect(s.foot).toBe("2026.12.08 03:20 출생");
-    expect(s.progressLabel).toBe("100일까지 D-100");
+    expect(s.progressLabel).toBe("100일까지 D-99");
 
-    vi.setSystemTime(new Date("2027-03-18T09:00:00"));   // 생후 100일
+    vi.setSystemTime(new Date("2027-03-17T09:00:00"));   // 생후 100일 (앱 기념일 카드와 같은 날)
     expect(load({ birthDate: "2026-12-08" }, {}).computeState().progressLabel).toBe("100일 🎂");
     vi.setSystemTime(new Date("2027-06-01T09:00:00"));
     const s2 = load({ birthDate: "2026-12-08" }, {}).computeState();

@@ -7,28 +7,32 @@
    ========================================================================== */
 import type { BabyInfo } from "@/types/models";
 import { toDate, daysBetween, isValidYmd, ymd, pad2 } from "./dates";
+import { milestoneDates } from "./milestones";
 
-/** 그 날 아기가 생후 며칠인지. 출생일이 없거나 그 전이면 null */
+/** 그 날이 생후 며칠째인지 — 태어난 날이 1일 (기념일·잠금화면 위젯과 같은 셈). 출생일이 없거나 그 전이면 null */
 export function daysOld(baby: BabyInfo, when: unknown): number | null {
   const d = toDate(when);
   if (!d || !baby.birthDate || !isValidYmd(baby.birthDate)) return null;
   const n = daysBetween(new Date(`${baby.birthDate}T00:00:00`), d);
-  return n >= 0 ? n : null;
+  return n >= 0 ? n + 1 : null;
 }
 
 /**
  * 사진 옆에 붙는 나이 글자.
- * 태어난 날 → "태어난 날", 100일/200일/첫 돌/두 돌은 그 이름으로,
+ * 태어난 날 → "태어난 날", 100일/200일/첫 돌/두 돌은 그 이름으로(기념일 카드와 같은 날),
  * 그 외는 "생후 N일". 출생 전이고 예정일이 있으면 "D-N" (임신 중 사진).
  */
 export function ageTag(baby: BabyInfo, when: unknown): string {
   const n = daysOld(baby, when);
   if (n != null) {
-    if (n === 0) return "태어난 날";
+    if (n === 1) return "태어난 날";
     if (n === 100) return "100일";
     if (n === 200) return "200일";
-    if (n === 365) return "첫 돌";
-    if (n === 730) return "두 돌";
+    if (n > 360) {                       // 돌은 날 수가 아니라 같은 날짜 (윤년)
+      const key = ymd(when);
+      const y = milestoneDates(baby.birthDate).find((m) => (m.key === "y1" || m.key === "y2") && m.date === key);
+      if (y) return y.label;
+    }
     return `생후 ${n}일`;
   }
   const d = toDate(when);
@@ -40,7 +44,7 @@ export function ageTag(baby: BabyInfo, when: unknown): string {
   return "";
 }
 
-/** 사진에 찍는 도장 글자 — "2026.12.09 · 생후 1일 · 또또" */
+/** 사진에 찍는 도장 글자 — "2026.12.09 · 생후 2일 · 또또" */
 export function stampText(baby: BabyInfo, when: unknown): string {
   const d = toDate(when);
   if (!d) return "";
@@ -88,7 +92,7 @@ export function shiftMonth(year: number, month: number, by: number): { year: num
 
 export const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"] as const;
 
-/** 날짜 머리글 — "12월 9일 (수) · 생후 1일". 나이를 모르면 날짜만. 올해가 아니면 연도도 */
+/** 날짜 머리글 — "12월 9일 (수) · 생후 2일". 나이를 모르면 날짜만. 올해가 아니면 연도도 */
 export function dayTitle(baby: BabyInfo, key: string, now: Date = new Date()): string {
   if (!isValidYmd(key)) return "날짜 없음";
   const d = new Date(`${key}T12:00:00`);

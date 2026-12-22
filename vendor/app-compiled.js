@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v9.4";
+const APP_VERSION = "v9.5";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -5387,7 +5387,7 @@ const DiaryTracker = () => {
     if (r.slot && !bySlot[r.slot]) bySlot[r.slot] = r;
   });
   const free = (items || []).filter(r => !r.slot);
-  const ageAt = d => baby.birthDate ? Math.floor((toDate(d) - new Date(baby.birthDate)) / 86400000) : null;
+  const ageAt = d => daysOld(baby, d); // 태어난 날이 1일
   const doneCount = DIARY_SLOTS.filter(s => bySlot[s.key]).length;
   const printBook = () => {
     const filled = DIARY_SLOTS.map(sl => ({
@@ -8181,7 +8181,7 @@ const AlbumGrid = ({
    20-d. 날짜별(달력) 보기 — 쑥쑥찰칵 식 "하루 한 칸"
    ------------------------------------------------------------------------
    · 달력 칸마다 그날 첫 사진이 썸네일로, 장수가 배지로 붙는다
-   · 칸을 누르면 그날 사진이 아래에 "12월 9일 (화) · 생후 1일" 로 펼쳐진다
+   · 칸을 누르면 그날 사진이 아래에 "12월 9일 (수) · 생후 2일" 로 펼쳐진다
    · 사진 없는 날도 칸이 보인다 — 빈 날이 보여야 "오늘 한 장" 생각이 난다
    · 사진은 최신순으로 60장씩 받아오므로, 보고 있는 달이 아직 안 받아진
      범위면 더 받아오라고 부모(Gallery)에게 알린다
@@ -8807,7 +8807,7 @@ const Gallery = ({
     photo: p,
     uid: user.uid,
     saved: saved.has(p.id)
-  }, cardProps(p, i))))) : (/* 기본: 촬영일별 묶음 — "12월 9일 (수) · 생후 1일" */
+  }, cardProps(p, i))))) : (/* 기본: 촬영일별 묶음 — "12월 9일 (수) · 생후 2일" */
   daySections(list).map(sec => /*#__PURE__*/React.createElement("section", {
     key: sec.key || "none",
     className: "day-section mb-3",
@@ -10022,7 +10022,7 @@ const PhotoDetail = ({
       setDlBusy(false);
     }
   };
-  /* 날짜 도장 — "2026.12.09 · 생후 1일 · 또또" 를 오른쪽 아래에 찍어 저장.
+  /* 날짜 도장 — "2026.12.09 · 생후 2일 · 또또" 를 오른쪽 아래에 찍어 저장.
      쑥쑥찰칵의 핵심 기능. 원본은 그대로 두고 내려받는 사본에만 찍는다.
      서명 URL 은 다른 출처라 <img> 를 바로 그리면 캔버스가 오염되므로
      blob 으로 받아 그린다. */
@@ -14181,13 +14181,15 @@ function computeState() {
       const weeks = Math.floor(days / 7);
       const months = Math.floor(days / 30.44);
       // 다가오는 기념일 — 앱 홈과 같은 순서
-      const ms = [[100, "100일"], [200, "200일"], [365, "첫 생일"], [730, "두 번째 생일"]];
+      // (태어난 날이 1일이라 100일은 99일 뒤, 생일은 같은 날짜)
+      const bday = (y) => daysBetween(born, new Date(born.getFullYear() + y, born.getMonth(), born.getDate()));
+      const ms = [[99, "100일"], [199, "200일"], [bday(1), "첫 생일"], [bday(2), "두 번째 생일"]];
       const up = ms.find((m) => m[0] >= days);
       const t = /^\\d{2}:\\d{2}$/.test(BABY.birthTime || "") ? " " + BABY.birthTime : "";
       return {
         mode: "born",
-        big: \`D+\${days}\`,
-        sub: \`생후 \${days}일\`,
+        big: \`D+\${days + 1}\`,
+        sub: \`생후 \${days + 1}일\`,
         detail: days === 0 ? "오늘 태어났어요 🎉"
               : months >= 1 ? \`\${weeks}주 · 약 \${months}개월\`
               : \`\${weeks}주 \${days % 7}일\`,

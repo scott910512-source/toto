@@ -130,8 +130,8 @@ function computeState() {
       const months = Math.floor(days / 30.44);
       return {
         mode: "born",
-        big: `D+${days}`,
-        sub: `생후 ${days}일`,
+        big: `D+${days + 1}`,        // 태어난 날이 1일
+        sub: `생후 ${days + 1}일`,
         detail: days === 0 ? "오늘 태어났어요 🎉"
               : months >= 1 ? `${weeks}주 · 약 ${months}개월`
               : `${weeks}주 ${days % 7}일`,

@@ -75,7 +75,7 @@ var TotoCoreBundle = function(exports) {
       if (days >= 0) {
         const weeks = Math.floor(days / 7);
         const months = Math.floor(days / 30.44);
-        return { mode: "born", days, weeks, months, label: `생후 ${days}일 (${weeks}주 / 약 ${months}개월)` };
+        return { mode: "born", days, weeks, months, label: `생후 ${days + 1}일 (${weeks}주 / 약 ${months}개월)` };
       }
     }
     if (baby.dueDate && isValidYmd(baby.dueDate)) {
@@ -99,7 +99,7 @@ var TotoCoreBundle = function(exports) {
     if (!d) return "";
     if (baby.birthDate && isValidYmd(baby.birthDate)) {
       const n = daysBetween(/* @__PURE__ */ new Date(`${baby.birthDate}T00:00:00`), d);
-      return n >= 0 ? `D+${n}` : "";
+      return n >= 0 ? `D+${n + 1}` : "";
     }
     if (baby.dueDate && isValidYmd(baby.dueDate)) {
       const n = daysBetween(d, /* @__PURE__ */ new Date(`${baby.dueDate}T00:00:00`));
@@ -1440,16 +1440,19 @@ var TotoCoreBundle = function(exports) {
     const d = toDate$1(when);
     if (!d || !baby.birthDate || !isValidYmd(baby.birthDate)) return null;
     const n = daysBetween(/* @__PURE__ */ new Date(`${baby.birthDate}T00:00:00`), d);
-    return n >= 0 ? n : null;
+    return n >= 0 ? n + 1 : null;
   }
   function ageTag(baby, when) {
     const n = daysOld(baby, when);
     if (n != null) {
-      if (n === 0) return "태어난 날";
+      if (n === 1) return "태어난 날";
       if (n === 100) return "100일";
       if (n === 200) return "200일";
-      if (n === 365) return "첫 돌";
-      if (n === 730) return "두 돌";
+      if (n > 360) {
+        const key = ymd(when);
+        const y = milestoneDates(baby.birthDate).find((m) => (m.key === "y1" || m.key === "y2") && m.date === key);
+        if (y) return y.label;
+      }
       return `생후 ${n}일`;
     }
     const d = toDate$1(when);
@@ -2072,7 +2075,7 @@ var TotoCoreBundle = function(exports) {
     var _a;
     const now = (_a = opts.now) != null ? _a : /* @__PURE__ */ new Date();
     const born = opts.birthDate ? toDate$1(`${opts.birthDate}T00:00:00`) : null;
-    const age = born && daysBetween(born, now) >= 0 ? daysBetween(born, now) : null;
+    const age = born && daysBetween(born, now) >= 0 ? daysBetween(born, now) + 1 : null;
     const stamp = `${ymd(now)} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
     const lines = [
       `# 아기 육아기록 요약 (${PERIOD_NAME[report.period]})`,
@@ -2193,7 +2196,7 @@ var TotoCoreBundle = function(exports) {
       const d = list[0].at;
       const end = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59);
       const sum = buildReport(list.map((x) => x.r), "day", end).rows[0];
-      const age = born && daysBetween(born, d) >= 0 ? ` · 생후 ${daysBetween(born, d)}일` : "";
+      const age = born && daysBetween(born, d) >= 0 ? ` · 생후 ${daysBetween(born, d) + 1}일` : "";
       lines.push("", `## ${key} (${WEEKDAYS_KO[d.getDay()]})${age}`);
       if (sum) {
         lines.push(`합계: 먹인 양 ${sum.milkMl}mL · 직수 ${sum.breast.n}회 ${sum.breast.min}분 · 유축 ${sum.pump.n}회 ${sum.pump.ml}mL · 잠 ${minutesText(sum.sleep.min)} · 소변 ${sum.diaper.pee} · 대변 ${sum.diaper.poo}`);
