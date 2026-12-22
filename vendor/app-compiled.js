@@ -195,6 +195,8 @@ const {
   newMedals,
   accessSummary,
   timeAgo,
+  milestoneNow,
+  dayCount,
   tempStage,
   fhrCheck,
   crlGuide,
@@ -233,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v80";
+const APP_VERSION = "v81";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -262,6 +264,75 @@ const sb = sbReady ? window.supabase.createClient(SB_URL, SB_KEY, {
     detectSessionInUrl: false
   }
 }) : null;
+
+/* 📊 Supabase 전송량 추정 — 저장소에서 받은 파일 크기를 모아 1분마다(또는 앱을 내릴 때) DB 에 더한다.
+   썸네일·미리보기는 서비스워커가 실제 크기를 알려 주고(캐시 적중은 0), 원본·영상은 여기서 센다.
+   usage_add 가 없으면(006 13장 전) 조용히 멈춘다. 추정치라 틀려도 앱 동작엔 영향 없다. */
+const EG = window.TotoCore.Egress;
+const egressMeter = (() => {
+  let pending = 0,
+    dead = false,
+    started = false,
+    busy = false;
+  const known = new Map(); // 저장 경로 → 올릴 때 잰 크기
+  const add = n => {
+    if (!dead && n > 0 && Number.isFinite(n)) pending += n;
+  };
+  const flush = async () => {
+    if (dead || busy || pending < 1 || !sb) return;
+    const n = Math.round(pending);
+    pending = 0;
+    busy = true;
+    try {
+      const {
+        error
+      } = await sb.rpc("usage_add", {
+        p_bytes: n
+      });
+      if (error) {
+        if (/PGRST202|42883|Could not find|does not exist/i.test(`${error.code} ${error.message}`)) dead = true;else pending += n;
+      }
+    } catch (e) {
+      pending += n;
+    }
+    busy = false;
+  };
+  const swOn = () => !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+  const start = () => {
+    if (started || !sb) return;
+    started = true;
+    if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", ev => {
+      const d = ev.data;
+      if (d && d.type === "toto-egress") add(Number(d.bytes) || 0);
+    });
+    try {
+      new PerformanceObserver(list => {
+        for (const en of list.getEntries()) {
+          const c = EG.classifyStorageUrl(en.name);
+          if (!c || en.deliveryType === "cache") continue;
+          if (c.kind !== "original" && swOn()) continue; // 서비스워커가 센다
+          add(en.encodedBodySize > 0 ? en.encodedBodySize : EG.estimateBytes(c.kind, known.get(c.path)));
+        }
+      }).observe({
+        type: "resource",
+        buffered: true
+      });
+    } catch (e) {/* 오래된 브라우저 */}
+    setInterval(flush, 60000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flush();
+    });
+  };
+  return {
+    start,
+    add,
+    flush,
+    remember: (path, bytes) => {
+      if (path && bytes > 0) known.set(path, bytes);
+    }
+  };
+})();
+window.__totoEgress = egressMeter; // E2E·디버그용
 
 /* 쓰기 지시(FieldValue 흉내)와 날짜 변환은 vendor/toto-core.js 한 벌만 쓴다.
    모든 쓰기가 지나가는 길목인데 여기 사본은 테스트가 없었다.
@@ -2775,25 +2846,12 @@ const BornHome = ({
       className: "mt-1 text-[12px] text-teal-600 dark:text-teal-400 underline min-h-[44px]"
     }, "\u2696\uFE0F \uCD9C\uC0DD \uBAB8\uBB34\uAC8C\xB7\uD0A4 \uC801\uAE30"));
   })(), (() => {
-    // 다가오는 기념일 D-day (100일/200일/돌/2돌)
-    const ms = [{
-      d: 100,
-      n: "100일"
-    }, {
-      d: 200,
-      n: "200일"
-    }, {
-      d: 365,
-      n: "첫 돌"
-    }, {
-      d: 730,
-      n: "두 돌"
-    }];
-    const up = ms.find(m => m.d >= ageInfo.days);
-    return up ? /*#__PURE__*/React.createElement("p", {
+    // 다가오는 기념일 D-day (한 달 · 50일 · 100일 · 6개월 · 200일 · 300일 · 돌) — 축하 중엔 아래 카드가 대신한다
+    const r = milestoneNow(baby.birthDate, ymd(new Date(now)));
+    return r.next && !r.current ? /*#__PURE__*/React.createElement("p", {
       className: "text-sm text-teal-600 mt-1 font-medium"
-    }, "\uD83C\uDF82 ", up.n, "\uAE4C\uC9C0 D-", up.d - ageInfo.days) : null;
-  })()), /*#__PURE__*/React.createElement(Card, {
+    }, "\uD83C\uDF82 ", r.next.label, "\uAE4C\uC9C0 D-", r.dLeft) : null;
+  })()), /*#__PURE__*/React.createElement(MilestoneCard, null), isAdmin && /*#__PURE__*/React.createElement(EgressAlert, null), /*#__PURE__*/React.createElement(Card, {
     className: `p-4 ${overdue ? "ring-2 ring-amber-400" : ""}`
   }, /*#__PURE__*/React.createElement("div", {
     className: "flex items-center justify-between"
@@ -7352,6 +7410,7 @@ const usePhotos = (max = 300) => {
         id: d.id,
         ...d.data()
       }));
+      for (const p of rows) egressMeter.remember(p.storagePath, p.bytes);
       // 비공개 버킷이라 표시용 서명 URL 을 따로 발급받아 붙인다
       // 영상 원본은 <img> 로 못 그린다 — 표시용 주소는 미리보기(첫 프레임)만 쓴다
       const map = await signPaths(rows.flatMap(p => AL.isVideo(p) ? [p.thumbPath, p.previewPath] : [p.thumbPath, p.previewPath, p.storagePath]));
@@ -7712,6 +7771,20 @@ const Gallery = ({
   const [uploader, setUploader] = useState("all"); // 관리자 업로더별 필터
   const [detail, setDetail] = useState(null); // index
   const [showSlide, setShowSlide] = useState(false);
+  // 🎂 기념일 카드의 "그동안 사진 보기" — 갤러리를 열면서(또는 이미 열려 있으면) 바로 슬라이드쇼
+  useEffect(() => {
+    const open = () => {
+      try {
+        sessionStorage.removeItem("toto-open-slide");
+      } catch (e) {}
+      setShowSlide(true);
+    };
+    try {
+      if (sessionStorage.getItem("toto-open-slide")) open();
+    } catch (e) {}
+    window.addEventListener("toto-open-slide", open);
+    return () => window.removeEventListener("toto-open-slide", open);
+  }, []);
   const [usageOpen, setUsageOpen] = useState(false); // 📦 저장 용량 (관리자·부모)
   const [favOnly, setFavOnly] = useState(false); // ⭐ 내 즐겨찾기만
   const [pendingOnly, setPendingOnly] = useState(false); // ⏳ 승인 기다리는 사진만 (관리자)
@@ -10044,6 +10117,59 @@ const MedalGrid = ({
     }, Math.min(val, m.goal), "/", m.goal));
   }));
 };
+/* 🎂 기념일 축하 카드 — 한 달 · 50일 · 100일 · 6개월 · 200일 · 300일 · 돌.
+   그날부터 3일 동안 홈(관람자는 갤러리 위)에 뜬다. 날 수는 백일 셈법(태어난 날 = 1일). */
+const MilestoneCard = () => {
+  const baby = useBaby();
+  const now = useNow(60000);
+  const r = milestoneNow(baby && baby.birthDate, ymd(new Date(now)));
+  if (!r.current) return null;
+  return /*#__PURE__*/React.createElement(MilestoneCardBody, {
+    baby: baby,
+    m: r.current
+  });
+};
+const MilestoneCardBody = ({
+  baby,
+  m
+}) => {
+  const growths = useRecords("growth", 60); // 축하하는 3일 동안만 읽는다
+  const name = baby && baby.name || "아기";
+  const ws = (growths || []).filter(g => g.weight != null && Number.isFinite(Number(g.weight))).sort((a, b) => (toDate(a.at) || 0) - (toDate(b.at) || 0));
+  const first = ws[0],
+    last = ws[ws.length - 1];
+  const gain = first && last && first !== last ? Math.round((Number(last.weight) - Number(first.weight)) * 100) / 100 : null;
+  const openSlides = () => {
+    ssSet("toto-ss-filter", {
+      range: "custom",
+      from: baby.birthDate,
+      to: m.date,
+      people: [],
+      kind: "photo"
+    });
+    try {
+      sessionStorage.setItem("toto-open-slide", "1");
+    } catch (e) {}
+    window.dispatchEvent(new Event("toto-open-slide"));
+    if (!/^#\/gallery/.test(location.hash) && document.querySelector(".app-shell nav")) location.hash = "#/gallery";
+  };
+  return /*#__PURE__*/React.createElement(Card, {
+    className: "milestone-card p-5 text-center bg-gradient-to-br from-amber-50 via-rose-50 to-violet-50 dark:from-slate-800 dark:to-slate-800 ring-2 ring-amber-200 dark:ring-amber-700"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "text-5xl",
+    "aria-hidden": "true"
+  }, m.emoji), /*#__PURE__*/React.createElement("h2", {
+    className: "text-xl font-bold text-slate-800 dark:text-white mt-1"
+  }, name, " ", m.label, " \uCD95\uD558\uD574\uC694! \uD83C\uDF89"), /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-500 dark:text-slate-300 mt-1"
+  }, fmtDot(new Date(baby.birthDate + "T00:00:00")), " \u2192 ", fmtDot(new Date(m.date + "T00:00:00")), " \xB7 ", dayCount(baby.birthDate, m.date), "\uC77C\uC9F8"), first && last && first !== last && /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-600 dark:text-slate-200 mt-2"
+  }, "\u2696\uFE0F ", first.weight, "kg \u2192 ", /*#__PURE__*/React.createElement("b", null, last.weight, "kg"), gain != null && gain > 0 ? ` (+${gain}kg)` : ""), /*#__PURE__*/React.createElement(Btn, {
+    onClick: openSlides,
+    className: "w-full mt-3"
+  }, "\uD83D\uDCF8 \uADF8\uB3D9\uC548 \uC0AC\uC9C4 \uC2AC\uB77C\uC774\uB4DC\uC1FC"));
+};
+
 /* 🎉 새 메달 축하 팝업 (모든 역할 공통)
    예전엔 토스트였고 처음 열 때는 건너뛰어서, 앱을 여는 순간 생기는 접속 메달은
    한 번도 축하받지 못했다. 이제 이 기기에서 아직 축하하지 않은 메달을 하나씩
@@ -10370,7 +10496,7 @@ const DbFixCard = () => {
       }
     };
     (async () => {
-      const [s004, s005, s006a, s006b, s006c, s006d] = await Promise.all([probe("invite_code_exists", {
+      const [s004, s005, s006a, s006b, s006c, s006d, s006e] = await Promise.all([probe("invite_code_exists", {
         p_code: ""
       }), probe("can_read_media_path", {
         p: ""
@@ -10384,6 +10510,8 @@ const DbFixCard = () => {
         p_media: null
       }),
       // 11장 사진 조회수
+      probe("usage_info", undefined),
+      // 13장 전송량 추정
       (async () => {
         // 12장 사진 댓글 (표)
         try {
@@ -10396,7 +10524,7 @@ const DbFixCard = () => {
           return "unknown";
         }
       })()]);
-      const parts = [s006a, s006b, s006c, s006d];
+      const parts = [s006a, s006b, s006c, s006d, s006e];
       const s006 = parts.every(v => v === true) ? true : parts.some(v => v === false) ? false : "unknown";
       // 006 이 막 적용됐으면 앱 전체가 새 기능을 쓰도록 다시 묻는다
       if (s006 === true) albumFeat.probe(true);
@@ -10530,7 +10658,7 @@ const DbFixCard = () => {
   }, "\uD83D\uDCF8 ", albumPack ? albumPack.label : "006 앨범"), /*#__PURE__*/React.createElement("p", {
     className: "dbfix-006-status text-[12px] leading-relaxed text-slate-500 dark:text-slate-300",
     role: "status"
-  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글을 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글이 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
+  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정을 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정이 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-amber-700 dark:text-amber-300"
   }, "\uC704\uC758 004\xB7005 \uB97C \uBA3C\uC800 \uC801\uC6A9\uD55C \uB4A4\uC5D0 \uD558\uC138\uC694."), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-5 gap-1.5"
@@ -10708,6 +10836,142 @@ const DeskBackupCard = ({
 };
 
 /* 📦 저장 용량 카드 — 더보기 '저장 공간' 과 사진 탭 버튼이 같이 쓴다 */
+/* 📊 전송량 — 로그인하면 세기 시작 */
+const EgressStarter = () => {
+  const {
+    user
+  } = useAuth();
+  useEffect(() => {
+    if (user) egressMeter.start();
+  }, [user]);
+  return null;
+};
+// 관리자: 이번 청구 주기 추정 전송량 (usage_info). 없으면(006 13장 전) null
+const useEgress = () => {
+  const [info, setInfo] = useState(undefined); // undefined=읽는 중, null=없음
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!sb) {
+      setInfo(null);
+      return;
+    }
+    let alive = true;
+    egressMeter.flush().finally(() => sb.rpc("usage_info").then(({
+      data,
+      error
+    }) => {
+      if (alive) setInfo(error || !data ? null : data);
+    }, () => alive && setInfo(null)));
+    return () => {
+      alive = false;
+    };
+  }, [tick]);
+  const now = useNow(60000);
+  const view = info ? EG.egressView(Number(info.bytes) || 0, String(info.cycle_start), ymd(new Date(now)), Number(info.limit) || EG.EGRESS_FREE) : null;
+  return {
+    info,
+    view,
+    refresh: () => setTick(t => t + 1)
+  };
+};
+const EGRESS_TIP = "원본을 데스크탑 저장소로 옮기거나, 영상은 엄마·아빠만 보게 하면 줄어요.";
+const EgressCard = () => {
+  const {
+    info,
+    view,
+    refresh
+  } = useEgress();
+  if (info === undefined) return /*#__PURE__*/React.createElement(Card, {
+    className: "egress-card p-4"
+  }, /*#__PURE__*/React.createElement(Spinner, null));
+  if (!view) return /*#__PURE__*/React.createElement(Card, {
+    className: "egress-card p-4 space-y-1"
+  }, /*#__PURE__*/React.createElement("h3", {
+    className: "text-sm font-bold text-slate-700 dark:text-slate-200"
+  }, "\uD83D\uDCCA \uC774\uBC88 \uB2EC \uC804\uC1A1\uB7C9 (Egress)"), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-500"
+  }, "\uC544\uC9C1 \uC138\uC9C0 \uC54A\uC544\uC694. \uB354\uBCF4\uAE30 \u2192 \uD83D\uDEE0 DB \uBCF4\uC548 \uC218\uC815\uC5D0\uC11C 006 SQL \uC744 \uB2E4\uC2DC \uC801\uC6A9\uD558\uBA74 \uCF1C\uC838\uC694."));
+  const pct = Math.min(100, view.pct);
+  const bar = view.level === "over" ? "bg-rose-500" : view.level === "warn" ? "bg-amber-400" : view.level === "watch" ? "bg-amber-300" : "bg-teal-500";
+  const md = d => String(d).slice(5).replace("-", "/");
+  return /*#__PURE__*/React.createElement(Card, {
+    className: "egress-card p-4 space-y-2"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-baseline justify-between gap-2"
+  }, /*#__PURE__*/React.createElement("h3", {
+    className: "text-sm font-bold text-slate-700 dark:text-slate-200"
+  }, "\uD83D\uDCCA \uC774\uBC88 \uB2EC \uC804\uC1A1\uB7C9 (Egress)"), /*#__PURE__*/React.createElement("span", {
+    className: `egress-pct text-sm font-bold tabular-nums ${view.level === "ok" ? "text-teal-600 dark:text-teal-400" : view.level === "over" ? "text-rose-500" : "text-amber-500"}`
+  }, "\uC57D ", fmtBytes(view.bytes), " \xB7 ", view.pct, "%")), /*#__PURE__*/React.createElement("div", {
+    className: "h-2.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden",
+    role: "progressbar",
+    "aria-valuenow": Math.round(pct),
+    "aria-valuemin": 0,
+    "aria-valuemax": 100,
+    "aria-label": "Supabase \uC804\uC1A1\uB7C9"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: `h-full ${bar}`,
+    style: {
+      width: `${pct}%`
+    }
+  })), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-500 dark:text-slate-400"
+  }, md(info.cycle_start), " ~ ", md(view.cycleEnd), " \uC911 ", view.day, "\uC77C\uC9F8 \xB7 \uC774 \uC18D\uB3C4\uBA74 \uC8FC\uAE30 \uB05D\uC5D0 \uC57D ", /*#__PURE__*/React.createElement("b", null, fmtBytes(view.projected)), " (", view.projectedPct, "%) \xB7 \uD55C\uB3C4 ", fmtBytes(view.limit)), view.level !== "ok" && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-amber-600 dark:text-amber-400"
+  }, view.level === "over" ? "한도를 넘었어요. " : view.level === "warn" ? "한도의 80%를 넘었어요. " : "이 속도면 한도를 넘어요. ", EGRESS_TIP), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-400"
+  }, "\uC571\uC774 \uBC1B\uC740 \uC0AC\uC9C4\xB7\uC601\uC0C1 \uD06C\uAE30\uB97C \uC13C \uCD94\uC815\uCE58\uC608\uC694 (\uC774 \uAE30\uB2A5\uC744 \uCF20 \uB4A4\uBD80\uD130). \uC815\uD655\uD55C \uAC12\uC740 Supabase \uB300\uC2DC\uBCF4\uB4DC \u2192 Usage.", /*#__PURE__*/React.createElement("button", {
+    onClick: refresh,
+    className: "ml-1 underline min-h-[32px]"
+  }, "\uC0C8\uB85C\uACE0\uCE68")));
+};
+// 홈 경고 — 80% 를 넘었거나 이 속도면 넘을 때 (관리자, 하루 한 번 닫기)
+const EgressAlert = () => {
+  const {
+    view
+  } = useEgress();
+  const key = "toto-egress-hide:" + ymd(new Date());
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return !!localStorage.getItem(key);
+    } catch (e) {
+      return false;
+    }
+  });
+  if (!view || view.level === "ok" || hidden) return null;
+  const hide = () => {
+    try {
+      localStorage.setItem(key, "1");
+    } catch (e) {}
+    setHidden(true);
+  };
+  return /*#__PURE__*/React.createElement(Card, {
+    className: `egress-alert p-4 ring-2 ${view.level === "over" ? "ring-rose-300" : "ring-amber-300"}`
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "flex items-start gap-2"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "text-2xl",
+    "aria-hidden": "true"
+  }, "\uD83D\uDCCA"), /*#__PURE__*/React.createElement("div", {
+    className: "flex-1 min-w-0"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm font-bold text-slate-800 dark:text-white"
+  }, view.level === "over" ? "Supabase 전송량 한도를 넘었어요" : view.level === "warn" ? `Supabase 전송량 ${view.pct}% 사용` : `전송량이 빨라요 — 이 속도면 ${view.projectedPct}%`), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-500 dark:text-slate-400 mt-0.5"
+  }, "\uC57D ", fmtBytes(view.bytes), " / ", fmtBytes(view.limit), " \xB7 ", view.day, "/", view.days, "\uC77C\uC9F8. ", EGRESS_TIP), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2 mt-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "text-sm",
+    onClick: () => {
+      location.hash = "#/more/storage";
+    }
+  }, "\uC790\uC138\uD788 \u203A"), /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "text-sm",
+    onClick: hide
+  }, "\uC624\uB298\uC740 \uADF8\uB9CC")))));
+};
 const UsageCard = ({
   usage
 }) => {
@@ -10781,7 +11045,7 @@ const StorageUsageModal = ({
     className: "space-y-3"
   }, /*#__PURE__*/React.createElement(UsageCard, {
     usage: usage
-  }), isAdmin && /*#__PURE__*/React.createElement(Btn, {
+  }), isAdmin && /*#__PURE__*/React.createElement(EgressCard, null), isAdmin && /*#__PURE__*/React.createElement(Btn, {
     variant: "ghost",
     className: "w-full text-sm",
     onClick: () => {
@@ -10935,7 +11199,7 @@ const StorageCards = () => {
   const deskOn = savedOn && desk.client;
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(UsageCard, {
     usage: usage
-  }), /*#__PURE__*/React.createElement(Card, {
+  }), /*#__PURE__*/React.createElement(EgressCard, null), /*#__PURE__*/React.createElement(Card, {
     className: "p-4 space-y-3 storage-desk"
   }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h3", {
     className: "font-bold text-slate-800 dark:text-white"
@@ -12093,13 +12357,15 @@ const ViewerApp = ({
   }, /*#__PURE__*/React.createElement(Header, {
     dark: dark,
     setDark: setDark
-  }), /*#__PURE__*/React.createElement(MedalWatcher, null), /*#__PURE__*/React.createElement(DbHealthBanner, null), /*#__PURE__*/React.createElement("main", {
+  }), /*#__PURE__*/React.createElement(MedalWatcher, null), /*#__PURE__*/React.createElement(EgressStarter, null), /*#__PURE__*/React.createElement(DbHealthBanner, null), /*#__PURE__*/React.createElement("main", {
     className: "app-main"
   }, /*#__PURE__*/React.createElement("div", {
     className: "px-4 pt-3"
   }, /*#__PURE__*/React.createElement("p", {
     className: "text-xs text-slate-400"
-  }, "\uAD00\uB78C \uACC4\uC815 \xB7 \uC0AC\uC9C4 \uAC10\uC0C1 \u2764\uFE0F \xB7 \uD3B8\uC9C0 \uC791\uC131 \xB7 \uBA54\uB2EC \uC218\uC9D1", pendingReady ? " · 사진 올리기(관리자 승인 후 공개)" : "", "\uC774 \uAC00\uB2A5\uD574\uC694")), tab === "gallery" && /*#__PURE__*/React.createElement(Gallery, {
+  }, "\uAD00\uB78C \uACC4\uC815 \xB7 \uC0AC\uC9C4 \uAC10\uC0C1 \u2764\uFE0F \xB7 \uD3B8\uC9C0 \uC791\uC131 \xB7 \uBA54\uB2EC \uC218\uC9D1", pendingReady ? " · 사진 올리기(관리자 승인 후 공개)" : "", "\uC774 \uAC00\uB2A5\uD574\uC694")), tab === "gallery" && /*#__PURE__*/React.createElement("div", {
+    className: "px-4 pt-3"
+  }, /*#__PURE__*/React.createElement(MilestoneCard, null)), tab === "gallery" && /*#__PURE__*/React.createElement(Gallery, {
     canUpload: pendingReady,
     openUpload: () => setUpOpen(true)
   }), pendingReady && /*#__PURE__*/React.createElement(UploadModal, {
@@ -12886,7 +13152,7 @@ const MainApp = () => {
   }, /*#__PURE__*/React.createElement(Header, {
     dark: dark,
     setDark: setDark
-  }), /*#__PURE__*/React.createElement(MedalWatcher, null), /*#__PURE__*/React.createElement(InstallBanner, null), /*#__PURE__*/React.createElement(DbHealthBanner, null), /*#__PURE__*/React.createElement(DeskTrustPrompt, null), /*#__PURE__*/React.createElement("main", {
+  }), /*#__PURE__*/React.createElement(MedalWatcher, null), /*#__PURE__*/React.createElement(EgressStarter, null), /*#__PURE__*/React.createElement(InstallBanner, null), /*#__PURE__*/React.createElement(DbHealthBanner, null), /*#__PURE__*/React.createElement(DeskTrustPrompt, null), /*#__PURE__*/React.createElement("main", {
     className: "app-main"
   }, tab === "dashboard" && /*#__PURE__*/React.createElement(Dashboard, {
     go: go,

@@ -12,7 +12,7 @@
    ⚠️ 정적 파일 요청에 앱 화면(app.html)을 돌려주지 않는다.
       예전에는 .js 가 실패하면 HTML 이 돌아와서 앱이 이상하게 깨졌다.
    배포할 때 CACHE 버전을 올리면 이전 캐시가 정리된다. */
-const CACHE = "toto-v80";
+const CACHE = "toto-v81";
 
 /* app.html 이 vendor/*.js?v=NN 으로 부르므로, 미리 담을 때도 같은 주소를
    써야 한다. 주소가 다르면 오프라인에서 못 찾는다.
@@ -41,7 +41,20 @@ const THUMBS_MAX = 1500;            // 썸네일 20KB·미리보기 200KB 안팎
 const THUMB_RE = /^\/storage\/v1\/object\/sign\/family-media\/.+_[tp]\.jpg$/;
 const isThumb = (u) => /\.supabase\.(co|in)$/.test(u.hostname) && THUMB_RE.test(u.pathname);
 
-async function thumbFirst(req) {
+/* 📊 네트워크로 받은 썸네일·미리보기 크기를 앱에 알려 준다 (Supabase 전송량 추정용).
+   캐시에서 꺼낸 건 전송이 없으니 안 센다. */
+async function reportEgress(clientId, res) {
+  try {
+    let n = Number(res.headers.get("content-length")) || 0;
+    if (!n) n = (await res.clone().blob()).size;
+    if (!n) return;
+    const c = clientId ? await self.clients.get(clientId) : null;
+    const target = c || (await self.clients.matchAll({ type: "window" }))[0];
+    if (target) target.postMessage({ type: "toto-egress", bytes: n });
+  } catch (e) { /* 못 세도 그만 */ }
+}
+
+async function thumbFirst(req, clientId) {
   const u = new URL(req.url);
   const key = u.origin + u.pathname;          // ?token= 은 뗀다
   const c = await caches.open(THUMBS);
@@ -50,6 +63,7 @@ async function thumbFirst(req) {
   // <img> 는 no-cors(불투명 응답)라 담으면 용량이 부풀고 상태도 모른다 → cors 로 다시 받는다
   const res = await fetch(req.url, { mode: "cors", credentials: "omit" });
   if (res.status === 200) {
+    reportEgress(clientId, res);
     await c.put(key, res.clone());
     trimThumbs(c);
   }
@@ -126,7 +140,7 @@ const cacheable = (res) => res && res.status === 200 && (res.type === "basic" ||
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method === "GET" && !req.headers.has("authorization") && isThumb(new URL(req.url))) {
-    e.respondWith(thumbFirst(req).catch(() => fetch(req)));
+    e.respondWith(thumbFirst(req, e.clientId || e.resultingClientId).catch(() => fetch(req)));
     return;
   }
   if (req.method !== "GET" || BYPASS.test(req.url)) return;

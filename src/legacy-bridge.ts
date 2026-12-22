@@ -33,6 +33,7 @@ import { createStorage } from "@/lib/storage";
 import { canSeePhoto, canSeeLetter, likeCountOf, likedByMe } from "@/lib/visibility";
 import { MEDALS, medalStats, earnedMedals, medalProgress, newMedals } from "@/lib/medals";
 import { accessSummary, timeAgo } from "@/lib/access";
+import { milestoneDates, milestoneNow, dayCount } from "@/lib/milestones";
 import { tempStage, fhrCheck, crlGuide, roleLabel, ROLE_LABEL } from "@/lib/guides";
 import { createDbHealth, isAuthExpired } from "@/lib/dbHealth";
 import { daysOld, ageTag, stampText, photoDay, groupByDay, monthGrid, shiftMonth, WEEKDAYS_KO, dayTitle, daySections } from "@/lib/photoCalendar";
@@ -44,6 +45,7 @@ import * as Album from "@/lib/album";
 import * as RecordTabs from "@/lib/recordTabs";
 import * as Dedupe from "@/lib/dedupe";
 import * as Slides from "@/lib/slideshow";
+import * as Egress from "@/lib/egress";
 import * as Report from "@/lib/report";
 import { escapeHtml, safeImgSrc, maskEmail } from "@/lib/html";
 
@@ -73,6 +75,8 @@ export const TotoCore = {
   // 메달
   MEDALS, medalStats, earnedMedals, medalProgress, newMedals,
   accessSummary, timeAgo,
+  // 기념일 (한 달 · 50일 · 100일 …)
+  milestoneDates, milestoneNow, dayCount,
   // 참고 안내 · 등급 이름
   tempStage, fhrCheck, crlGuide, roleLabel, ROLE_LABEL,
   // DB 연결 상태 ("불러오지 못함" 을 "없음" 으로 보이지 않게)
@@ -87,6 +91,8 @@ export const TotoCore = {
   RecordTabs,
   Dedupe,
   Slides,
+  // 📊 Supabase 전송량 추정
+  Egress,
   // 인쇄 창처럼 HTML 을 직접 만드는 자리의 이스케이프
   escapeHtml, safeImgSrc, maskEmail,
 } as const;

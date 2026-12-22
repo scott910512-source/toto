@@ -92,8 +92,24 @@ begin
   end if;
 end $mcg$;
 
-create or replace function public.album_features()
-returns jsonb
-language sql immutable set search_path = public as $$
-  select '{"version": 7}'::jsonb;
-$$;
+create table if not exists public.usage_meter (
+  family_id   uuid not null,
+  cycle_start date not null,
+  bytes       bigint not null default 0,
+  updated_at  timestamptz not null default now(),
+  primary key (family_id, cycle_start)
+);
+
+alter table public.usage_meter enable row level security;
+
+revoke all on public.usage_meter from public;
+
+do $umr$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on public.usage_meter from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke all on public.usage_meter from authenticated';
+  end if;
+end $umr$;

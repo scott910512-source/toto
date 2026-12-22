@@ -370,6 +370,22 @@ expect "남의 댓글은 못 지운다"                        "$(askq "$A_FAMIL
 expect "관리자는 남의 댓글을 지운다"                  "$(askq "$A_ADMIN"  "with d as (delete from public.media_comments where id = '$GC' returning 1) select count(*) from d")" 1
 expect "로그인 전(anon)은 못 본다"                    "$(askq "" "select count(*) from public.media_comments" anon)" ERR:42501
 
+echo "▶ 006 · 📊 전송량 추정"
+uadd() { askq "$1" "select public.usage_add($2); select 'ok'" authenticated commit; }
+expect "할머니 몫 1MB 더하기"                          "$(uadd "$A_GRAND" 1048576)" ok
+expect "아빠 몫 2MB 더하기"                            "$(uadd "$A_ADMIN" 2097152)" ok
+expect "음수는 무시"                                   "$(uadd "$A_GRAND" -999999)" ok
+expect "아빠는 가족 합계를 본다 (3MB)"                 "$(askq "$A_ADMIN"  "select public.usage_info() ->> 'bytes'")" 3145728
+expect "한 번에 500MB 넘게는 못 더한다"                "$(uadd "$A_GRAND" 9999999999)" ok
+expect "그래서 합계 503MB"                             "$(askq "$A_ADMIN"  "select public.usage_info() ->> 'bytes'")" $((3145728 + 524288000))
+expect "친척은 합계를 못 본다"                         "$(askq "$A_FAMILY" "select coalesce(public.usage_info()::text, 'null')")" null
+expect "다른집 관리자에겐 0 (가족별)"                  "$(askq "$B_ADMIN"  "select public.usage_info() ->> 'bytes'")" 0
+expect "차단된 친척은 더하지 못한다 (조용히 무시)"     "$(uadd "$A_BLOCKED" 1048576)" ok
+expect "그래도 503MB"                                  "$(askq "$A_ADMIN"  "select public.usage_info() ->> 'bytes'")" $((3145728 + 524288000))
+expect "표를 직접 읽을 수 없다"                        "$(askq "$A_ADMIN"  "select count(*) from public.usage_meter")" ERR:42501
+expect "주기 시작일은 청구일(기본 20일)"               "$(askq "$A_ADMIN"  "select extract(day from (public.usage_info() ->> 'cycle_start')::date)")" 20
+expect "로그인 전(anon)은 부를 수 없다"                "$(askq "" "select public.usage_add(1)" anon)" ERR:42501
+
 echo "▶ 006 · 🍼 또또 답장 하루 5번 (아이디당)"
 take() { askq "$1" "select public.toto_reply_take()" authenticated commit; }
 expect "처음엔 5번 남음"                              "$(askq "$A_FAMILY" "select public.toto_reply_left()")" 5

@@ -60,6 +60,8 @@ export type Seed = {
   mediaViews?: Array<{ media_id: string; user_id: string; name: string; n: number }>;
   /** 006 12장(사진 댓글)이 DB 에 있나. 기본 true (albumReady 일 때) */
   comments?: boolean;
+  /** 006 13장 전송량 추정 — { bytes, cycle_start }. false 면 함수가 없다. 기본 0 바이트, 이번 달 20일 */
+  egress?: { bytes: number; cycle_start?: string } | false;
   /** 미리 있는 댓글 */
   mediaComments?: Array<Record<string, unknown>>;
   /** 로그인한 사람의 접속 날짜(login_days)·마지막 접속 */
@@ -81,7 +83,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], loginDays: [], lastLogin: "",
+    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], loginDays: [], lastLogin: "", egress: { bytes: 0 },
     ...seed,
   };
 
@@ -323,6 +325,22 @@ export function stubScript(seed: Seed = {}): string {
         var mine = DB.media_views.filter(function (v) { return v.media_id === mid; });
         return Promise.resolve({ data: { total: mine.reduce(function (a, v) { return a + v.n; }, 0),
           people: mine.map(function (v) { return { name: v.name, n: v.n, last_at: new Date().toISOString() }; }) }, error: null });
+      }
+      /* 006 13장 — 전송량 추정. usage_add 로 더한 값은 window.__egressAdded 에 남긴다 */
+      if (fn === "usage_add" || fn === "usage_info") {
+        if (!SEED.albumReady || SEED.egress === false) {
+          return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn + " in the schema cache" } });
+        }
+        var eg = SEED.egress || { bytes: 0 };
+        DB.egress = DB.egress == null ? eg.bytes : DB.egress;
+        if (fn === "usage_add") {
+          DB.egress += Number(args && args.p_bytes) || 0;
+          window.__egressAdded = (window.__egressAdded || 0) + (Number(args && args.p_bytes) || 0);
+          return Promise.resolve({ data: null, error: null });
+        }
+        if (SEED.role !== "admin") return Promise.resolve({ data: null, error: null });
+        var cs = eg.cycle_start || (function () { var d = new Date(Date.now() + 9 * 3600000); var y = d.getUTCFullYear(), m = d.getUTCMonth(); if (d.getUTCDate() < 20) { m -= 1; if (m < 0) { m = 11; y -= 1; } } return y + "-" + String(m + 1).padStart(2, "0") + "-20"; })();
+        return Promise.resolve({ data: { cycle_start: cs, bytes: DB.egress, limit: 5368709120 }, error: null });
       }
       if (fn === "toto_reply_left") {
         if (!SEED.albumReady || SEED.albumVersion < 7 || SEED.replyLimit === false) {

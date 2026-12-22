@@ -1210,7 +1210,7 @@ var TotoCoreBundle = function(exports) {
     return earnedMedals(u).filter((m) => !s.has(m.id));
   }
   const KST = 9 * 3600 * 1e3;
-  const DAY = 864e5;
+  const DAY$2 = 864e5;
   function kstDay(d) {
     return new Date(d.getTime() + KST).toISOString().slice(0, 10);
   }
@@ -1225,7 +1225,7 @@ var TotoCoreBundle = function(exports) {
     const ms2 = now.getTime() - d.getTime();
     if (ms2 < 6e4) return "방금";
     if (ms2 < 36e5) return `${Math.floor(ms2 / 6e4)}분 전`;
-    const dayDiff = Math.round((Date.parse(kstDay(now)) - Date.parse(kstDay(d))) / DAY);
+    const dayDiff = Math.round((Date.parse(kstDay(now)) - Date.parse(kstDay(d))) / DAY$2);
     if (dayDiff <= 0) return `${Math.floor(ms2 / 36e5)}시간 전`;
     if (dayDiff === 1) return "어제";
     if (dayDiff < 7) return `${dayDiff}일 전`;
@@ -1234,7 +1234,7 @@ var TotoCoreBundle = function(exports) {
   }
   function accessSummary(users2, now) {
     const today = kstDay(now);
-    const days7 = Array.from({ length: 7 }, (_, i) => kstDay(new Date(now.getTime() - (6 - i) * DAY)));
+    const days7 = Array.from({ length: 7 }, (_, i) => kstDay(new Date(now.getTime() - (6 - i) * DAY$2)));
     const rows = (users2 || []).map((u) => {
       const set = new Set(Array.isArray(u.loginDays) ? u.loginDays.map(String) : []);
       const week = days7.map((d) => set.has(d));
@@ -1253,6 +1253,59 @@ var TotoCoreBundle = function(exports) {
     });
     rows.sort((a, b) => (b.lastLogin ? b.lastLogin.getTime() : -1) - (a.lastLogin ? a.lastLogin.getTime() : -1));
     return { rows, todayCount: rows.filter((r) => r.today).length, weekCount: rows.filter((r) => r.weekDays > 0).length };
+  }
+  const DEFS = [
+    { key: "m1", label: "한 달", emoji: "🌙", months: 1 },
+    { key: "d50", label: "50일", emoji: "🌼", days: 50 },
+    { key: "d100", label: "100일", emoji: "💯", days: 100 },
+    { key: "m6", label: "6개월", emoji: "🌈", months: 6 },
+    { key: "d200", label: "200일", emoji: "🌟", days: 200 },
+    { key: "d300", label: "300일", emoji: "🍀", days: 300 },
+    { key: "y1", label: "첫 돌", emoji: "🎂", months: 12 },
+    { key: "y2", label: "두 돌", emoji: "🎉", months: 24 }
+  ];
+  const parse$1 = (s) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "").trim());
+    return m ? [+m[1], +m[2], +m[3]] : null;
+  };
+  const fmt = (t) => new Date(t).toISOString().slice(0, 10);
+  const utc = (y, m, d) => Date.UTC(y, m - 1, d);
+  const DAY$1 = 864e5;
+  function milestoneDates(birth) {
+    const b = parse$1(birth);
+    if (!b) return [];
+    const [y, m, d] = b;
+    return DEFS.map((def) => {
+      let t;
+      if (def.days) t = utc(y, m, d) + (def.days - 1) * DAY$1;
+      else {
+        const total = m - 1 + (def.months || 0);
+        const ty = y + Math.floor(total / 12), tm = total % 12 + 1;
+        const last = new Date(Date.UTC(ty, tm, 0)).getUTCDate();
+        t = utc(ty, tm, Math.min(d, last));
+      }
+      return { key: def.key, label: def.label, emoji: def.emoji, date: fmt(t) };
+    }).sort((a, b2) => a.date.localeCompare(b2.date));
+  }
+  function milestoneNow(birth, today, celebrateDays = 3) {
+    const list = milestoneDates(birth);
+    const t = parse$1(today);
+    if (!list.length || !t) return { current: null, next: null, dLeft: null };
+    const tt = utc(t[0], t[1], t[2]);
+    let current = null;
+    for (const m of list) {
+      const p = parse$1(m.date);
+      const mt = utc(p[0], p[1], p[2]);
+      if (tt >= mt && tt < mt + celebrateDays * DAY$1) current = m;
+    }
+    const next = list.find((m) => m.date > today) || null;
+    const dLeft = next ? Math.round((Date.parse(next.date) - tt) / DAY$1) : null;
+    return { current, next, dLeft };
+  }
+  function dayCount(birth, day) {
+    const b = parse$1(birth), t = parse$1(day);
+    if (!b || !t) return null;
+    return Math.round((utc(t[0], t[1], t[2]) - utc(b[0], b[1], b[2])) / DAY$1) + 1;
   }
   function tempStage(t) {
     if (t == null || !Number.isFinite(t)) return null;
@@ -1831,6 +1884,61 @@ var TotoCoreBundle = function(exports) {
     rangeBounds,
     readSlideOpts
   }, Symbol.toStringTag, { value: "Module" }));
+  const THUMB_EST = 25 * 1024;
+  const PREVIEW_EST = 200 * 1024;
+  const ORIGINAL_EST = 3.2 * 1024 * 1024;
+  const EGRESS_FREE = 5 * 1024 ** 3;
+  function classifyStorageUrl(url) {
+    let u;
+    try {
+      u = new URL(url);
+    } catch {
+      return null;
+    }
+    if (!/\.supabase\.(co|in)$/.test(u.hostname)) return null;
+    const m = /^\/storage\/v1\/object\/(?:sign|public|authenticated)\/[^/]+\/(.+)$/.exec(u.pathname);
+    if (!m) return null;
+    let path = m[1];
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+    }
+    const kind = /_t\.jpg$/.test(path) ? "thumb" : /_p\.jpg$/.test(path) ? "preview" : "original";
+    return { kind, path };
+  }
+  function estimateBytes(kind, known) {
+    if (typeof known === "number" && Number.isFinite(known) && known > 0) return Math.round(known);
+    return kind === "thumb" ? THUMB_EST : kind === "preview" ? PREVIEW_EST : ORIGINAL_EST;
+  }
+  const DAY = 864e5;
+  const parse = (s) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || "");
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : NaN;
+  };
+  function egressView(bytes, cycleStart, today, limit = EGRESS_FREE) {
+    const s = parse(cycleStart), t = parse(today);
+    if (!Number.isFinite(s) || !Number.isFinite(t)) return null;
+    const sd = new Date(s);
+    const next = Date.UTC(sd.getUTCFullYear(), sd.getUTCMonth() + 1, sd.getUTCDate());
+    const days = Math.round((next - s) / DAY);
+    const day = Math.min(days, Math.max(1, Math.round((t - s) / DAY) + 1));
+    const b = Math.max(0, Number(bytes) || 0);
+    const projected = Math.round(b / day * days);
+    const pct = Math.round(b / limit * 1e3) / 10;
+    const projectedPct = Math.round(projected / limit * 1e3) / 10;
+    const level = pct >= 100 ? "over" : pct >= 80 ? "warn" : projectedPct >= 100 ? "watch" : "ok";
+    return { bytes: b, limit, pct, day, days, projected, projectedPct, cycleEnd: new Date(next - DAY).toISOString().slice(0, 10), level };
+  }
+  const Egress = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+    __proto__: null,
+    EGRESS_FREE,
+    ORIGINAL_EST,
+    PREVIEW_EST,
+    THUMB_EST,
+    classifyStorageUrl,
+    egressView,
+    estimateBytes
+  }, Symbol.toStringTag, { value: "Module" }));
   const REPORT_TYPES = ["feeding", "pump", "sleep", "diaper", "solid", "growth"];
   const REPORT_COUNT = { day: 31, week: 12, month: 12 };
   const num = (v) => {
@@ -2192,6 +2300,10 @@ var TotoCoreBundle = function(exports) {
     newMedals,
     accessSummary,
     timeAgo,
+    // 기념일 (한 달 · 50일 · 100일 …)
+    milestoneDates,
+    milestoneNow,
+    dayCount,
     // 참고 안내 · 등급 이름
     tempStage,
     fhrCheck,
@@ -2232,6 +2344,8 @@ var TotoCoreBundle = function(exports) {
     RecordTabs,
     Dedupe,
     Slides,
+    // 📊 Supabase 전송량 추정
+    Egress,
     // 인쇄 창처럼 HTML 을 직접 만드는 자리의 이스케이프
     escapeHtml,
     safeImgSrc,
