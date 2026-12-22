@@ -58,3 +58,16 @@ test("4) 다이어리에 '탯줄 떨어진 날' 칸이 있다", async ({ page })
   await page.goto("/app.html#/records/milestone", { waitUntil: "load" });
   await expect(page.getByText("탯줄 떨어진 날").first()).toBeVisible({ timeout: 15_000 });
 });
+
+test("4) 👪 부모만 사진 전부 고르기 → 계속 숨길 것만 빼고 다시 보이기", async ({ page }) => {
+  await open(page, { role: "admin", photos: 3, privatePhotos: 0, albumReady: true, mediaPatch: { m0: { vis: "parents" }, m1: { vis: "parents" }, m2: { vis: "parents" } } });
+  await page.getByRole("button", { name: /사진 가리기/ }).click();
+  await page.getByRole("button", { name: /부모만 사진 전부 고르기/ }).click();
+  const bar = page.getByRole("region", { name: "사진 가리기" });
+  await expect(bar).toContainText("3장 고름");
+  await page.getByRole("button", { name: /님의 사진 고르기/ }).nth(0).click();   // 이건 계속 숨긴다
+  await expect(bar).toContainText("2장 고름");
+  await page.getByRole("button", { name: /다시 보이기/ }).click();
+  await expect.poll(async () => (await updates(page)).length).toBe(2);
+  expect(await updates(page)).toEqual([{ vis: "public" }, { vis: "public" }]);
+});

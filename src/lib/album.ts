@@ -83,8 +83,10 @@ export function visOptions(ready: boolean): VisOption[] {
   ];
 }
 
-/** 새로 올릴 때 기본 공개 범위 */
-export const defaultVis = (ready: boolean): Vis => (ready ? "parents" : "public");
+/** 새로 올릴 때 기본 공개 범위 — 초대한 가족 모두 (v8.6~).
+    숨기고 싶으면 올릴 때 👪 부모만 · 🔒 나만보기를 고르거나, 나중에 🙈 가리기. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export const defaultVis = (_ready?: boolean): Vis => "public";
 
 /** 준비 전 DB 에 parents 를 보내면 check 제약에 걸린다 → 보낼 값으로 정리 */
 export function visForDb(vis: unknown, ready: boolean): Vis {

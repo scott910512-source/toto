@@ -108,10 +108,10 @@ test.describe("준비 전 (006 없음) — 예전과 똑같이", () => {
 });
 
 test.describe("올리기 (006 있음)", () => {
-  test("2) 기본은 👪 부모만 · 메모 · 태그(정해진 것 + 직접) 가 그대로 저장된다 · id 는 앱이 정한 uuid", async ({ page }) => {
+  test("2) 기본은 👨‍👩‍👧 초대한 가족 (v8.6) · 메모 · 태그(정해진 것 + 직접) 가 그대로 저장된다 · id 는 앱이 정한 uuid", async ({ page }) => {
     await open(page, { role: "admin", photos: 0, privatePhotos: 0, albumReady: true }, "#/gallery");
     const dlg = await openUpload(page);
-    await expect(dlg.getByRole("radio", { name: "👪 부모만" })).toHaveAttribute("aria-checked", "true");
+    await expect(dlg.getByRole("radio", { name: "👨‍👩‍👧 초대한 가족" })).toHaveAttribute("aria-checked", "true");
     await dlg.locator("input[multiple]").setInputFiles("icon-192.png");
     await dlg.getByLabel("한 줄 메모").fill("처음으로 눈을 맞춘 날");
     await dlg.getByRole("button", { name: "첫 목욕" }).click();
@@ -122,7 +122,7 @@ test.describe("올리기 (006 있음)", () => {
     await dlg.getByRole("button", { name: "업로드", exact: true }).click();
     await expect(dlg).not.toBeVisible();
     const [row] = await mediaInserts(page);
-    expect(row).toMatchObject({ vis: "parents", caption: "처음으로 눈을 맞춘 날", tags: ["첫 목욕", "첫 뒤집기"], type: "image" });
+    expect(row).toMatchObject({ vis: "public", caption: "처음으로 눈을 맞춘 날", tags: ["첫 목욕", "첫 뒤집기"], type: "image" });
     expect(row).not.toHaveProperty("duration_sec");
     expect(row!.id).toMatch(/^[0-9a-f-]{36}$/);
   });
@@ -160,7 +160,7 @@ test.describe("올리기 (006 있음)", () => {
     expect(ups.some((u) => /_p\.jpg$/.test(u.path!))).toBe(true);
     expect(ups.some((u) => /_t\.jpg$/.test(u.path!))).toBe(true);
     const [row] = await mediaInserts(page);
-    expect(row).toMatchObject({ type: "video", duration_sec: 12.5, mime: "video/mp4", vis: "parents", width: 640, height: 360 });
+    expect(row).toMatchObject({ type: "video", duration_sec: 12.5, mime: "video/mp4", vis: "public", width: 640, height: 360 });
     expect(row!.storage_path).toMatch(/_o\.mp4$/);
     expect(row!.preview_path).toMatch(/_p\.jpg$/);
   });

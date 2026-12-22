@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v8.5";
+const APP_VERSION = "v8.6";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1256,6 +1256,10 @@ const DeskTrustPrompt = () => {
 /* 나이·주수 계산은 vendor/toto-core.js 한 벌만 쓴다.
    예전 사본은 Date.now() 에서 바로 빼서, 오후에 열면 하루가 틀어졌다.
    지금은 자정 기준으로 센다. 출생일이 미래면(오타) 임신 중으로 본다. */
+/* 수유 3시간 경고를 켜는 날 — 조리원에서는 수유를 조리원이 관리해서 앱 기록이 비어 있다.
+   아기 설정 feedAlertFrom(YYYY-MM-DD)이 있으면 그날부터, 없으면 조리원 퇴소일 2026-12-24 부터. */
+const FEED_ALERT_FROM_DEFAULT = "2026-12-24";
+const feedAlertOn = (baby, nowMs) => ymd(new Date(nowMs)) >= String(baby && baby.feedAlertFrom || FEED_ALERT_FROM_DEFAULT);
 const useBabyAge = () => {
   const baby = useBaby();
   const now = useNow(60000); // 자정을 넘기면 화면도 따라간다
@@ -2795,7 +2799,8 @@ const BornHome = ({
   }
   const avgMs = intervals.length ? Math.max(5400000, intervals.reduce((a, b) => a + b, 0) / intervals.length) : 3 * 3600000;
   const nextFeed = lastFeedDate ? new Date(lastFeedDate.getTime() + avgMs) : null;
-  const overdue = lastFeedDate && now - lastFeedDate.getTime() > 3 * 3600000; // 3시간 초과(임상 권고)
+  // 3시간 초과(임상 권고) 경고 — 조리원에 있는 동안은 수유를 조리원이 챙겨서 기록이 없다 → 시작일부터
+  const overdue = feedAlertOn(baby, now) && lastFeedDate && now - lastFeedDate.getTime() > 3 * 3600000;
 
   // 최근 7일 통계
   const weekly = [];
@@ -3233,6 +3238,7 @@ const ActivityLog = ({
    9. 수유 기록
    ======================================================================== */
 const FeedingTracker = () => {
+  const babyInfo = useBaby(); // 수유 3시간 경고 시작일
   const {
     user,
     profile
@@ -3270,7 +3276,7 @@ const FeedingTracker = () => {
   const last = items && items[0];
   const lastDate = last && toDate(last.at);
   const elapsedMin = lastDate ? Math.floor((now - lastDate) / 60000) : null;
-  const overdue = elapsedMin != null && elapsedMin > 180;
+  const overdue = feedAlertOn(babyInfo, now) && elapsedMin != null && elapsedMin > 180;
   const kindLabel = {
     breast: "직수",
     expressed: "모유",
@@ -7845,6 +7851,24 @@ const Gallery = ({
     endHide();
   };
   const hideVis = ready ? "parents" : "private";
+  /* 👪 부모만 전부 고르기 — 예전엔 올릴 때 기본이 '부모만' 이라 가린 것과 섞여 있다.
+     전부 고른 뒤, 계속 숨길 사진만 눌러 빼고 '다시 보이기' 를 누르면 된다. */
+  const pickAllParents = async () => {
+    try {
+      const {
+        data,
+        error
+      } = await sb.from("media").select("id").eq("vis", "parents").limit(5000);
+      if (error) throw error;
+      setPicked(new Set((data || []).map(r => r.id)));
+      setLim(n => Math.max(n, 1000)); // 고른 사진이 화면에 다 보이게
+      toast(`부모만 ${(data || []).length}장을 골랐어요. 계속 숨길 사진만 눌러서 빼 주세요.`, "info", {
+        ms: 6000
+      });
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
   /* 보기 방식은 셋 중 하나다: 기본(날짜순 목록) · 날짜별(달력) · 앨범(앨범 목록이나 그 안).
      예전에는 '앨범' 은 다른 화면으로 넘어가고 '날짜별' 은 껐다 켜는 버튼이라
      지금 무엇을 보고 있는지 한눈에 안 보였다. */
@@ -8053,7 +8077,12 @@ const Gallery = ({
     className: "text-sm text-rose-700 dark:text-rose-300"
   }, "\uAC00\uB9B4 \uC0AC\uC9C4\uC744 \uB20C\uB7EC \uACE0\uB974\uC138\uC694 \xB7 ", /*#__PURE__*/React.createElement("b", null, picked.size, "\uC7A5"), " \uACE0\uB984", /*#__PURE__*/React.createElement("br", null), /*#__PURE__*/React.createElement("span", {
     className: "text-[12px] text-slate-500 dark:text-slate-400"
-  }, ready ? "가리면 👪 부모만 볼 수 있어요." : "가리면 🔒 관리자와 올린 사람만 볼 수 있어요. (DB 006 적용 후엔 '부모만')")), /*#__PURE__*/React.createElement("div", {
+  }, ready ? "가리면 👪 부모만 볼 수 있어요." : "가리면 🔒 관리자와 올린 사람만 볼 수 있어요. (DB 006 적용 후엔 '부모만')")), ready && /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "w-full text-sm",
+    disabled: hiding,
+    onClick: pickAllParents
+  }, "\uD83D\uDC6A \uBD80\uBAA8\uB9CC \uC0AC\uC9C4 \uC804\uBD80 \uACE0\uB974\uAE30 (\uAC00\uB9B0 \uAC83\uB9CC \uBE7C\uACE0 \uD480 \uB54C)"), /*#__PURE__*/React.createElement("div", {
     className: "flex gap-2"
   }, /*#__PURE__*/React.createElement(Btn, {
     variant: "danger",

@@ -1536,7 +1536,7 @@ var TotoCoreBundle = function(exports) {
       { value: "private", label: "🔒 나만보기" }
     ];
   }
-  const defaultVis = (ready) => ready ? "parents" : "public";
+  const defaultVis = (_ready) => "public";
   function visForDb(vis, ready) {
     const v = String(vis || "public");
     if (v === "private") return "private";

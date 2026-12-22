@@ -53,7 +53,7 @@ describe("공개 범위", () => {
     expect(visOptions(false).map((o) => o.value)).toEqual(["public", "private"]);
     expect(visOptions(true).map((o) => o.value)).toEqual(["parents", "public", "private"]);
     expect(visOptions(true)[0]!.label).toContain("부모만");
-    expect(defaultVis(true)).toBe("parents");
+    expect(defaultVis(true)).toBe("public");   // v8.6: 기본은 초대한 가족
     expect(defaultVis(false)).toBe("public");
   });
   it("준비 전엔 parents 를 public 으로 바꿔 보낸다", () => {
