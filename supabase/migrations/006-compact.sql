@@ -896,6 +896,9 @@ declare
   v_n int := greatest(1, least(coalesce(p_n, 1), 500));
   v_ok boolean;
   v_targets jsonb;
+  v_key uuid := p_ref;           -- push_log 열쇠 (좋아요·답장은 따로 만든다)
+  v_only uuid;                   -- 이 사람에게만 (답장 = 편지 쓴 사람)
+  v_owner_only boolean := false; -- 관리자 + 올린 사람에게만 (댓글·좋아요)
 begin
   if v_uid is null or v_fam is null or not public.can_view() then return jsonb_build_object('skip', 'auth'); end if;
   select coalesce(nullif(display_name, ''), '가족') into v_name from public.profiles where id = v_uid;
@@ -929,6 +932,31 @@ begin
     if v_body is null then return jsonb_build_object('skip', 'not_found'); end if;
     v_title := '💬 ' || v_name || '님의 댓글';
     v_url := '#/gallery'; v_tag := 'comment';
+    v_owner_only := true;
+  elsif p_kind = 'like' then
+    select m.vis, m.uploaded_by into v_vis, v_owner
+      from public.media m
+     where m.id = p_ref and m.family_id = v_fam and v_uid = any(coalesce(m.liked_by, '{}'))
+       and public.can_see_media_vis(m.vis, m.uploaded_by);
+    if v_owner is null then return jsonb_build_object('skip', 'not_found'); end if;
+    v_key := md5('like:' || p_ref::text || ':' || v_uid::text)::uuid;
+    v_title := '❤️ 좋아요';
+    v_body := v_name || '님이 사진에 좋아요를 눌렀어요';
+    v_url := '#/gallery'; v_tag := 'like';
+    v_owner_only := true;
+  elsif p_kind = 'reply' then
+    select r.created_by, left(r.data ->> 'reply', 80),
+           md5('reply:' || r.id::text || ':' || coalesce(r.data ->> 'replyAt', ''))::uuid
+      into v_only, v_body, v_key
+      from public.records r
+     where r.id = p_ref and r.family_id = v_fam and r.type = 'letter'
+       and nullif(r.data ->> 'reply', '') is not null
+       and (r.created_by = v_uid or public.is_admin())
+       and r.created_at > now() - interval '30 days';
+    if v_only is null then return jsonb_build_object('skip', 'not_found'); end if;
+    v_title := '🍼 또또가 답장했어요';
+    v_vis := 'public'; v_owner := v_only;
+    v_url := '#/letters'; v_tag := 'reply';
   elsif p_kind = 'letter' then
     select coalesce(r.data ->> 'vis', 'public'), r.created_by into v_vis, v_owner
       from public.records r
@@ -941,15 +969,20 @@ begin
   else
     return jsonb_build_object('skip', 'kind');
   end if;
-  insert into public.push_log (kind, ref, user_id) values (p_kind, p_ref, v_uid) on conflict do nothing;
+  insert into public.push_log (kind, ref, user_id) values (p_kind, v_key, v_uid) on conflict do nothing;
   if not found then return jsonb_build_object('skip', 'dup'); end if;
   delete from public.push_log where at < now() - interval '7 days';
   select coalesce(jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]'::jsonb)
     into v_targets
     from public.push_subs s
-   where s.family_id = v_fam and s.user_id <> v_uid
+   where s.family_id = v_fam
      and coalesce(s.prefs ->> p_kind, 'true') <> 'false'
-     and public.push_can_see(s.user_id, v_fam, v_vis, v_owner);
+     and public.push_can_see(s.user_id, v_fam, v_vis, v_owner)
+     and case
+           when v_only is not null then s.user_id = v_only            -- 답장: 편지 쓴 사람만 (본인이어도)
+           when v_owner_only then s.user_id <> v_uid                  -- 댓글·좋아요: 관리자와 사진 올린 사람
+             and (s.user_id = v_owner or exists (select 1 from public.profiles p where p.id = s.user_id and p.role = 'admin'))
+           else s.user_id <> v_uid end;
   return jsonb_build_object('title', v_title, 'body', v_body, 'url', v_url, 'tag', v_tag, 'targets', v_targets);
 end;
 $$;

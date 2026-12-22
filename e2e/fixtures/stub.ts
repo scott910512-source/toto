@@ -385,7 +385,13 @@ export function stubScript(seed: Seed = {}): string {
         if (fn === "can_read_media_path") return Promise.resolve({ data: true, error: null });
       }
       if (fn === "invite_code_exists") return Promise.resolve({ data: String((args || {}).p_code) === "AB3K9Z", error: null });
-      if (fn === "toggle_like") return Promise.resolve({ data: [UID], error: null });
+      if (fn === "toggle_like") {   // 진짜 함수처럼 넣고/빼고 새 liked_by 를 돌려준다
+        var lm = MEDIA.find(function (m) { return m.id === (args || {}).p_media; });
+        if (!lm) return Promise.resolve({ data: [UID], error: null });
+        var lb = (lm.liked_by || []).slice();
+        lm.liked_by = lb.indexOf(UID) >= 0 ? lb.filter(function (x) { return x !== UID; }) : lb.concat([UID]);
+        return Promise.resolve({ data: lm.liked_by.slice(), error: null });
+      }
       return Promise.resolve({ data: true, error: null });
     },
     /* 🍼 Edge Function (toto-reply). 진짜 함수처럼 편지 data 에 답장을 합친다 */

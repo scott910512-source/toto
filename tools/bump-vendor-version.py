@@ -22,7 +22,8 @@ SW = "sw.js"
 
 app = open(APP, encoding="utf-8").read()
 
-m = re.search(r'const APP_VERSION = "v(\d+)"', app)
+# 버전: 큰 변화는 1.0·2.0, 나머지는 8.5·8.6 처럼 소수점 (예전 v84 같은 정수도 받는다)
+m = re.search(r'const APP_VERSION = "v(\d+(?:\.\d+)?)"', app)
 if not m:
     sys.exit("APP_VERSION 을 찾지 못했습니다")
 ver = m.group(1)
@@ -38,12 +39,12 @@ for f in ("toto-core.js", "toto-sql.js", "app-compiled.js"):
     else:
         # 이미 버전이 붙어 있으면 숫자만 맞춘다
         app, n = re.subn(
-            rf'<script src="vendor/{re.escape(f)}\?v=\d+"></script>',
+            rf'<script src="vendor/{re.escape(f)}\?v=[\d.]+"></script>',
             versioned, app)
         changed += n
 
 # 스타일시트(<link href="vendor/*.css">)도 같은 번호를 붙인다
-app, n = re.subn(r'href="vendor/([\w.-]+\.css)(?:\?v=\d+)?"', rf'href="vendor/\1?v={ver}"', app)
+app, n = re.subn(r'href="vendor/([\w.-]+\.css)(?:\?v=[\d.]+)?"', rf'href="vendor/\1?v={ver}"', app)
 changed += n
 
 open(APP, "w", encoding="utf-8").write(app)

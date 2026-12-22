@@ -84,7 +84,7 @@ test("6) vendor 주소에 버전이 붙어 있다 (새 HTML 에 옛 코드가 �
   await expect(page.locator("nav")).toBeVisible({ timeout: 15_000 });
 
   expect(asked.length, "vendor 파일을 하나도 안 불렀다").toBeGreaterThan(0);
-  const noVersion = asked.filter((u) => !/\?v=\d+/.test(u));
+  const noVersion = asked.filter((u) => !/\?v=\d+(\.\d+)?/.test(u));
   expect(noVersion, `버전 없는 주소: ${noVersion.join(", ")}`).toEqual([]);
 
   // 화면에 찍히는 버전과 같은 번호여야 한다
@@ -92,7 +92,7 @@ test("6) vendor 주소에 버전이 붙어 있다 (새 HTML 에 옛 코드가 �
     const el = [...document.querySelectorAll("script")].find((s) => s.src.includes("app-compiled"));
     return el ? new URL(el.src).searchParams.get("v") : null;
   });
-  expect(appVer).toMatch(/^\d+$/);
+  expect(appVer).toMatch(/^\d+(\.\d+)?$/);
 });
 
 /* ── 미리 만든 Tailwind CSS ──────────────────────────────────────────── */

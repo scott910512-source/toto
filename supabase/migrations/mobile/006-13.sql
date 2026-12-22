@@ -3,6 +3,33 @@
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
 
+create or replace function public.push_self()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]'::jsonb)
+    from public.push_subs s where s.user_id = auth.uid() and public.can_view();
+$$;
+
+create or replace function public.push_gone(p_endpoint text)
+returns void
+language sql volatile security definer set search_path = public as $$
+  delete from public.push_subs where endpoint = p_endpoint and family_id = public.my_family_id() and public.can_view();
+$$;
+
+revoke execute on function public.push_subscribe(text, text, text, jsonb) from public;
+
+revoke execute on function public.push_unsubscribe(text) from public;
+
+revoke execute on function public.push_mine(text) from public;
+
+revoke execute on function public.push_can_see(uuid, uuid, text, uuid) from public;
+
+revoke execute on function public.push_claim(text, uuid, int) from public;
+
+revoke execute on function public.push_self() from public;
+
+revoke execute on function public.push_gone(text) from public;
+
 do $psg$
 begin
   if exists (select 1 from pg_roles where rolname = 'anon') then

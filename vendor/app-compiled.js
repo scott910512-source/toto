@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v84";
+const APP_VERSION = "v8.5";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -7283,11 +7283,14 @@ const useMySaved = uid => {
 // 그래서 DB 함수(toggle_like)를 통해 승인된 가족 누구나 누를 수 있게 한다.
 const toggleLike = async (photo, uid) => {
   const {
+    data,
     error
   } = await sb.rpc("toggle_like", {
     p_media: photo.id
   });
   if (error) throw error;
+  // 📣 새로 누른 경우만 (취소는 알리지 않음) — 받을 사람(관리자 + 올린 사람)은 DB 가 정한다
+  if (Array.isArray(data) && data.includes(uid)) notifyPush("like", photo.id);
 };
 
 /* 즐겨찾기 넣기/빼기 — 내 계정(saved_photos)에만. 지금 상태는 화면이 이미 안다(useMySaved).
@@ -10012,8 +10015,12 @@ const LetterEditor = ({
         // 🍼 또또 자동 답장 — 기다리지 않는다. 함수가 없거나 실패해도 편지는 이미 저장됐다
         if (ref && ref.id && !(baby && baby.autoReply === false)) {
           askTotoReply(ref.id, false).then(r => {
-            if (r && r.reply) toast("🍼 또또가 답장했어요! 편지를 열어 보세요." + (typeof r.left === "number" ? ` (오늘 ${r.left}번 남음)` : ""), "success");
-          }).catch(() => {});
+            if (r && r.reply) {
+              notifyPush("reply", ref.id);
+              toast("🍼 또또가 답장했어요! 편지를 열어 보세요." + (typeof r.left === "number" ? ` (오늘 ${r.left}번 남음)` : ""), "success");
+            }
+          }) // 📣 답장 알림은 서버가 ~15초 뒤에 보낸다
+          .catch(() => {});
         }
         // 편지 횟수 +1 (메달용)
         await COL.users().doc(user.uid).update({
@@ -10895,6 +10902,12 @@ const PUSH_KINDS = [{
 }, {
   k: "letter",
   l: "💌 새 편지"
+}, {
+  k: "like",
+  l: "❤️ 좋아요"
+}, {
+  k: "reply",
+  l: "🍼 또또 답장"
 }];
 const pushSupported = () => typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 const b64uToBytes = s => {
@@ -11133,7 +11146,7 @@ const PushCard = () => {
     className: "text-base font-bold text-slate-800 dark:text-white"
   }, "\uD83D\uDD14 \uC0C8 \uC18C\uC2DD \uC54C\uB9BC"), /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-500 dark:text-slate-400 mt-0.5"
-  }, "\uC0C8 \uC0AC\uC9C4\xB7\uB313\uAE00\xB7\uD3B8\uC9C0\uAC00 \uC62C\uB77C\uC624\uBA74 \uC774 \uAE30\uAE30\uB85C \uC54C\uB824 \uB4DC\uB824\uC694. \uAE30\uAE30\uB9C8\uB2E4 \uB530\uB85C \uCF1C\uC694.")), st.loading ? /*#__PURE__*/React.createElement(Spinner, null) : !st.supported ? /*#__PURE__*/React.createElement("p", {
+  }, "\uC0C8 \uC0AC\uC9C4\xB7\uD3B8\uC9C0, \uB610\uB610 \uB2F5\uC7A5\uC774 \uC624\uBA74 \uC774 \uAE30\uAE30\uB85C \uC54C\uB824 \uB4DC\uB824\uC694. \uB313\uAE00\xB7\uC88B\uC544\uC694\uB294 \uB0B4\uAC00 \uC62C\uB9B0 \uC0AC\uC9C4\uB9CC \uC640\uC694(\uAD00\uB9AC\uC790\uB294 \uBAA8\uB450). \uAE30\uAE30\uB9C8\uB2E4 \uB530\uB85C \uCF1C\uC694.")), st.loading ? /*#__PURE__*/React.createElement(Spinner, null) : !st.supported ? /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500"
   }, st.noSw ? "앱을 홈 화면에 설치한 뒤, 홈 화면의 또또 아이콘으로 열어서 켜 주세요." : "이 브라우저는 알림을 지원하지 않아요. 아이폰은 iOS 16.4 이상에서 홈 화면에 추가한 앱으로 열어 주세요.") : st.on ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("p", {
     className: "push-status text-sm font-bold text-teal-600 dark:text-teal-400"

@@ -420,7 +420,50 @@ expect "승인 대기 문구"                                "$(run -At -d "$DB"
 run -At -d "$DB" -c "update public.media set uploaded_at = now() - interval '2 hours' where id = '$M2'; delete from public.push_log where ref = '$M2'" >/dev/null
 expect "30분 지난 사진은 안 알린다"                    "$(claim "$A_PARENT" media $M2)" not_found
 CM=$(run -At -d "$DB" -c "insert into public.media_comments (media_id, family_id, user_id, author_name, body) values ('$M1', '$FA', '$A_GRAND', '할머니', '예쁘다') returning id")
-expect "할머니 댓글 → 아빠·엄마 (친척은 댓글 알림 끔)" "$(claim "$A_GRAND" comment "$CM")" 2
+expect "할머니 댓글(엄마 사진) → 아빠·엄마 (관리자 + 올린 사람만)" "$(claim "$A_GRAND" comment "$CM")" 2
+expect "같은 댓글은 두 번 안 알린다"                   "$(claim "$A_GRAND" comment "$CM")" dup
+CM2=$(run -At -d "$DB" -c "insert into public.media_comments (media_id, family_id, user_id, author_name, body) values ('$M3', '$FA', '$A_PARENT', '엄마', '귀엽다') returning id")
+expect "엄마 댓글(아빠 사진) → 아빠 1명 (나는 빼고)"   "$(claim "$A_PARENT" comment "$CM2")" 1
+M5=c1000000-0000-0000-0000-000000000005; newm $M5 "$A_ADMIN" public
+run -At -d "$DB" -c "update public.push_subs set prefs = '{}'::jsonb where endpoint = '$EP/family'" >/dev/null   # 친척도 댓글 알림 켬
+CM3=$(run -At -d "$DB" -c "insert into public.media_comments (media_id, family_id, user_id, author_name, body) values ('$M5', '$FA', '$A_GRAND', '할머니', '멋지다') returning id")
+expect "할머니 댓글(아빠 사진) → 아빠만 (엄마·친척은 안 올린 사람)" "$(claim "$A_GRAND" comment "$CM3")" 1
+CM4=$(run -At -d "$DB" -c "insert into public.media_comments (media_id, family_id, user_id, author_name, body) values ('$M5', '$FA', '$A_ADMIN', '아빠', '고마워요') returning id")
+expect "아빠가 자기 사진에 댓글 → 아무에게도 안 간다"  "$(claim "$A_ADMIN" comment "$CM4")" 0
+expect "남의 댓글로는 못 알린다"                       "$(claim "$A_PARENT" comment "$CM3")" not_found
+run -At -d "$DB" -c "update public.push_subs set prefs = jsonb_build_object('comment', false) where endpoint = '$EP/family'" >/dev/null
+likem() { run -At -d "$DB" -c "update public.media set liked_by = array_append(coalesce(liked_by, '{}'), '$2'::uuid) where id = '$1'" >/dev/null; }
+expect "좋아요 안 누르고는 못 알린다"                  "$(claim "$A_GRAND" like $M1)" not_found
+likem $M1 "$A_GRAND"
+expect "할머니 좋아요(엄마 사진) → 아빠·엄마 (친척은 안 올린 사람)" "$(claim "$A_GRAND" like $M1)" 2
+expect "같은 사람·같은 사진 좋아요는 한 번만"          "$(claim "$A_GRAND" like $M1)" dup
+likem $M1 "$A_ADMIN"
+expect "좋아요 제목"                                   "$(claimj "$A_ADMIN" like $M1 1 title)" "❤️ 좋아요"
+likem $M1 "$A_PARENT"
+expect "엄마가 자기 사진에 좋아요 → 아빠만 (나는 빼고)" "$(claim "$A_PARENT" like $M1)" 1
+likem $M5 "$A_ADMIN"
+expect "아빠가 자기 사진에 좋아요 → 아무에게도 안 간다" "$(claim "$A_ADMIN" like $M5)" 0
+likem $M5 "$A_FAMILY"; run -At -d "$DB" -c "update public.media set liked_by = array_remove(liked_by, '$A_FAMILY'::uuid) where id = '$M5'" >/dev/null
+expect "좋아요 취소한 사진은 안 알린다"                "$(claim "$A_FAMILY" like $M5)" not_found
+likem $M3 "$B_ADMIN"
+expect "다른집 사람의 좋아요로는 못 알린다"            "$(claim "$B_ADMIN" like $M3)" not_found
+LR=$(run -At -d "$DB" -c "insert into public.records (type, family_id, created_by, data) values ('letter', '$FA', '$A_GRAND', jsonb_build_object('vis', 'public', 'text', '또또야 보고싶어', 'reply', '할머니 안녕하세요! 저도 보고 싶어요 ' || repeat('🍼', 100), 'replyAt', '2026-12-22T00:00:00Z')) returning id")
+expect "또또 답장 → 편지 쓴 할머니 1명 (본인이어도)"   "$(claim "$A_GRAND" reply "$LR")" 1
+expect "같은 답장은 두 번 안 알린다"                   "$(claim "$A_GRAND" reply "$LR")" dup
+rat() { run -At -d "$DB" -c "update public.records set data = data || jsonb_build_object('replyAt', '$2') where id = '$1'" >/dev/null; }
+rat "$LR" 2026-12-22T00:01:00Z
+expect "관리자가 부른 답장 알림도 할머니 기기로만"     "$(askq "$A_ADMIN" "select public.push_claim('reply', '$LR', 1) -> 'targets' -> 0 ->> 'endpoint'" authenticated commit)" "$EP/grand"
+rat "$LR" 2026-12-22T00:02:00Z
+expect "답장 문구 = 답장 앞 80자"                      "$(claimj "$A_GRAND" reply "$LR" 1 body)" "$(run -At -d "$DB" -c "select left(data ->> 'reply', 80) from public.records where id = '$LR'")"
+rat "$LR" 2026-12-22T00:03:00Z
+expect "답장 제목"                                     "$(claimj "$A_ADMIN" reply "$LR" 1 title)" "🍼 또또가 답장했어요"
+rat "$LR" 2026-12-22T00:04:00Z
+expect "새 답장(replyAt 바뀜)은 관리자가 불러도 1명"   "$(claim "$A_ADMIN" reply "$LR")" 1
+rat "$LR" 2026-12-22T00:05:00Z
+expect "편지 쓴 사람·관리자가 아니면 못 부른다"       "$(claim "$A_FAMILY" reply "$LR")" not_found
+expect "다른집은 우리 편지로 못 부른다"               "$(claim "$B_ADMIN" reply "$LR")" not_found
+LN=$(run -At -d "$DB" -c "insert into public.records (type, family_id, created_by, data) values ('letter', '$FA', '$A_GRAND', jsonb_build_object('vis', 'public', 'text', '답장 아직')) returning id")
+expect "답장 없는 편지는 안 알린다"                    "$(claim "$A_GRAND" reply "$LN")" not_found
 LP=$(run -At -d "$DB" -c "insert into public.records (type, family_id, created_by, data) values ('letter', '$FA', '$A_GRAND', jsonb_build_object('vis', 'private')) returning id")
 LO=$(run -At -d "$DB" -c "insert into public.records (type, family_id, created_by, data) values ('letter', '$FA', '$A_FAMILY', jsonb_build_object('vis', 'public')) returning id")
 expect "나만보기 편지 → 관리자만"                      "$(claim "$A_GRAND" letter "$LP")" 1

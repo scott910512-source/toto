@@ -132,3 +132,53 @@ test("8) 켜기가 실패하면 띠가 그대로 남아 다시 누를 수 있다
   await expect(page.getByText("관리자가 아직 알림 키를 넣지 않았어요.")).toBeVisible();
   await expect(bar).toBeVisible();
 });
+
+test("9) 좋아요를 누르면 like 알림 (사진 id) · 취소하면 다시 부르지 않는다", async ({ page }) => {
+  await boot(page, { push: "ok" }, "#/gallery");
+  await page.locator('button[aria-label$="사진 열기"]').first().click();
+  const like = page.getByRole("button", { name: /^좋아요( 취소)?$/ });   // 사진 아래 🤍/❤️
+  await expect(like).toHaveCount(1, { timeout: 15_000 });
+  await like.click();
+  await expect.poll(async () => (await invokes(page)).filter((a) => a && a.kind === "like")).toHaveLength(1);
+  const sent = (await invokes(page)).find((a) => a && a.kind === "like")!;
+  expect(sent).toMatchObject({ op: "send", kind: "like" });
+  const liked = await page.evaluate(() => (window as unknown as { __E2E: { calls: Array<{ op: string; fn?: string; args?: { p_media?: string } }> } }).__E2E.calls
+    .filter((c) => c.op === "rpc" && c.fn === "toggle_like").map((c) => c.args && c.args.p_media));
+  expect(String(sent.ref)).toBe(String(liked[0]));
+
+  // 다시 누르면 취소 — 알림 함수는 더 부르지 않는다
+  await like.click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __E2E: { calls: Array<{ op: string; fn?: string }> } }).__E2E.calls
+    .filter((c) => c.op === "rpc" && c.fn === "toggle_like").length)).toBe(2);
+  await page.waitForTimeout(400);
+  expect((await invokes(page)).filter((a) => a && a.kind === "like")).toHaveLength(1);
+});
+
+test("10) 또또가 답장하면 reply 알림 (편지 id)", async ({ page }) => {
+  await boot(page, { push: "ok", totoReply: "ok" }, "#/letters");
+  await page.getByRole("button", { name: "+ 편지 쓰기" }).click();
+  await page.getByPlaceholder(/하고 싶은 이야기/).fill("또또야 사랑해");
+  await page.getByRole("dialog").getByRole("button", { name: "편지 남기기" }).click();
+  await expect(page.getByText("🍼 또또가 답장했어요!")).toBeVisible();
+  await expect.poll(async () => (await invokes(page)).filter((a) => a && a.kind === "reply")).toHaveLength(1);
+  const all = await invokes(page);
+  const letter = all.find((a) => a && a.kind === "letter")!;
+  const reply = all.find((a) => a && a.kind === "reply")!;
+  expect(reply).toMatchObject({ op: "send", kind: "reply" });
+  expect(String(reply.ref)).toBe(String(letter.ref));
+  expect(String(reply.ref)).toMatch(/^n/);
+});
+
+test("11) 켜면 ❤️ 좋아요 · 🍼 또또 답장도 고를 수 있다", async ({ page }) => {
+  await boot(page, { push: "ok" }, "#/more/push");
+  const card = page.locator(".push-card");
+  await expect(card).toContainText("내가 올린 사진");
+  await card.getByRole("button", { name: "🔔 이 기기로 알림 받기" }).click();
+  await expect(card.locator(".push-status")).toHaveText("✅ 이 기기로 알림이 와요");
+  await expect(card.getByLabel("❤️ 좋아요")).toBeChecked();
+  await expect(card.getByLabel("🍼 또또 답장")).toBeChecked();
+  await card.getByLabel("❤️ 좋아요").uncheck();
+  await expect(card.getByLabel("❤️ 좋아요")).not.toBeChecked();
+  const subs = await page.evaluate(() => (window as unknown as { __E2E: { pushSubs: Record<string, unknown> } }).__E2E.pushSubs);
+  expect(subs["https://push.example/e2e-device"]).toEqual({ like: false });
+});

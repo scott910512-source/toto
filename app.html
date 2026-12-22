@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=84"></script>
+  <script src="vendor/toto-core.js?v=8.5"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=84"></script>
+  <script src="vendor/toto-sql.js?v=8.5"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=84" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=8.5" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -520,7 +520,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v84";
+  const APP_VERSION = "v8.5";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -4756,8 +4756,10 @@
   // 좋아요는 "남의 사진"에도 눌러야 하는데, media 수정 권한은 올린 사람에게만 있다.
   // 그래서 DB 함수(toggle_like)를 통해 승인된 가족 누구나 누를 수 있게 한다.
   const toggleLike = async (photo, uid) => {
-    const { error } = await sb.rpc("toggle_like", { p_media: photo.id });
+    const { data, error } = await sb.rpc("toggle_like", { p_media: photo.id });
     if (error) throw error;
+    // 📣 새로 누른 경우만 (취소는 알리지 않음) — 받을 사람(관리자 + 올린 사람)은 DB 가 정한다
+    if (Array.isArray(data) && data.includes(uid)) notifyPush("like", photo.id);
   };
 
   /* 즐겨찾기 넣기/빼기 — 내 계정(saved_photos)에만. 지금 상태는 화면이 이미 안다(useMySaved).
@@ -6569,7 +6571,7 @@
           // 🍼 또또 자동 답장 — 기다리지 않는다. 함수가 없거나 실패해도 편지는 이미 저장됐다
           if (ref && ref.id && !(baby && baby.autoReply === false)) {
             askTotoReply(ref.id, false)
-              .then((r) => { if (r && r.reply) toast("🍼 또또가 답장했어요! 편지를 열어 보세요." + (typeof r.left === "number" ? ` (오늘 ${r.left}번 남음)` : ""), "success"); })
+              .then((r) => { if (r && r.reply) { notifyPush("reply", ref.id); toast("🍼 또또가 답장했어요! 편지를 열어 보세요." + (typeof r.left === "number" ? ` (오늘 ${r.left}번 남음)` : ""), "success"); } })   // 📣 답장 알림은 서버가 ~15초 뒤에 보낸다
               .catch(() => {});
           }
           // 편지 횟수 +1 (메달용)
@@ -7301,6 +7303,8 @@
     { k: "media", l: "📸 새 사진·영상" },
     { k: "comment", l: "💬 사진 댓글" },
     { k: "letter", l: "💌 새 편지" },
+    { k: "like", l: "❤️ 좋아요" },
+    { k: "reply", l: "🍼 또또 답장" },
   ];
   const pushSupported = () => typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const b64uToBytes = (s) => {
@@ -7432,7 +7436,7 @@
       <Card className="push-card p-4 space-y-3">
         <div>
           <h3 className="text-base font-bold text-slate-800 dark:text-white">🔔 새 소식 알림</h3>
-          <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">새 사진·댓글·편지가 올라오면 이 기기로 알려 드려요. 기기마다 따로 켜요.</p>
+          <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">새 사진·편지, 또또 답장이 오면 이 기기로 알려 드려요. 댓글·좋아요는 내가 올린 사진만 와요(관리자는 모두). 기기마다 따로 켜요.</p>
         </div>
         {st.loading ? <Spinner /> : !st.supported ? (
           <p className="text-sm text-slate-500">{st.noSw ? "앱을 홈 화면에 설치한 뒤, 홈 화면의 또또 아이콘으로 열어서 켜 주세요." : "이 브라우저는 알림을 지원하지 않아요. 아이폰은 iOS 16.4 이상에서 홈 화면에 추가한 앱으로 열어 주세요."}</p>
@@ -9267,7 +9271,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=84"></script>
+  <script src="vendor/app-compiled.js?v=8.5"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

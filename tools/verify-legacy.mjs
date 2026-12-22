@@ -105,8 +105,8 @@ if (existsSync("sw.js")) {
    "최신으로 새로고침" 을 눌러도 폰이 예전 화면을 계속 보여준다.
    실제로 한 번 겪은 문제라 검사로 고정한다. */
 if (existsSync("app.html") && existsSync("sw.js")) {
-  const v = readFileSync("app.html", "utf8").match(/APP_VERSION = "(v\d+)"/);
-  const c = readFileSync("sw.js", "utf8").match(/CACHE = "toto-(v\d+)"/);
+  const v = readFileSync("app.html", "utf8").match(/APP_VERSION = "(v\d+(?:\.\d+)?)"/);
+  const c = readFileSync("sw.js", "utf8").match(/CACHE = "toto-(v\d+(?:\.\d+)?)"/);
   if (!v || !c) {
     console.error("❌ 버전 표기를 찾지 못했습니다 (APP_VERSION / CACHE)");
     failed++;
@@ -119,7 +119,7 @@ if (existsSync("app.html") && existsSync("sw.js")) {
      어긋나면 새 HTML 이 옛 캐시의 코드를 받아 "업데이트했는데 그대로" 가 된다. */
   if (v) {
     const app = readFileSync("app.html", "utf8");
-    const urls = [...app.matchAll(/vendor\/([\w.-]+\.(?:js|css))\?v=(\d+)/g)];
+    const urls = [...app.matchAll(/vendor\/([\w.-]+\.(?:js|css))\?v=([\d.]+)/g)];
     const want = v[1].replace(/^v/, "");
     const wrong = urls.filter((u) => u[2] !== want).map((u) => `${u[1]}?v=${u[2]}`);
     const plain = [...app.matchAll(/(?:src|href)="vendor\/([\w.-]+\.(?:js|css))"/g)].map((u) => u[1]);

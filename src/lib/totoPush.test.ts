@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { b64u, unb64u, importVapid, vapidJwt, encryptPayload, handle, type Env } from "../../supabase/functions/toto-push/index";
+import { b64u, unb64u, importVapid, vapidJwt, encryptPayload, handle, REPLY_DELAY_MS, type Env } from "../../supabase/functions/toto-push/index";
 
 /* 📣 새 소식 알림 (supabase/functions/toto-push) — VAPID 서명 · 내용 암호화 · 권한 흐름 */
 
@@ -98,8 +98,12 @@ async function world(opts: { claim?: unknown; claimStatus?: number; pushStatus?:
     { endpoint: "https://push.example/a", p256dh: b1.p256dh, auth: b1.auth },
     { endpoint: "https://push.example/b", p256dh: b2.p256dh, auth: b2.auth },
   ];
+  const order: string[] = [];
+  const slept: number[] = [];
+  const sleep = async (ms: number) => { slept.push(ms); order.push(`sleep:${ms}`); };
   const fetchFn = async (url: string, init?: RequestInit) => {
     calls.push({ url, init });
+    order.push(url.startsWith("https://push.example/") ? "push" : url.replace(/^.*\/rpc\//, "rpc:"));
     if (url.includes("/rpc/push_claim")) {
       return new Response(JSON.stringify(opts.claim ?? { title: "📸 새 사진", body: "엄마님이 사진 3장을 올렸어요", url: "#/gallery", tag: "media", targets }), { status: opts.claimStatus ?? 200 });
     }
@@ -114,8 +118,8 @@ async function world(opts: { claim?: unknown; claimStatus?: number; pushStatus?:
   };
   const call = (body: unknown, auth = "Bearer user-token") => handle(new Request("https://fn.example/toto-push", {
     method: "POST", headers: { Origin: ORIGIN, Authorization: auth, apikey: "anon", "Content-Type": "application/json" }, body: JSON.stringify(body),
-  }), env, fetchFn, () => new Date("2026-12-22T10:00:00Z"));
-  return { env, v, b1, b2, calls, pushed, call };
+  }), env, fetchFn, () => new Date("2026-12-22T10:00:00Z"), sleep);
+  return { env, v, b1, b2, calls, pushed, call, order, slept };
 }
 
 describe("toto-push 함수", () => {
@@ -151,6 +155,30 @@ describe("toto-push 함수", () => {
     const r = await w.call({ op: "send", kind: "letter", ref: "c1000000-0000-0000-0000-000000000001" });
     expect(await r.json()).toEqual({ skip: "dup", sent: 0 });
     expect(w.pushed).toHaveLength(0);
+  });
+  it("🍼 편지 답장(reply): push_claim 먼저 → 15초 쉬고 → 보낸다", async () => {
+    const w = await world();
+    const r = await w.call({ op: "send", kind: "reply", ref: "c1000000-0000-0000-0000-000000000001" });
+    expect(await r.json()).toEqual({ sent: 2, failed: 0, gone: 0, total: 2 });
+    expect(REPLY_DELAY_MS).toBe(15000);
+    expect(w.slept).toEqual([15000]);
+    expect(w.order.slice(0, 2)).toEqual(["rpc:push_claim", "sleep:15000"]);
+    expect(w.order.indexOf("sleep:15000")).toBeLessThan(w.order.indexOf("push"));
+    expect(w.pushed).toHaveLength(2);
+  });
+  it("답장이라도 DB 가 건너뛰라면 기다리지 않는다", async () => {
+    const w = await world({ claim: { skip: "dup" } });
+    const r = await w.call({ op: "send", kind: "reply", ref: "c1000000-0000-0000-0000-000000000001" });
+    expect(await r.json()).toEqual({ skip: "dup", sent: 0 });
+    expect(w.slept).toEqual([]);
+  });
+  it("좋아요(like)는 바로 보낸다", async () => {
+    const w = await world();
+    const r = await w.call({ op: "send", kind: "like", ref: "c1000000-0000-0000-0000-000000000001" });
+    expect(await r.json()).toEqual({ sent: 2, failed: 0, gone: 0, total: 2 });
+    expect(w.slept).toEqual([]);
+    const claim = w.calls.find((c) => c.url.includes("push_claim"))!;
+    expect(JSON.parse(String(claim.init!.body)).p_kind).toBe("like");
   });
   it("시험 알림은 내 기기로", async () => {
     const w = await world();

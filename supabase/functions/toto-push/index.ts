@@ -1,8 +1,9 @@
 /* ============================================================================
    📣 새 소식 알림 — Supabase Edge Function "toto-push"
 
-   새 사진 · 댓글 · 편지를 올린 사람의 앱이 이 함수를 부르면,
+   새 사진 · 댓글 · 좋아요 · 편지를 올린 사람의 앱이 이 함수를 부르면,
    가족 폰(홈 화면에 설치한 또또 앱)으로 웹 푸시 알림을 보낸다.
+   🍼 또또의 편지 답장(reply)은 아기가 조금 뒤에 답한 것처럼 REPLY_DELAY_MS(15초) 쉬었다가 보낸다.
 
    ⚙️ 보안 설계
      · 받을 사람은 DB 가 정한다 (006 14장 push_claim). 이 함수는 부른 사람의
@@ -19,7 +20,7 @@
 
    요청 (POST, 로그인 토큰 필요)
      {op:"key"}                         → {key}  알림 구독에 쓸 공개 키
-     {op:"send", kind, ref, n}          → {sent, failed, gone}  kind = media | comment | letter
+     {op:"send", kind, ref, n}          → {sent, failed, gone}  kind = media | comment | like | letter | reply
      {op:"test"}                        → 내 기기들로 시험 알림
 
    이 파일은 다른 파일을 불러오지 않는다 — 대시보드 에디터에 통째로 붙이거나
@@ -132,9 +133,13 @@ export async function sendOne(t: Target, msg: Message, vapid: { key: CryptoKey; 
 const json = (status: number, obj: unknown, cors: Record<string, string>) =>
   new Response(JSON.stringify(obj), { status, headers: { ...cors, "Content-Type": "application/json; charset=utf-8" } });
 
-const KINDS = ["media", "comment", "letter"];
+const KINDS = ["media", "comment", "like", "letter", "reply"];
+/** 🍼 또또 자동 답장 알림은 바로 오지 않고 조금 뒤에 — 아기가 생각하고 답한 느낌 (함수 제한 시간보다 한참 짧게) */
+export const REPLY_DELAY_MS = 15000;
+export type SleepFn = (ms: number) => Promise<void>;
 
-export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, now: () => Date = () => new Date()): Promise<Response> {
+export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, now: () => Date = () => new Date(),
+  sleep: SleepFn = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<Response> {
   const origins = (env.ALLOWED_ORIGINS || "https://scott910512-source.github.io").split(",").map((s) => s.trim()).filter(Boolean);
   const origin = req.headers.get("Origin") || "";
   const cors: Record<string, string> = origins.includes(origin) ? {
@@ -193,6 +198,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, n
     if (c.skip) return json(200, { skip: c.skip, sent: 0 }, cors);
     targets = Array.isArray(c.targets) ? c.targets : [];
     msg = { title: String(c.title || "또또 소식"), body: String(c.body || ""), url: c.url || "#/", tag: c.tag || kind };
+    if (kind === "reply") await sleep(REPLY_DELAY_MS);   // 확인(중복 막기)은 먼저, 보내기는 조금 뒤에
   } else {
     return json(400, { error: "op 가 이상해요" }, cors);
   }
