@@ -938,15 +938,15 @@ begin
                 || case when v_n > 1 then ' ' || v_n || '개를' else '을' end || ' 올렸어요';
       if not v_ok and v_n > 1 then v_body := v_name || '님이 사진 ' || v_n || '장을 올렸어요'; end if;
     end if;
-    v_url := '#/gallery'; v_tag := 'media';
+    v_url := '#/gallery/p-' || p_ref::text; v_tag := 'media';
   elsif p_kind = 'comment' then
-    select m.vis, m.uploaded_by, left(c.body, 80) into v_vis, v_owner, v_body
+    select m.vis, m.uploaded_by, left(c.body, 80), m.id::text into v_vis, v_owner, v_body, v_url
       from public.media_comments c join public.media m on m.id = c.media_id
      where c.id = p_ref and c.family_id = v_fam and c.user_id = v_uid
        and c.created_at > now() - interval '30 minutes';
     if v_body is null then return jsonb_build_object('skip', 'not_found'); end if;
     v_title := '💬 ' || v_name || '님의 댓글';
-    v_url := '#/gallery'; v_tag := 'comment';
+    v_url := '#/gallery/p-' || v_url; v_tag := 'comment';     -- 누르면 그 사진이 열린다
     v_owner_only := true;
   elsif p_kind = 'like' then
     select m.vis, m.uploaded_by into v_vis, v_owner
@@ -957,7 +957,7 @@ begin
     v_key := md5('like:' || p_ref::text || ':' || v_uid::text)::uuid;
     v_title := '❤️ 좋아요';
     v_body := v_name || '님이 사진에 좋아요를 눌렀어요';
-    v_url := '#/gallery'; v_tag := 'like';
+    v_url := '#/gallery/p-' || p_ref::text; v_tag := 'like';
     v_owner_only := true;
   elsif p_kind = 'flag' then
     select m.uploaded_by, coalesce(m.flag_note, ''),
@@ -970,7 +970,7 @@ begin
     v_title := '🚩 가리기 요청';
     v_body := v_name || '님이 사진을 가려 달라고 했어요' || case when v_body <> '' then ' · ' || left(v_body, 60) else '' end;
     v_vis := 'pending'; v_owner := null;      -- pending + 주인 없음 → 관리자만 볼 수 있음
-    v_url := '#/gallery'; v_tag := 'flag';
+    v_url := '#/gallery/p-' || p_ref::text; v_tag := 'flag';
   elsif p_kind = 'reply' then
     select r.created_by, left(r.data ->> 'reply', 80),
            md5('reply:' || r.id::text || ':' || coalesce(r.data ->> 'replyAt', ''))::uuid

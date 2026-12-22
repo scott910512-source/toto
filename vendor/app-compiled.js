@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v8.8";
+const APP_VERSION = "v8.9";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -7323,6 +7323,121 @@ const toggleSave = async (photo, uid, isSaved) => {
    ======================================================================== */
 /* 갤러리 카드 — 사진만 깔끔하게. 날짜·생후 N일은 위 날짜 제목에, 올린 사람·좋아요는
    사진을 열면 보인다. 카드에는 내 즐겨찾기(⭐, 로그인한 사람마다 따로) 하나만. */
+/* 💬 사진별 댓글 수 + 안 읽은 댓글(N) — 갤러리 카드에 쓴다.
+   댓글 표(006 12장)에서 사진 id·쓴 사람·시각만 가볍게 한 번 읽고 모든 카드가 함께 쓴다.
+   "읽음" 은 이 기기에 사진별 마지막으로 본 시각을 둔다 (처음 켠 때 이전 댓글은 읽은 것으로). */
+const CSEEN_KEY = uid => `toto-cseen:${uid}`;
+const cStats = {
+  map: new Map(),
+  seen: null,
+  uid: null,
+  subs: new Set(),
+  at: 0,
+  busy: false
+};
+const cSeenLoad = uid => {
+  if (cStats.uid === uid && cStats.seen) return cStats.seen;
+  let v = null;
+  try {
+    v = JSON.parse(localStorage.getItem(CSEEN_KEY(uid)) || "null");
+  } catch (e) {}
+  if (!v || typeof v !== "object" || !v.base) {
+    v = {
+      base: new Date().toISOString(),
+      m: {}
+    };
+    try {
+      localStorage.setItem(CSEEN_KEY(uid), JSON.stringify(v));
+    } catch (e) {}
+  }
+  cStats.uid = uid;
+  cStats.seen = v;
+  return v;
+};
+const cStatsEmit = () => cStats.subs.forEach(f => f());
+const cStatsLoad = async (force = false) => {
+  if (!sb || cStats.busy || !force && Date.now() - cStats.at < 30000) return;
+  cStats.busy = true;
+  try {
+    const {
+      data,
+      error
+    } = await sb.from("media_comments").select("media_id,user_id,created_at").order("created_at", {
+      ascending: false
+    }).limit(3000);
+    if (error) return;
+    const map = new Map();
+    for (const r of data || []) {
+      const e = map.get(r.media_id) || {
+        n: 0,
+        last: {}
+      };
+      e.n += 1;
+      // 다른 사람이 쓴 것 중 가장 최근 (내 댓글은 안 읽음이 아니다)
+      if (r.created_at && (!e.lastOther || r.created_at > e.lastOther) && r.user_id !== cStats.uid) e.lastOther = r.created_at;
+      map.set(r.media_id, e);
+    }
+    cStats.map = map;
+    cStats.at = Date.now();
+    cStatsEmit();
+  } catch (e) {/* 댓글 표가 없으면 조용히 */} finally {
+    cStats.busy = false;
+  }
+};
+const markCommentsSeen = (uid, mediaId) => {
+  if (!uid || !mediaId) return;
+  const v = cSeenLoad(uid);
+  v.m[mediaId] = new Date().toISOString();
+  const ids = Object.keys(v.m);
+  if (ids.length > 2000) for (const k of ids.slice(0, ids.length - 2000)) delete v.m[k];
+  try {
+    localStorage.setItem(CSEEN_KEY(uid), JSON.stringify(v));
+  } catch (e) {}
+  cStatsEmit();
+};
+const useCommentStat = (uid, mediaId) => {
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const f = () => bump(n => n + 1);
+    cStats.subs.add(f);
+    if (uid) {
+      cSeenLoad(uid);
+      cStatsLoad();
+    }
+    return () => {
+      cStats.subs.delete(f);
+    };
+  }, [uid]);
+  const e = cStats.map.get(mediaId);
+  if (!e) return {
+    n: 0,
+    unread: false
+  };
+  const seen = uid ? cSeenLoad(uid) : null;
+  const seenAt = seen ? seen.m[mediaId] || seen.base : null;
+  return {
+    n: e.n,
+    unread: !!(e.lastOther && seenAt && e.lastOther > seenAt)
+  };
+};
+
+/* 🔔 #/gallery/p-<사진 id> — 알림을 누르면 여기로 온다. 주소에서 바로 걷어 두고
+   갤러리가 그려지면 가져간다 (take). 갤러리가 다시 그려지면 아직 못 연 것을 다시 가져간다. */
+const deepLink = {
+  id: null,
+  grab() {
+    const m = /^#\/gallery\/p-([0-9a-zA-Z_-]{1,64})$/.exec(location.hash || "");
+    if (!m) return;
+    this.id = m[1];
+    history.replaceState(null, "", location.pathname + location.search + "#/gallery");
+  },
+  take() {
+    this.grab();
+    return this.id;
+  }
+};
+deepLink.grab();
+window.addEventListener("hashchange", () => deepLink.grab());
 const PhotoCard = ({
   photo,
   saved,
@@ -7330,6 +7445,7 @@ const PhotoCard = ({
   onOpen,
   picked
 }) => {
+  const cs = useCommentStat(uid, photo.id);
   const picking = picked !== undefined; // 가리기 모드: 누르면 열지 않고 고른다
   const toast = useToast();
   const video = AL.isVideo(photo);
@@ -7361,7 +7477,13 @@ const PhotoCard = ({
     "aria-hidden": "true"
   }, /*#__PURE__*/React.createElement("span", {
     className: "w-10 h-10 rounded-full bg-black/40 text-white text-base flex items-center justify-center"
-  }, "\u25B6")), video && photo.durationSec != null && /*#__PURE__*/React.createElement("span", {
+  }, "\u25B6")), cs.n > 0 && /*#__PURE__*/React.createElement("span", {
+    className: "comment-badge absolute top-1 right-1 z-10 flex items-center gap-0.5 text-[12px] bg-black/55 text-white rounded-full px-1.5 py-0.5 pointer-events-none tabular-nums",
+    "aria-label": `댓글 ${cs.n}개${cs.unread ? ", 새 댓글 있음" : ""}`
+  }, "\uD83D\uDCAC ", cs.n, cs.unread && /*#__PURE__*/React.createElement("span", {
+    className: "comment-new ml-0.5 bg-rose-500 text-white rounded-full px-1 font-bold leading-tight",
+    "aria-hidden": "true"
+  }, "N")), video && photo.durationSec != null && /*#__PURE__*/React.createElement("span", {
     className: "video-len absolute bottom-1 left-1 text-[12px] bg-black/55 text-white rounded-full px-1.5 tabular-nums"
   }, AL.fmtDuration(photo.durationSec))), !picking &&
   /*#__PURE__*/
@@ -7776,14 +7898,31 @@ const Gallery = ({
   const [lim, setLim] = useState(60); // 무한스크롤: 60장씩 늘려가며 로딩
   const photos = usePhotos(lim);
   /* 주소로도 연다 — #/gallery/calendar 또는 #/gallery/2026-12-09 (홈 '오늘의 한 장' 에서) */
-  const [calView, setCalView] = useState(!!sub);
+  const calSub = sub && !/^p-/.test(sub) ? sub : null; // #/gallery/p-<id> 는 사진 바로 열기
+  const [calView, setCalView] = useState(!!calSub);
   useEffect(() => {
-    if (sub) {
+    if (calSub) {
       setCalView(true);
       setAlbumView(false);
       setAlbum(undefined);
     }
-  }, [sub]);
+  }, [calSub]);
+  /* 🔔 알림을 누르면 #/gallery/p-<사진 id> 로 온다 → 그 사진을 바로 연다 */
+  // 갤러리가 로그인·권한 확인 중에 한 번 더 그려져도 잃지 않게 바깥(deepLink)에 잡아 둔다
+  const [deepId, setDeepIdState] = useState(() => deepLink.take());
+  const setDeepId = v => {
+    deepLink.id = null;
+    setDeepIdState(v);
+  };
+  useEffect(() => {
+    const on = () => {
+      const id = deepLink.take();
+      if (id) setDeepIdState(id);
+    };
+    on();
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
   const [cat, setCat] = useState("all");
   const [sort, setSort] = useState("recent");
   const [q, setQ] = useState("");
@@ -7806,6 +7945,19 @@ const Gallery = ({
     window.addEventListener("toto-open-slide", open);
     return () => window.removeEventListener("toto-open-slide", open);
   }, []);
+  const deepPhoto = deepId && photos ? photos.find(p => p.id === deepId) || null : null;
+  useEffect(() => {
+    if (deepPhoto) deepLink.id = null;
+  }, [deepPhoto]); // 열었으면 다시 안 연다
+  useEffect(() => {
+    if (!deepId || !photos || deepPhoto) return;
+    if (lim < 2000) {
+      setLim(2000);
+      return;
+    } // 오래된 사진이면 더 불러와서 찾는다
+    toast("그 사진은 볼 수 없거나 지워졌어요.", "info");
+    setDeepId(null);
+  }, [deepId, photos, deepPhoto, lim]);
   const [usageOpen, setUsageOpen] = useState(false); // 📦 저장 용량 (관리자·부모)
   const [favOnly, setFavOnly] = useState(false); // ⭐ 내 즐겨찾기만
   const [pendingOnly, setPendingOnly] = useState(false); // ⏳ 승인 기다리는 사진만 (관리자)
@@ -8235,6 +8387,13 @@ const Gallery = ({
     uid: user.uid,
     saved: saved,
     onClose: () => setDetail(null)
+  }), deepPhoto && detail == null && /*#__PURE__*/React.createElement(PhotoDetail, {
+    list: [deepPhoto],
+    index: 0,
+    setIndex: () => {},
+    uid: user.uid,
+    saved: saved,
+    onClose: () => setDeepId(null)
   }), showSlide && /*#__PURE__*/React.createElement(Slideshow, {
     photos: (album !== undefined ? list : photos).filter(p => p.vis !== "pending"),
     onClose: () => setShowSlide(false)
@@ -8929,6 +9088,7 @@ const PhotoComments = ({
       return;
     }
     setList((data || []).slice().sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))));
+    markCommentsSeen(user && user.uid, id); // 이 사진 댓글을 봤다 → 카드의 N 이 꺼진다
   };
   useEffect(() => {
     setList(null);
@@ -8957,6 +9117,7 @@ const PhotoComments = ({
       if (made && made.id) notifyPush("comment", made.id);
       setText("");
       await load(mediaId);
+      cStatsLoad(true);
     } catch (e) {
       toast(errMsg(e), "error");
     } finally {
@@ -8971,6 +9132,7 @@ const PhotoComments = ({
       } = await sb.from("media_comments").delete().eq("id", c.id);
       if (error) throw error;
       await load(mediaId);
+      cStatsLoad(true);
     } catch (e) {
       toast(errMsg(e), "error");
     }
@@ -12910,6 +13072,14 @@ const ViewerApp = ({
   setDark
 }) => {
   const [tab, setTab] = useState("gallery");
+  // 🔔 알림 링크(#/gallery/p-…)로 오면 갤러리 탭으로 — 사진은 갤러리가 연다
+  useEffect(() => {
+    const on = () => {
+      if (/^#\/gallery\/p-/.test(location.hash || "")) setTab("gallery");
+    };
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
   const pendingReady = usePendingReady(); // 006 9장이 있으면 사진을 올려 승인받을 수 있다
   const [upOpen, setUpOpen] = useState(false);
   const navs = [{
