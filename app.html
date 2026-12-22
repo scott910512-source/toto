@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=8.6"></script>
+  <script src="vendor/toto-core.js?v=8.7"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=8.6"></script>
+  <script src="vendor/toto-sql.js?v=8.7"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=8.6" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=8.7" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -520,7 +520,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v8.6";
+  const APP_VERSION = "v8.7";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -4787,10 +4787,10 @@
     const picking = picked !== undefined;   // 가리기 모드: 누르면 열지 않고 고른다
     const toast = useToast();
     const video = AL.isVideo(photo);
-    const hidden = photo.vis === "pending" ? "⏳" : isPrivate(photo) ? "🔒" : photo.vis === "parents" ? "👪" : null;
+    const hidden = photo.vis === "pending" ? (photo.flagAt ? "🚩" : "⏳") : isPrivate(photo) ? "🔒" : photo.vis === "parents" ? "👪" : null;
     return (
       <div className="photo-card relative group">
-        {hidden && <span className="absolute top-1 left-1 z-10 text-[12px] bg-black/45 text-white rounded-full px-1 py-0.5 pointer-events-none" title={hidden === "⏳" ? "승인 대기" : hidden === "🔒" ? "나만보기" : "부모만"} aria-label={hidden === "⏳" ? "승인 대기" : undefined}>{hidden}</span>}
+        {hidden && <span className="absolute top-1 left-1 z-10 text-[12px] bg-black/45 text-white rounded-full px-1 py-0.5 pointer-events-none" title={hidden === "⏳" ? "승인 대기" : hidden === "🚩" ? "가리기 요청" : hidden === "🔒" ? "나만보기" : "부모만"} aria-label={hidden === "⏳" ? "승인 대기" : hidden === "🚩" ? "가리기 요청" : undefined}>{hidden}</span>}
         <button onClick={onOpen} className={`block w-full relative${picked ? " ring-4 ring-rose-400 rounded-xl" : ""}`}
           aria-pressed={picking ? !!picked : undefined}
           aria-label={picking ? `${photo.uploaderName}님의 ${video ? "영상" : "사진"} 고르기` : `${photo.uploaderName}님의 ${video ? "영상" : "사진"} 열기`}>
@@ -6057,7 +6057,36 @@
     /* ⏳ 승인 대기 = 관람자가 올린 사진. 승인·거절은 관리자, 취소는 올린 사람.
        🙈 가리기 = 관리자가 이 자리에서 바로 (갤러리의 '사진 가리기' 와 같은 값) */
     const isPending = p.vis === "pending";
-    const myPending = isPending && p.uploadedBy === user.uid && !isAdmin;
+    // 🚩 가리기 요청 (006 15장) — 누군가 요청해 임시로 숨겨진 사진. 관리자가 판단한다
+    const flagged = isPending && !!p.flagAt;
+    const myPending = isPending && !flagged && p.uploadedBy === user.uid && !isAdmin;
+    const [flagOpen, setFlagOpen] = useState(false);
+    const [flagNote, setFlagNote] = useState("");
+    useEffect(() => { setFlagOpen(false); setFlagNote(""); }, [p.id]);
+    const canFlag = ready && !isAdmin && (p.vis === "public" || p.vis === "parents");
+    const sendFlag = async () => {
+      if (visBusy) return;
+      setVisBusy(true);
+      try {
+        const { data, error } = await sb.rpc("media_flag", { p_media: p.id, p_note: flagNote.trim() });
+        if (error) throw (/PGRST202|Could not find/.test(error.message || "") ? new Error("아직 준비 중이에요. 관리자가 DB 를 업데이트해야 해요.") : error);
+        if (data !== true) throw new Error("이미 숨겨졌거나 요청할 수 없는 사진이에요.");
+        notifyPush("flag", p.id);
+        toast("가리기를 요청했어요. 관리자가 확인할 때까지 숨겨져요.", "success");
+        onClose();
+      } catch (e) { toast(errMsg(e), "error"); }
+      finally { setVisBusy(false); }
+    };
+    const resolveFlag = async (action) => {
+      if (visBusy) return;
+      setVisBusy(true);
+      try {
+        const { error } = await sb.rpc("media_flag_resolve", { p_media: p.id, p_action: action });
+        if (error) throw error;
+        toast(action === "hide" ? "가렸어요. 👪 부모만 볼 수 있어요." : "다시 가족에게 보이게 했어요.", "success");
+      } catch (e) { toast(errMsg(e), "error"); }
+      finally { setVisBusy(false); }
+    };
     const hiddenNow = p.vis === "parents" || p.vis === "private";
     const hideVis = ready ? "parents" : "private";
     const changeVis = async (vis, msg) => {
@@ -6194,7 +6223,21 @@
             </p>
           )}
           {onDesk && <p className="text-[12px] text-slate-400">💾 원본은 집 데스크탑에 있어요 · 여기 보이는 건 미리보기</p>}
-          {isPending && isAdmin && (
+          {flagged && isAdmin && (
+            <div className="flag-review rounded-xl bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 p-3 space-y-2" role="region" aria-label="가리기 요청 처리">
+              <p className="text-sm text-rose-800 dark:text-rose-200">🚩 <b>{p.flagName || "가족"}</b>님이 가리기를 요청했어요{p.flagAt ? ` · ${timeAgo(p.flagAt, new Date())}` : ""}. 지금은 임시로 숨겨져 있어요.</p>
+              {p.flagNote && <p className="text-sm text-slate-600 dark:text-slate-300">“{p.flagNote}”</p>}
+              <div className="flex gap-2">
+                <Btn variant="ghost" className="flex-1 text-sm py-2.5" disabled={visBusy} onClick={() => resolveFlag("restore")}>👀 다시 보이기</Btn>
+                <Btn className="flex-1 text-sm py-2.5" disabled={visBusy} onClick={() => resolveFlag("hide")}>🙈 가리기</Btn>
+                <Btn variant="danger" className="flex-1 text-sm py-2.5" disabled={visBusy} onClick={remove}>🗑 삭제</Btn>
+              </div>
+            </div>
+          )}
+          {flagged && !isAdmin && (
+            <p className="flag-mine rounded-xl bg-rose-50 dark:bg-rose-900/20 p-3 text-sm text-rose-800 dark:text-rose-200">🚩 가리기 요청이 들어와 관리자가 확인하고 있어요. 그동안 가족에게는 안 보여요.</p>
+          )}
+          {isPending && !flagged && isAdmin && (
             <div className="pending-review rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 p-3 space-y-2" role="region" aria-label="사진 승인">
               <p className="text-sm text-amber-800 dark:text-amber-200">⏳ <b>{p.uploaderName || "가족"}</b>님이 올린 사진이에요. 승인하면 가족에게 보여요.</p>
               <div className="flex gap-2">
@@ -6218,6 +6261,20 @@
                 : changeVis(hideVis, ready ? "가렸어요. 👪 부모만 볼 수 있어요." : "가렸어요. 🔒 관리자와 올린 사람만 봐요.")}>
               {hiddenNow ? "👀 가리기 풀기" : "🙈 가리기"}
             </Btn>
+          )}
+          {canFlag && !flagOpen && (
+            <button onClick={() => setFlagOpen(true)} className="flag-ask w-full min-h-[44px] text-sm text-slate-500 dark:text-slate-400 underline">🚩 이 사진 가리기 요청</button>
+          )}
+          {canFlag && flagOpen && (
+            <div className="flag-form rounded-xl bg-slate-50 dark:bg-slate-900 p-3 space-y-2" role="region" aria-label="가리기 요청">
+              <p className="text-sm text-slate-600 dark:text-slate-300">요청하면 바로 가족에게 안 보이고, 관리자(엄마·아빠)가 보고 다시 보이기·가리기·삭제 중에서 정해요.</p>
+              <input className={inputCls} value={flagNote} onChange={(e) => setFlagNote(e.target.value)} maxLength={200}
+                placeholder="이유 (선택) — 예: 제가 눈 감고 나왔어요" aria-label="가리기 요청 이유" />
+              <div className="flex gap-2">
+                <Btn variant="danger" className="flex-1 text-sm py-2.5" disabled={visBusy} onClick={sendFlag}>🚩 가리기 요청</Btn>
+                <Btn variant="ghost" className="flex-1 text-sm py-2.5" onClick={() => setFlagOpen(false)}>취소</Btn>
+              </div>
+            </div>
           )}
           {(canOriginal || canEdit) && (
           <div className="flex gap-2">
@@ -6963,7 +7020,7 @@
         }
       };
       (async () => {
-        const [s004, s005, s006a, s006b, s006c, s006d, s006e, s006f] = await Promise.all([
+        const [s004, s005, s006a, s006b, s006c, s006d, s006e, s006f, s006g] = await Promise.all([
           probe("invite_code_exists", { p_code: "" }),
           probe("can_read_media_path", { p: "" }),
           // 006 에 나중에 더한 함수들로 묻는다 — 예전 006 만 적용했으면 다시 실행하라고 보인다
@@ -6972,6 +7029,7 @@
           probe("media_view_stats", { p_media: null }), // 11장 사진 조회수
           probe("usage_info", undefined),          // 13장 전송량 추정
           probe("push_self", undefined),           // 14장 새 소식 알림
+          probe("media_flag_resolve", { p_media: null, p_action: "restore" }), // 15장 가리기 요청
           (async () => {                            // 12장 사진 댓글 (표)
             try {
               const { error } = await sb.from("media_comments").select("id").limit(1);
@@ -6980,7 +7038,7 @@
             } catch (e) { return "unknown"; }
           })(),
         ]);
-        const parts = [s006a, s006b, s006c, s006d, s006e, s006f];
+        const parts = [s006a, s006b, s006c, s006d, s006e, s006f, s006g];
         const s006 = parts.every((v) => v === true) ? true : parts.some((v) => v === false) ? false : "unknown";
         // 006 이 막 적용됐으면 앱 전체가 새 기능을 쓰도록 다시 묻는다
         if (s006 === true) albumFeat.probe(true);
@@ -7119,8 +7177,8 @@
           <h4 className="text-sm font-bold text-slate-700 dark:text-slate-200">📸 {albumPack ? albumPack.label : "006 앨범"}</h4>
           <p className="dbfix-006-status text-[12px] leading-relaxed text-slate-500 dark:text-slate-300" role="status">
             {applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…"
-              : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정 · 🔔 새 소식 알림을 쓸 수 있어요."
-              : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정 · 🔔 새 소식 알림이 켜져요."
+              : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정 · 🔔 새 소식 알림 · 🚩 가리기 요청을 쓸 수 있어요."
+              : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정 · 🔔 새 소식 알림 · 🚩 가리기 요청이 켜져요."
               : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."}
           </p>
           {albumPack && applied.s006 !== true && (
@@ -7324,6 +7382,7 @@
     { k: "media", l: "📸 새 사진·영상" },
     { k: "comment", l: "💬 사진 댓글" },
     { k: "letter", l: "💌 새 편지" },
+    { k: "flag", l: "🚩 가리기 요청", admin: true },
     { k: "like", l: "❤️ 좋아요" },
     { k: "reply", l: "🍼 또또 답장" },
   ];
@@ -7465,7 +7524,7 @@
           <>
             <p className="push-status text-sm font-bold text-teal-600 dark:text-teal-400">✅ 이 기기로 알림이 와요</p>
             <div className="space-y-1">
-              {PUSH_KINDS.map(({ k, l }) => {
+              {PUSH_KINDS.filter((x) => !x.admin || isAdmin).map(({ k, l }) => {
                 const checked = (st.prefs || {})[k] !== false;
                 return (
                   <label key={k} className="flex items-center gap-3 min-h-[44px] text-sm text-slate-700 dark:text-slate-200">
@@ -9292,7 +9351,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=8.6"></script>
+  <script src="vendor/app-compiled.js?v=8.7"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

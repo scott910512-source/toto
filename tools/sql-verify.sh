@@ -483,6 +483,33 @@ expect "Supabase 기본 권한이 있어도 anon 은 알림 함수를 못 부른
 expect "〃 전송량 함수도"                                         "$(askq "" "select public.usage_info()" anon)" ERR:42501
 expect "push_can_see 는 내부용 (로그인해도 못 부른다)"            "$(askq "$A_ADMIN" "select public.push_can_see('$A_ADMIN', '$FA', 'public', null)")" ERR:42501
 
+echo "▶ 006 · 🚩 가리기 요청"
+F1=c1000000-0000-0000-0000-0000000000f1; F2=c1000000-0000-0000-0000-0000000000f2; F3=c1000000-0000-0000-0000-0000000000f3
+newm $F1 "$A_ADMIN" public; newm $F2 "$A_PARENT" parents; newm $F3 "$A_ADMIN" private
+flag() { askq "$1" "select public.media_flag('$2', '${3:-}')" authenticated commit; }
+expect "할머니가 공개 사진 가리기 요청"                 "$(flag "$A_GRAND" $F1 "눈 감은 사진이에요")" true
+expect "→ 바로 승인 대기로 (임시로 숨김)"               "$(run -At -d "$DB" -c "select vis || '|' || flag_prev || '|' || flag_note from public.media where id = '$F1'")" "pending|public|눈 감은 사진이에요"
+expect "요청한 할머니도 이제 못 본다"                    "$(askq "$A_GRAND"  "$(seen $F1)")" 0
+expect "친척도 못 본다"                                  "$(askq "$A_FAMILY" "$(seen $F1)")" 0
+expect "관리자는 본다"                                   "$(askq "$A_ADMIN"  "$(seen $F1)")" 1
+expect "관리자 승인 대기 수에 잡힌다"                    "$(askq "$A_ADMIN"  "select (public.pending_info() ->> 'count')::int >= 1")" true
+expect "엄마도 자기 부모만 사진에 요청할 수 있다"        "$(flag "$A_PARENT" $F2 "")" true
+expect "관리자에게 알림 (엄마가 요청 → 아빠 1명)"        "$(claim "$A_PARENT" flag $F2)" 1
+expect "남이 요청한 걸로는 알림 못 보낸다"               "$(claim "$A_FAMILY" flag $F1)" not_found
+expect "이미 숨겨진 사진은 요청 안 됨"                   "$(flag "$A_FAMILY" $F1)" false
+expect "나만보기 사진은 (못 보니) 요청 안 됨"            "$(flag "$A_GRAND" $F3)" false
+expect "다른집은 요청 못 한다"                           "$(flag "$B_ADMIN" $PUB)" false
+expect "엄마가 자기 사진을 직접 승인 대기로 못 바꾼다"   "$(askq "$A_PARENT" "update public.media set vis = 'pending' where id = '$M1' returning 1" authenticated)" ERR:42501
+expect "엄마가 요청 기록을 직접 못 고친다"               "$(askq "$A_PARENT" "update public.media set flag_note = '가짜' where id = '$M1' returning 1" authenticated)" ERR:42501
+expect "관리자 아닌 사람은 처리 못 한다"                 "$(askq "$A_PARENT" "select public.media_flag_resolve('$F1', 'restore')" authenticated commit)" ERR:42501
+expect "관리자 '다시 보이기' → 요청 전(공개)으로"        "$(askq "$A_ADMIN"  "select public.media_flag_resolve('$F1', 'restore')" authenticated commit)" public
+expect "→ 요청 기록은 지워진다"                          "$(run -At -d "$DB" -c "select coalesce(flag_by::text, 'none') from public.media where id = '$F1'")" none
+expect "다시 친척에게 보인다"                            "$(askq "$A_FAMILY" "$(seen $F1)")" 1
+expect "관리자 '가리기' → 부모만"                        "$(askq "$A_ADMIN"  "select public.media_flag_resolve('$F2', 'hide')" authenticated commit)" parents
+expect "요청 없는 사진은 처리할 게 없다"                 "$(askq "$A_ADMIN"  "select coalesce(public.media_flag_resolve('$F1', 'hide'), 'none')" authenticated commit)" none
+expect "이상한 처리는 거절"                              "$(askq "$A_ADMIN"  "select public.media_flag_resolve('$F1', 'nuke')" authenticated commit)" ERR:23514
+expect "로그인 전(anon)은 요청 못 한다"                  "$(askq "" "select public.media_flag('$F1', '')" anon)" ERR:42501
+
 echo "▶ 006 · 🍼 또또 답장 하루 5번 (아이디당)"
 take() { askq "$1" "select public.toto_reply_take()" authenticated commit; }
 expect "처음엔 5번 남음"                              "$(askq "$A_FAMILY" "select public.toto_reply_left()")" 5

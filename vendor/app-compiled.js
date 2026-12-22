@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v8.6";
+const APP_VERSION = "v8.7";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -7333,13 +7333,13 @@ const PhotoCard = ({
   const picking = picked !== undefined; // 가리기 모드: 누르면 열지 않고 고른다
   const toast = useToast();
   const video = AL.isVideo(photo);
-  const hidden = photo.vis === "pending" ? "⏳" : isPrivate(photo) ? "🔒" : photo.vis === "parents" ? "👪" : null;
+  const hidden = photo.vis === "pending" ? photo.flagAt ? "🚩" : "⏳" : isPrivate(photo) ? "🔒" : photo.vis === "parents" ? "👪" : null;
   return /*#__PURE__*/React.createElement("div", {
     className: "photo-card relative group"
   }, hidden && /*#__PURE__*/React.createElement("span", {
     className: "absolute top-1 left-1 z-10 text-[12px] bg-black/45 text-white rounded-full px-1 py-0.5 pointer-events-none",
-    title: hidden === "⏳" ? "승인 대기" : hidden === "🔒" ? "나만보기" : "부모만",
-    "aria-label": hidden === "⏳" ? "승인 대기" : undefined
+    title: hidden === "⏳" ? "승인 대기" : hidden === "🚩" ? "가리기 요청" : hidden === "🔒" ? "나만보기" : "부모만",
+    "aria-label": hidden === "⏳" ? "승인 대기" : hidden === "🚩" ? "가리기 요청" : undefined
   }, hidden), /*#__PURE__*/React.createElement("button", {
     onClick: onOpen,
     className: `block w-full relative${picked ? " ring-4 ring-rose-400 rounded-xl" : ""}`,
@@ -9181,7 +9181,56 @@ const PhotoDetail = ({
   /* ⏳ 승인 대기 = 관람자가 올린 사진. 승인·거절은 관리자, 취소는 올린 사람.
      🙈 가리기 = 관리자가 이 자리에서 바로 (갤러리의 '사진 가리기' 와 같은 값) */
   const isPending = p.vis === "pending";
-  const myPending = isPending && p.uploadedBy === user.uid && !isAdmin;
+  // 🚩 가리기 요청 (006 15장) — 누군가 요청해 임시로 숨겨진 사진. 관리자가 판단한다
+  const flagged = isPending && !!p.flagAt;
+  const myPending = isPending && !flagged && p.uploadedBy === user.uid && !isAdmin;
+  const [flagOpen, setFlagOpen] = useState(false);
+  const [flagNote, setFlagNote] = useState("");
+  useEffect(() => {
+    setFlagOpen(false);
+    setFlagNote("");
+  }, [p.id]);
+  const canFlag = ready && !isAdmin && (p.vis === "public" || p.vis === "parents");
+  const sendFlag = async () => {
+    if (visBusy) return;
+    setVisBusy(true);
+    try {
+      const {
+        data,
+        error
+      } = await sb.rpc("media_flag", {
+        p_media: p.id,
+        p_note: flagNote.trim()
+      });
+      if (error) throw /PGRST202|Could not find/.test(error.message || "") ? new Error("아직 준비 중이에요. 관리자가 DB 를 업데이트해야 해요.") : error;
+      if (data !== true) throw new Error("이미 숨겨졌거나 요청할 수 없는 사진이에요.");
+      notifyPush("flag", p.id);
+      toast("가리기를 요청했어요. 관리자가 확인할 때까지 숨겨져요.", "success");
+      onClose();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setVisBusy(false);
+    }
+  };
+  const resolveFlag = async action => {
+    if (visBusy) return;
+    setVisBusy(true);
+    try {
+      const {
+        error
+      } = await sb.rpc("media_flag_resolve", {
+        p_media: p.id,
+        p_action: action
+      });
+      if (error) throw error;
+      toast(action === "hide" ? "가렸어요. 👪 부모만 볼 수 있어요." : "다시 가족에게 보이게 했어요.", "success");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setVisBusy(false);
+    }
+  };
   const hiddenNow = p.vis === "parents" || p.vis === "private";
   const hideVis = ready ? "parents" : "private";
   const changeVis = async (vis, msg) => {
@@ -9412,7 +9461,33 @@ const PhotoDetail = ({
     className: "ml-2 text-violet-500 font-medium"
   }, "\uD83D\uDC76 ", age)), onDesk && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400"
-  }, "\uD83D\uDCBE \uC6D0\uBCF8\uC740 \uC9D1 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uC788\uC5B4\uC694 \xB7 \uC5EC\uAE30 \uBCF4\uC774\uB294 \uAC74 \uBBF8\uB9AC\uBCF4\uAE30"), isPending && isAdmin && /*#__PURE__*/React.createElement("div", {
+  }, "\uD83D\uDCBE \uC6D0\uBCF8\uC740 \uC9D1 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uC788\uC5B4\uC694 \xB7 \uC5EC\uAE30 \uBCF4\uC774\uB294 \uAC74 \uBBF8\uB9AC\uBCF4\uAE30"), flagged && isAdmin && /*#__PURE__*/React.createElement("div", {
+    className: "flag-review rounded-xl bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 p-3 space-y-2",
+    role: "region",
+    "aria-label": "\uAC00\uB9AC\uAE30 \uC694\uCCAD \uCC98\uB9AC"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-rose-800 dark:text-rose-200"
+  }, "\uD83D\uDEA9 ", /*#__PURE__*/React.createElement("b", null, p.flagName || "가족"), "\uB2D8\uC774 \uAC00\uB9AC\uAE30\uB97C \uC694\uCCAD\uD588\uC5B4\uC694", p.flagAt ? ` · ${timeAgo(p.flagAt, new Date())}` : "", ". \uC9C0\uAE08\uC740 \uC784\uC2DC\uB85C \uC228\uACA8\uC838 \uC788\uC5B4\uC694."), p.flagNote && /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-600 dark:text-slate-300"
+  }, "\u201C", p.flagNote, "\u201D"), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "flex-1 text-sm py-2.5",
+    disabled: visBusy,
+    onClick: () => resolveFlag("restore")
+  }, "\uD83D\uDC40 \uB2E4\uC2DC \uBCF4\uC774\uAE30"), /*#__PURE__*/React.createElement(Btn, {
+    className: "flex-1 text-sm py-2.5",
+    disabled: visBusy,
+    onClick: () => resolveFlag("hide")
+  }, "\uD83D\uDE48 \uAC00\uB9AC\uAE30"), /*#__PURE__*/React.createElement(Btn, {
+    variant: "danger",
+    className: "flex-1 text-sm py-2.5",
+    disabled: visBusy,
+    onClick: remove
+  }, "\uD83D\uDDD1 \uC0AD\uC81C"))), flagged && !isAdmin && /*#__PURE__*/React.createElement("p", {
+    className: "flag-mine rounded-xl bg-rose-50 dark:bg-rose-900/20 p-3 text-sm text-rose-800 dark:text-rose-200"
+  }, "\uD83D\uDEA9 \uAC00\uB9AC\uAE30 \uC694\uCCAD\uC774 \uB4E4\uC5B4\uC640 \uAD00\uB9AC\uC790\uAC00 \uD655\uC778\uD558\uACE0 \uC788\uC5B4\uC694. \uADF8\uB3D9\uC548 \uAC00\uC871\uC5D0\uAC8C\uB294 \uC548 \uBCF4\uC5EC\uC694."), isPending && !flagged && isAdmin && /*#__PURE__*/React.createElement("div", {
     className: "pending-review rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 p-3 space-y-2",
     role: "region",
     "aria-label": "\uC0AC\uC9C4 \uC2B9\uC778"
@@ -9448,7 +9523,34 @@ const PhotoDetail = ({
     disabled: visBusy,
     "aria-label": hiddenNow ? "가리기 풀기 (가족에게 다시 보이기)" : "이 사진 가리기 (가족·관람자에게 숨기기)",
     onClick: () => hiddenNow ? changeVis("public", "가리기를 풀었어요. 가족에게 다시 보여요.") : changeVis(hideVis, ready ? "가렸어요. 👪 부모만 볼 수 있어요." : "가렸어요. 🔒 관리자와 올린 사람만 봐요.")
-  }, hiddenNow ? "👀 가리기 풀기" : "🙈 가리기"), (canOriginal || canEdit) && /*#__PURE__*/React.createElement("div", {
+  }, hiddenNow ? "👀 가리기 풀기" : "🙈 가리기"), canFlag && !flagOpen && /*#__PURE__*/React.createElement("button", {
+    onClick: () => setFlagOpen(true),
+    className: "flag-ask w-full min-h-[44px] text-sm text-slate-500 dark:text-slate-400 underline"
+  }, "\uD83D\uDEA9 \uC774 \uC0AC\uC9C4 \uAC00\uB9AC\uAE30 \uC694\uCCAD"), canFlag && flagOpen && /*#__PURE__*/React.createElement("div", {
+    className: "flag-form rounded-xl bg-slate-50 dark:bg-slate-900 p-3 space-y-2",
+    role: "region",
+    "aria-label": "\uAC00\uB9AC\uAE30 \uC694\uCCAD"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-600 dark:text-slate-300"
+  }, "\uC694\uCCAD\uD558\uBA74 \uBC14\uB85C \uAC00\uC871\uC5D0\uAC8C \uC548 \uBCF4\uC774\uACE0, \uAD00\uB9AC\uC790(\uC5C4\uB9C8\xB7\uC544\uBE60)\uAC00 \uBCF4\uACE0 \uB2E4\uC2DC \uBCF4\uC774\uAE30\xB7\uAC00\uB9AC\uAE30\xB7\uC0AD\uC81C \uC911\uC5D0\uC11C \uC815\uD574\uC694."), /*#__PURE__*/React.createElement("input", {
+    className: inputCls,
+    value: flagNote,
+    onChange: e => setFlagNote(e.target.value),
+    maxLength: 200,
+    placeholder: "\uC774\uC720 (\uC120\uD0DD) \u2014 \uC608: \uC81C\uAC00 \uB208 \uAC10\uACE0 \uB098\uC654\uC5B4\uC694",
+    "aria-label": "\uAC00\uB9AC\uAE30 \uC694\uCCAD \uC774\uC720"
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "danger",
+    className: "flex-1 text-sm py-2.5",
+    disabled: visBusy,
+    onClick: sendFlag
+  }, "\uD83D\uDEA9 \uAC00\uB9AC\uAE30 \uC694\uCCAD"), /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "flex-1 text-sm py-2.5",
+    onClick: () => setFlagOpen(false)
+  }, "\uCDE8\uC18C"))), (canOriginal || canEdit) && /*#__PURE__*/React.createElement("div", {
     className: "flex gap-2"
   }, canOriginal && /*#__PURE__*/React.createElement(Btn, {
     variant: "ghost",
@@ -10575,7 +10677,7 @@ const DbFixCard = () => {
       }
     };
     (async () => {
-      const [s004, s005, s006a, s006b, s006c, s006d, s006e, s006f] = await Promise.all([probe("invite_code_exists", {
+      const [s004, s005, s006a, s006b, s006c, s006d, s006e, s006f, s006g] = await Promise.all([probe("invite_code_exists", {
         p_code: ""
       }), probe("can_read_media_path", {
         p: ""
@@ -10593,6 +10695,11 @@ const DbFixCard = () => {
       // 13장 전송량 추정
       probe("push_self", undefined),
       // 14장 새 소식 알림
+      probe("media_flag_resolve", {
+        p_media: null,
+        p_action: "restore"
+      }),
+      // 15장 가리기 요청
       (async () => {
         // 12장 사진 댓글 (표)
         try {
@@ -10605,7 +10712,7 @@ const DbFixCard = () => {
           return "unknown";
         }
       })()]);
-      const parts = [s006a, s006b, s006c, s006d, s006e, s006f];
+      const parts = [s006a, s006b, s006c, s006d, s006e, s006f, s006g];
       const s006 = parts.every(v => v === true) ? true : parts.some(v => v === false) ? false : "unknown";
       // 006 이 막 적용됐으면 앱 전체가 새 기능을 쓰도록 다시 묻는다
       if (s006 === true) albumFeat.probe(true);
@@ -10739,7 +10846,7 @@ const DbFixCard = () => {
   }, "\uD83D\uDCF8 ", albumPack ? albumPack.label : "006 앨범"), /*#__PURE__*/React.createElement("p", {
     className: "dbfix-006-status text-[12px] leading-relaxed text-slate-500 dark:text-slate-300",
     role: "status"
-  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정 · 🔔 새 소식 알림을 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정 · 🔔 새 소식 알림이 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
+  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정 · 🔔 새 소식 알림 · 🚩 가리기 요청을 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정 · 🔔 새 소식 알림 · 🚩 가리기 요청이 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-amber-700 dark:text-amber-300"
   }, "\uC704\uC758 004\xB7005 \uB97C \uBA3C\uC800 \uC801\uC6A9\uD55C \uB4A4\uC5D0 \uD558\uC138\uC694."), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-5 gap-1.5"
@@ -10931,6 +11038,10 @@ const PUSH_KINDS = [{
 }, {
   k: "letter",
   l: "💌 새 편지"
+}, {
+  k: "flag",
+  l: "🚩 가리기 요청",
+  admin: true
 }, {
   k: "like",
   l: "❤️ 좋아요"
@@ -11181,7 +11292,7 @@ const PushCard = () => {
     className: "push-status text-sm font-bold text-teal-600 dark:text-teal-400"
   }, "\u2705 \uC774 \uAE30\uAE30\uB85C \uC54C\uB9BC\uC774 \uC640\uC694"), /*#__PURE__*/React.createElement("div", {
     className: "space-y-1"
-  }, PUSH_KINDS.map(({
+  }, PUSH_KINDS.filter(x => !x.admin || isAdmin).map(({
     k,
     l
   }) => {

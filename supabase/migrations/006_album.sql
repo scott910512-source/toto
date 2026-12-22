@@ -1177,6 +1177,19 @@ begin
     v_body := v_name || '님이 사진에 좋아요를 눌렀어요';
     v_url := '#/gallery'; v_tag := 'like';
     v_owner_only := true;
+  elsif p_kind = 'flag' then
+    -- 🚩 가리기 요청 → 관리자에게만. 요청한 사람이 부른다 (15장)
+    select m.uploaded_by, coalesce(m.flag_note, ''),
+           md5('flag:' || m.id::text || ':' || m.flag_at::text)::uuid
+      into v_owner, v_body, v_key
+      from public.media m
+     where m.id = p_ref and m.family_id = v_fam and m.flag_by = v_uid
+       and m.flag_at > now() - interval '30 minutes';
+    if v_key is null then return jsonb_build_object('skip', 'not_found'); end if;
+    v_title := '🚩 가리기 요청';
+    v_body := v_name || '님이 사진을 가려 달라고 했어요' || case when v_body <> '' then ' · ' || left(v_body, 60) else '' end;
+    v_vis := 'pending'; v_owner := null;      -- pending + 주인 없음 → 관리자만 볼 수 있음
+    v_url := '#/gallery'; v_tag := 'flag';
   elsif p_kind = 'reply' then
     -- 🍼 또또 답장 → 편지 쓴 사람에게. 부르는 건 편지 쓴 사람(자동 답장) 또는 관리자
     select r.created_by, left(r.data ->> 'reply', 80),
@@ -1268,6 +1281,124 @@ begin
     execute 'grant execute on function public.push_gone(text) to authenticated';
   end if;
 end $psg$;
+
+-- ============================================================================
+-- 15. 🚩 가리기 요청 — 가족·관람자 누구나 "이 사진 가려 주세요" 를 누르면
+--     바로 임시로 숨겨지고(⏳ 승인 대기와 같은 자리: 올린 사람·관리자만 봄),
+--     관리자가 보고 👀 다시 보이기 · 🙈 가리기(부모만) · 🗑 삭제 중에서 고른다.
+--     · 누가 언제 왜 요청했는지 사진에 남긴다 (flag_by · flag_at · flag_note · flag_prev)
+--     · 한 사람이 하루 30장까지
+-- ============================================================================
+alter table public.media add column if not exists flag_by   uuid;
+alter table public.media add column if not exists flag_name text;
+alter table public.media add column if not exists flag_note text;
+alter table public.media add column if not exists flag_prev text;
+alter table public.media add column if not exists flag_at   timestamptz;
+
+-- 9장의 승인 대기 지킴이에 "방금 가리기 요청한 것" 만 예외로 더한다
+create or replace function public.media_pending_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    return new;                 -- 대시보드·백업 복원
+  end if;
+  if tg_op = 'INSERT' then
+    if not public.can_upload() then
+      new.vis := 'pending';     -- 관람자 사진은 앱이 뭘 보내든 승인 대기
+      new.album_id := null;     -- 앨범은 부모가 정한다
+    elsif new.vis = 'pending' then
+      raise exception '승인 대기는 관람자가 올린 사진에만 씁니다.' using errcode = 'insufficient_privilege';
+    end if;
+    new.flag_by := null; new.flag_name := null; new.flag_note := null; new.flag_prev := null; new.flag_at := null;
+    return new;
+  end if;
+  -- 가리기 요청 기록은 media_flag 함수만 바꾼다 (관리자는 지울 수 있다)
+  if (new.flag_by, new.flag_at, new.flag_note, new.flag_prev, new.flag_name)
+     is distinct from (old.flag_by, old.flag_at, old.flag_note, old.flag_prev, old.flag_name)
+     and coalesce(current_setting('toto.flagging', true), '') <> 'on'
+     and not (public.is_admin() and new.flag_at is null) then
+    raise exception '가리기 요청 기록은 직접 바꿀 수 없습니다.' using errcode = 'insufficient_privilege';
+  end if;
+  if new.vis is distinct from old.vis then
+    if old.vis = 'pending' and not public.is_admin() then
+      raise exception '관람자 사진 승인은 관리자만 할 수 있습니다.' using errcode = 'insufficient_privilege';
+    end if;
+    if new.vis = 'pending' and coalesce(current_setting('toto.flagging', true), '') <> 'on' then
+      raise exception '승인 대기로 되돌릴 수 없습니다.' using errcode = 'insufficient_privilege';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+-- 가리기 요청 → true. 이미 숨겨져 있거나(승인 대기·나만보기) 못 보는 사진이면 false
+create or replace function public.media_flag(p_media uuid, p_note text default null)
+returns boolean
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+  v_fam uuid := public.my_family_id();
+  v_n int;
+begin
+  if v_uid is null or v_fam is null or not public.can_view() then return false; end if;
+  select count(*) into v_n from public.media
+   where flag_by = v_uid and flag_at > now() - interval '1 day';
+  if v_n >= 30 then
+    raise exception '가리기 요청은 하루 30장까지예요.' using errcode = 'check_violation';
+  end if;
+  perform set_config('toto.flagging', 'on', true);
+  update public.media m
+     set flag_prev = m.vis, vis = 'pending', flag_by = v_uid, flag_at = now(),
+         flag_name = (select coalesce(nullif(display_name, ''), '가족') from public.profiles where id = v_uid),
+         flag_note = nullif(left(btrim(coalesce(p_note, '')), 200), '')
+   where m.id = p_media and m.family_id = v_fam
+     and m.vis in ('public', 'parents')
+     and public.can_see_media_vis(m.vis, m.uploaded_by);
+  get diagnostics v_n = row_count;
+  perform set_config('toto.flagging', 'off', true);
+  return v_n = 1;
+end;
+$$;
+
+-- 관리자 판단: restore(요청 전으로) · hide(👪 부모만). 삭제는 앱의 원래 삭제로
+create or replace function public.media_flag_resolve(p_media uuid, p_action text)
+returns text
+language plpgsql volatile security definer set search_path = public as $$
+declare v_vis text;
+begin
+  if not public.is_admin() then
+    raise exception '관리자만 할 수 있어요.' using errcode = 'insufficient_privilege';
+  end if;
+  if p_action not in ('restore', 'hide') then
+    raise exception '알 수 없는 처리예요.' using errcode = 'check_violation';
+  end if;
+  update public.media m
+     set vis = case when p_action = 'hide' then 'parents'
+                    else coalesce(nullif(m.flag_prev, 'pending'), 'public') end,
+         flag_by = null, flag_name = null, flag_note = null, flag_prev = null, flag_at = null
+   where m.id = p_media and m.family_id = public.my_family_id() and m.flag_at is not null
+  returning m.vis into v_vis;
+  return v_vis;
+end;
+$$;
+
+revoke execute on function public.media_flag(uuid, text) from public;
+revoke execute on function public.media_flag_resolve(uuid, text) from public;
+do $mfg$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke execute on function public.media_flag(uuid, text) from anon';
+    execute 'revoke execute on function public.media_flag_resolve(uuid, text) from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'grant execute on function public.media_flag(uuid, text) to authenticated';
+    execute 'grant execute on function public.media_flag_resolve(uuid, text) to authenticated';
+  end if;
+end $mfg$;
 
 create or replace function public.album_features()
 returns jsonb

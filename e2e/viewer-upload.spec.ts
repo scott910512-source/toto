@@ -82,7 +82,9 @@ test("6) 부모(관리자 아님)에겐 가리기·승인 버튼이 없다", asy
   await page.getByRole("button", { name: /님의 사진 열기/ }).first().click({ force: true });
   const dlg = page.getByRole("dialog", { name: "사진 상세" });
   await expect(dlg).toBeVisible();
-  await expect(dlg.getByRole("button", { name: /가리기/ })).toHaveCount(0);
+  // 바로 가리기는 관리자만. 부모는 '가리기 요청'(006 15장)만 한다
+  await expect(dlg.getByRole("button", { name: /^(🙈 가리기|👀 가리기 풀기)$|이 사진 가리기 \(/ })).toHaveCount(0);
+  await expect(dlg.getByRole("button", { name: "🚩 이 사진 가리기 요청" })).toBeVisible();
   await expect(page.locator(".pending-banner")).toHaveCount(0);
 });
 

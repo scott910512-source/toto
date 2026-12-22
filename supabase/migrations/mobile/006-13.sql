@@ -1,4 +1,4 @@
--- 또또 006 앨범 · 13/13 조각
+-- 또또 006 앨범 · 13/14 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
@@ -52,24 +52,50 @@ begin
   end if;
 end $psg$;
 
-create or replace function public.album_features()
-returns jsonb
-language sql immutable set search_path = public as $$
-  select '{"version": 7}'::jsonb;
-$$;
+alter table public.media add column if not exists flag_by   uuid;
 
-do $grants$
+alter table public.media add column if not exists flag_name text;
+
+alter table public.media add column if not exists flag_note text;
+
+alter table public.media add column if not exists flag_prev text;
+
+alter table public.media add column if not exists flag_at   timestamptz;
+
+create or replace function public.media_pending_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
 begin
-  if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'grant execute on function public.album_features() to anon';
-    execute 'grant execute on function public.invite_code_exists(text) to anon';
+  if auth.uid() is null then
+    return new;                 -- 대시보드·백업 복원
   end if;
-  if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'grant execute on function public.album_features() to authenticated';
-    execute 'grant execute on function public.family_role_info() to authenticated';
-    execute 'grant execute on function public.pending_info() to authenticated';
-    execute 'grant execute on function public.invite_info() to authenticated';
-    execute 'grant execute on function public.revoke_invite() to authenticated';
-    execute 'grant execute on function public.reset_invite_code(int) to authenticated';
+  if tg_op = 'INSERT' then
+    if not public.can_upload() then
+      new.vis := 'pending';     -- 관람자 사진은 앱이 뭘 보내든 승인 대기
+      new.album_id := null;     -- 앨범은 부모가 정한다
+    elsif new.vis = 'pending' then
+      raise exception '승인 대기는 관람자가 올린 사진에만 씁니다.' using errcode = 'insufficient_privilege';
+    end if;
+    new.flag_by := null; new.flag_name := null; new.flag_note := null; new.flag_prev := null; new.flag_at := null;
+    return new;
   end if;
-end $grants$;
+  if (new.flag_by, new.flag_at, new.flag_note, new.flag_prev, new.flag_name)
+     is distinct from (old.flag_by, old.flag_at, old.flag_note, old.flag_prev, old.flag_name)
+     and coalesce(current_setting('toto.flagging', true), '') <> 'on'
+     and not (public.is_admin() and new.flag_at is null) then
+    raise exception '가리기 요청 기록은 직접 바꿀 수 없습니다.' using errcode = 'insufficient_privilege';
+  end if;
+  if new.vis is distinct from old.vis then
+    if old.vis = 'pending' and not public.is_admin() then
+      raise exception '관람자 사진 승인은 관리자만 할 수 있습니다.' using errcode = 'insufficient_privilege';
+    end if;
+    if new.vis = 'pending' and coalesce(current_setting('toto.flagging', true), '') <> 'on' then
+      raise exception '승인 대기로 되돌릴 수 없습니다.' using errcode = 'insufficient_privilege';
+    end if;
+  end if;
+  return new;
+end;
+$$;

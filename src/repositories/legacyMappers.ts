@@ -83,6 +83,9 @@ const photos: Mapper = {
     width: r.width, height: r.height, bytes: r.bytes, mime: r.mime || null,
     type: r.type === "video" ? "video" : "image",
     tags: Array.isArray(r.tags) ? r.tags : [],
+    // 🚩 가리기 요청 (006 15장) — 읽기만. 바꾸는 건 media_flag / media_flag_resolve 함수
+    flagBy: r.flag_by || null, flagName: r.flag_name || null, flagNote: r.flag_note || null,
+    flagAt: r.flag_at || null, flagPrev: r.flag_prev || null,
     durationSec: typeof r.duration_sec === "number" ? r.duration_sec
       : (r.duration_sec != null && r.duration_sec !== "" && Number.isFinite(Number(r.duration_sec)) ? Number(r.duration_sec) : null),
   }),

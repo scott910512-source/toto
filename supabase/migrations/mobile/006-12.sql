@@ -1,4 +1,4 @@
--- 또또 006 앨범 · 12/13 조각
+-- 또또 006 앨범 · 12/14 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
@@ -64,6 +64,18 @@ begin
     v_body := v_name || '님이 사진에 좋아요를 눌렀어요';
     v_url := '#/gallery'; v_tag := 'like';
     v_owner_only := true;
+  elsif p_kind = 'flag' then
+    select m.uploaded_by, coalesce(m.flag_note, ''),
+           md5('flag:' || m.id::text || ':' || m.flag_at::text)::uuid
+      into v_owner, v_body, v_key
+      from public.media m
+     where m.id = p_ref and m.family_id = v_fam and m.flag_by = v_uid
+       and m.flag_at > now() - interval '30 minutes';
+    if v_key is null then return jsonb_build_object('skip', 'not_found'); end if;
+    v_title := '🚩 가리기 요청';
+    v_body := v_name || '님이 사진을 가려 달라고 했어요' || case when v_body <> '' then ' · ' || left(v_body, 60) else '' end;
+    v_vis := 'pending'; v_owner := null;      -- pending + 주인 없음 → 관리자만 볼 수 있음
+    v_url := '#/gallery'; v_tag := 'flag';
   elsif p_kind = 'reply' then
     select r.created_by, left(r.data ->> 'reply', 80),
            md5('reply:' || r.id::text || ':' || coalesce(r.data ->> 'replyAt', ''))::uuid

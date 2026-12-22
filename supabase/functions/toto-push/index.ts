@@ -133,7 +133,7 @@ export async function sendOne(t: Target, msg: Message, vapid: { key: CryptoKey; 
 const json = (status: number, obj: unknown, cors: Record<string, string>) =>
   new Response(JSON.stringify(obj), { status, headers: { ...cors, "Content-Type": "application/json; charset=utf-8" } });
 
-const KINDS = ["media", "comment", "like", "letter", "reply"];
+const KINDS = ["media", "comment", "like", "letter", "reply", "flag"];
 /** 🍼 또또 자동 답장 알림은 바로 오지 않고 조금 뒤에 — 아기가 생각하고 답한 느낌 (함수 제한 시간보다 한참 짧게) */
 export const REPLY_DELAY_MS = 15000;
 export type SleepFn = (ms: number) => Promise<void>;

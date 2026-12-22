@@ -344,6 +344,21 @@ export function stubScript(seed: Seed = {}): string {
         var cs = eg.cycle_start || (function () { var d = new Date(Date.now() + 9 * 3600000); var y = d.getUTCFullYear(), m = d.getUTCMonth(); if (d.getUTCDate() < 20) { m -= 1; if (m < 0) { m = 11; y -= 1; } } return y + "-" + String(m + 1).padStart(2, "0") + "-20"; })();
         return Promise.resolve({ data: { cycle_start: cs, bytes: DB.egress, limit: 5368709120 }, error: null });
       }
+      /* 006 15장 — 🚩 가리기 요청 */
+      if (fn === "media_flag" || fn === "media_flag_resolve") {
+        if (!SEED.albumReady) return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn } });
+        var fm = DB.media.filter(function (m) { return m.id === (args && args.p_media); })[0];
+        if (fn === "media_flag") {
+          if (!fm || (fm.vis !== "public" && fm.vis !== "parents")) return Promise.resolve({ data: false, error: null });
+          Object.assign(fm, { flag_prev: fm.vis, vis: "pending", flag_by: UID, flag_name: "아부지요", flag_note: (args.p_note || null), flag_at: new Date().toISOString() });
+          return Promise.resolve({ data: true, error: null });
+        }
+        if (SEED.role !== "admin") return Promise.resolve({ data: null, error: { code: "42501", message: "관리자만 할 수 있어요." } });
+        if (!fm || !fm.flag_at) return Promise.resolve({ data: null, error: null });
+        fm.vis = args.p_action === "hide" ? "parents" : (fm.flag_prev || "public");
+        fm.flag_by = fm.flag_name = fm.flag_note = fm.flag_prev = fm.flag_at = null;
+        return Promise.resolve({ data: fm.vis, error: null });
+      }
       /* 006 14장 — 알림 구독 (기기 하나) */
       if (fn.indexOf("push_") === 0) {
         if (!SEED.albumReady) return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn } });
