@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v83";
+const APP_VERSION = "v84";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -11190,7 +11190,7 @@ const PushPrompt = () => {
   const {
     user
   } = useAuth();
-  const key = "toto-push-later";
+  const key = "toto-push-later2"; // 2: 실패로 숨겨졌던 띠를 다시 보이게 (v84)
   const [later, setLater] = useState(() => {
     try {
       return Number(localStorage.getItem(key) || 0) > Date.now();
@@ -11215,8 +11215,7 @@ const PushPrompt = () => {
       toast("이 기기로 알림이 와요 🔔", "success");
     } catch (e) {
       toast(e && e.message || "실패했어요", "error");
-      dismiss();
-    }
+    } // 실패하면 숨기지 않는다 — 고친 뒤 다시 누를 수 있게
     setBusy(false);
     refresh();
   };

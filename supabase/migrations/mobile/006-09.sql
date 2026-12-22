@@ -3,6 +3,18 @@
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
 
+do $mvg$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then   -- Supabase 기본 권한을 닫는다
+    execute 'revoke execute on function public.media_view(uuid) from anon';
+    execute 'revoke execute on function public.media_view_stats(uuid) from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'grant execute on function public.media_view(uuid) to authenticated';
+    execute 'grant execute on function public.media_view_stats(uuid) to authenticated';
+  end if;
+end $mvg$;
+
 create table if not exists public.media_comments (
   id          uuid primary key default gen_random_uuid(),
   media_id    uuid not null references public.media (id) on delete cascade,
@@ -101,15 +113,3 @@ create table if not exists public.usage_meter (
 );
 
 alter table public.usage_meter enable row level security;
-
-revoke all on public.usage_meter from public;
-
-do $umr$
-begin
-  if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'revoke all on public.usage_meter from anon';
-  end if;
-  if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'revoke all on public.usage_meter from authenticated';
-  end if;
-end $umr$;

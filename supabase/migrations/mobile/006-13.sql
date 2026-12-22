@@ -5,7 +5,17 @@
 
 do $psg$
 begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke execute on function public.push_subscribe(text, text, text, jsonb) from anon';
+    execute 'revoke execute on function public.push_unsubscribe(text) from anon';
+    execute 'revoke execute on function public.push_mine(text) from anon';
+    execute 'revoke execute on function public.push_can_see(uuid, uuid, text, uuid) from anon';
+    execute 'revoke execute on function public.push_claim(text, uuid, int) from anon';
+    execute 'revoke execute on function public.push_self() from anon';
+    execute 'revoke execute on function public.push_gone(text) from anon';
+  end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke execute on function public.push_can_see(uuid, uuid, text, uuid) from authenticated';
     execute 'grant execute on function public.push_subscribe(text, text, text, jsonb) to authenticated';
     execute 'grant execute on function public.push_unsubscribe(text) to authenticated';
     execute 'grant execute on function public.push_mine(text) to authenticated';

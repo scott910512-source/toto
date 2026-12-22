@@ -434,6 +434,11 @@ expect "할머니 구독 그대로"                            "$(askq "$A_GRAND
 expect "없는 구독은 같은 가족이 지운다"                "$(askq "$A_ADMIN" "select public.push_gone('$EP/grand'); select coalesce(public.push_mine('$EP/grand')::text, 'null')" authenticated commit)" null
 expect "알림 끄기"                                     "$(askq "$A_FAMILY" "select public.push_unsubscribe('$EP/family'); select coalesce(public.push_mine('$EP/family')::text, 'null')" authenticated commit)" null
 expect "로그인 전(anon)은 못 부른다"                   "$(askq "" "select public.push_claim('media', '$M1', 1)" anon)" ERR:42501
+run -At -d "$DB" -c "grant execute on all functions in schema public to anon, authenticated" >/dev/null   # Supabase 기본 권한 흉내
+runf supabase/migrations/006_album.sql
+expect "Supabase 기본 권한이 있어도 anon 은 알림 함수를 못 부른다" "$(askq "" "select public.push_self()" anon)" ERR:42501
+expect "〃 전송량 함수도"                                         "$(askq "" "select public.usage_info()" anon)" ERR:42501
+expect "push_can_see 는 내부용 (로그인해도 못 부른다)"            "$(askq "$A_ADMIN" "select public.push_can_see('$A_ADMIN', '$FA', 'public', null)")" ERR:42501
 
 echo "▶ 006 · 🍼 또또 답장 하루 5번 (아이디당)"
 take() { askq "$1" "select public.toto_reply_take()" authenticated commit; }

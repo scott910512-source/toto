@@ -3,6 +3,18 @@
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
 
+revoke all on public.usage_meter from public;
+
+do $umr$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on public.usage_meter from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke all on public.usage_meter from authenticated';
+  end if;
+end $umr$;
+
 create or replace function public.usage_cycle_start()
 returns date
 language sql stable security definer set search_path = public as $$
@@ -50,7 +62,13 @@ revoke execute on function public.usage_info() from public;
 
 do $umg$
 begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke execute on function public.usage_cycle_start() from anon';
+    execute 'revoke execute on function public.usage_add(bigint) from anon';
+    execute 'revoke execute on function public.usage_info() from anon';
+  end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke execute on function public.usage_cycle_start() from authenticated';
     execute 'grant execute on function public.usage_add(bigint) to authenticated';
     execute 'grant execute on function public.usage_info() to authenticated';
   end if;
@@ -86,15 +104,3 @@ alter table public.push_log  enable row level security;
 revoke all on public.push_subs from public;
 
 revoke all on public.push_log  from public;
-
-do $psr$
-begin
-  if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'revoke all on public.push_subs from anon';
-    execute 'revoke all on public.push_log from anon';
-  end if;
-  if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'revoke all on public.push_subs from authenticated';
-    execute 'revoke all on public.push_log from authenticated';
-  end if;
-end $psr$;

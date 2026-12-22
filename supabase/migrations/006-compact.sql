@@ -594,6 +594,10 @@ revoke execute on function public.toto_reply_left() from public;
 revoke execute on function public.toto_reply_take() from public;
 do $trg$
 begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then   -- Supabase 기본 권한을 닫는다
+    execute 'revoke execute on function public.toto_reply_left() from anon';
+    execute 'revoke execute on function public.toto_reply_take() from anon';
+  end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
     execute 'grant execute on function public.toto_reply_left() to authenticated';
     execute 'grant execute on function public.toto_reply_take() to authenticated';
@@ -655,6 +659,10 @@ revoke execute on function public.media_view(uuid) from public;
 revoke execute on function public.media_view_stats(uuid) from public;
 do $mvg$
 begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then   -- Supabase 기본 권한을 닫는다
+    execute 'revoke execute on function public.media_view(uuid) from anon';
+    execute 'revoke execute on function public.media_view_stats(uuid) from anon';
+  end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
     execute 'grant execute on function public.media_view(uuid) to authenticated';
     execute 'grant execute on function public.media_view_stats(uuid) to authenticated';
@@ -790,7 +798,13 @@ revoke execute on function public.usage_add(bigint) from public;
 revoke execute on function public.usage_info() from public;
 do $umg$
 begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke execute on function public.usage_cycle_start() from anon';
+    execute 'revoke execute on function public.usage_add(bigint) from anon';
+    execute 'revoke execute on function public.usage_info() from anon';
+  end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke execute on function public.usage_cycle_start() from authenticated';
     execute 'grant execute on function public.usage_add(bigint) to authenticated';
     execute 'grant execute on function public.usage_info() to authenticated';
   end if;
@@ -959,7 +973,17 @@ revoke execute on function public.push_self() from public;
 revoke execute on function public.push_gone(text) from public;
 do $psg$
 begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke execute on function public.push_subscribe(text, text, text, jsonb) from anon';
+    execute 'revoke execute on function public.push_unsubscribe(text) from anon';
+    execute 'revoke execute on function public.push_mine(text) from anon';
+    execute 'revoke execute on function public.push_can_see(uuid, uuid, text, uuid) from anon';
+    execute 'revoke execute on function public.push_claim(text, uuid, int) from anon';
+    execute 'revoke execute on function public.push_self() from anon';
+    execute 'revoke execute on function public.push_gone(text) from anon';
+  end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke execute on function public.push_can_see(uuid, uuid, text, uuid) from authenticated';
     execute 'grant execute on function public.push_subscribe(text, text, text, jsonb) to authenticated';
     execute 'grant execute on function public.push_unsubscribe(text) to authenticated';
     execute 'grant execute on function public.push_mine(text) to authenticated';

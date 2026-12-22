@@ -28,6 +28,10 @@ revoke execute on function public.toto_reply_take() from public;
 
 do $trg$
 begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then   -- Supabase 기본 권한을 닫는다
+    execute 'revoke execute on function public.toto_reply_left() from anon';
+    execute 'revoke execute on function public.toto_reply_take() from anon';
+  end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
     execute 'grant execute on function public.toto_reply_left() to authenticated';
     execute 'grant execute on function public.toto_reply_take() to authenticated';
@@ -95,11 +99,3 @@ $$;
 revoke execute on function public.media_view(uuid) from public;
 
 revoke execute on function public.media_view_stats(uuid) from public;
-
-do $mvg$
-begin
-  if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'grant execute on function public.media_view(uuid) to authenticated';
-    execute 'grant execute on function public.media_view_stats(uuid) to authenticated';
-  end if;
-end $mvg$;

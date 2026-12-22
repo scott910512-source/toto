@@ -124,3 +124,11 @@ test("7) 사진 2장을 올리면 알림은 한 번 (첫 장 id · 2장)", async
   expect(sent).toMatchObject({ kind: "media", n: 2 });
   expect(String(sent.ref)).toMatch(/^[0-9a-f-]{36}$/);
 });
+
+test("8) 켜기가 실패하면 띠가 그대로 남아 다시 누를 수 있다", async ({ page }) => {
+  await boot(page, { push: "nokey" });
+  const bar = page.locator(".push-prompt");
+  await bar.getByRole("button", { name: "켜기" }).click();
+  await expect(page.getByText("관리자가 아직 알림 키를 넣지 않았어요.")).toBeVisible();
+  await expect(bar).toBeVisible();
+});
