@@ -55,6 +55,20 @@ test("1) 더보기 → 알림에서 켜고 · 종류를 끄고 · 시험 알림 
   await expect(card.getByRole("button", { name: "🔔 이 기기로 알림 받기" })).toBeVisible();
 });
 
+test("1-1) 로그아웃하면 이 기기 알림도 꺼진다", async ({ page }) => {
+  await boot(page, { push: "ok" }, "#/more/push");
+  await page.locator(".push-card").getByRole("button", { name: "🔔 이 기기로 알림 받기" }).click();
+  await expect(page.locator(".push-card .push-status")).toHaveText("✅ 이 기기로 알림이 와요");
+  await page.getByRole("button", { name: "로그아웃" }).first().click();
+  await expect(page.getByText("로그아웃 되었습니다")).toBeVisible();
+  const after = await page.evaluate(async () => {
+    const w = window as unknown as { __E2E: { pushSubs: Record<string, unknown> } };
+    const reg = await navigator.serviceWorker.ready;
+    return { db: Object.keys(w.__E2E.pushSubs).length, device: await reg.pushManager.getSubscription() };
+  });
+  expect(after).toEqual({ db: 0, device: null });
+});
+
 test("2) 키가 없으면 관리자에게 키 만들기 → 두 줄이 보인다", async ({ page }) => {
   await boot(page, { push: "nokey" }, "#/more/push");
   const card = page.locator(".push-card");

@@ -11,7 +11,7 @@ const DESK = "https://desk.test";
 type Call = { method: string; path: string; auth: string | null; size: number };
 
 /** 가짜 데스크탑 서버. 올린 파일 크기를 기억해 HEAD 에 돌려준다 (옮기기의 크기 확인용). */
-type DeskOpts = { down?: boolean; free?: number; backup?: Record<string, unknown> | null; backupRunning?: boolean; frames?: boolean; version?: string };
+type DeskOpts = { down?: boolean; free?: number; backup?: Record<string, unknown> | null; backupRunning?: boolean; frames?: boolean; version?: string; home?: boolean };
 async function fakeDesk(page: Page, opts: DeskOpts = {}) {
   const calls: Call[] = [];
   const files = new Map<string, number>();
@@ -66,6 +66,8 @@ async function fakeDesk(page: Page, opts: DeskOpts = {}) {
 async function open(page: Page, seed: Seed, hash = "", desk: DeskOpts | null = {}, trusted = true) {
   await serveVendorLocally(page);
   if (trusted) await page.addInitScript((d: string) => { try { localStorage.setItem("toto-desk-trusted", d); } catch (e) { /* 무시 */ } }, DESK);
+  // 앱에 적힌 우리 집 주소 (진짜로는 supabase-config.js)
+  if (desk && desk.home) await page.addInitScript((d: string) => { (window as unknown as { TOTO_HOME_DESKS: string[] }).TOTO_HOME_DESKS = [d]; }, DESK);
   const fake = desk ? await fakeDesk(page, desk) : null;
   await page.route("**/supabase-config.js", (r) => r.fulfill({ contentType: "application/javascript", body: stubScript(seed) }));
   await page.goto("/app.html" + hash, { waitUntil: "load" });
@@ -280,7 +282,7 @@ test.describe("데스크탑 주소 확인 (토큰을 보내도 되는 곳인가)
   });
 
   test("11-b) 관리자 아닌 부모에겐 묻지 않는다 — 관리자가 정한 주소를 쓴다 (v9.0)", async ({ page }) => {
-    const desk = await open(page, { role: "parent", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", {}, false);
+    const desk = await open(page, { role: "parent", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", { home: true }, false);
     await page.getByRole("button", { name: "사진 업로드" }).click();
     await expect(page.getByRole("dialog", { name: "💾 데스크탑 저장소 확인" })).toHaveCount(0);
     const dlg = page.getByRole("dialog", { name: "📷 사진 업로드" });
@@ -374,7 +376,7 @@ test.describe("크게 보는 사진은 집에서 먼저 (v9.6)", () => {
   const previews = (d: { calls: Call[] }) => d.calls.filter((c) => c.method === "GET" && c.path.startsWith("/p/"));
 
   test("초대 가족도 집에서 받는다 — 로그인 토큰으로, 다시 열면 또 받지 않는다", async ({ page }) => {
-    const desk = await open(page, { role: "family", albumReady: true, photos: 2, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", { version: "1.3.0" }, false);
+    const desk = await open(page, { role: "family", albumReady: true, photos: 2, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", { version: "1.3.0", home: true }, false);
     await page.locator(".photo-card button").first().click();
     await expect(big(page)).toHaveAttribute("src", /^blob:/);
     await expect.poll(() => big(page).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
@@ -404,6 +406,25 @@ test.describe("크게 보는 사진은 집에서 먼저 (v9.6)", () => {
     await page.locator(".photo-card button").first().click();
     await expect(big(page)).toHaveAttribute("src", /^(?!blob:).+/);
     expect(desk.calls).toHaveLength(0);
+  });
+
+  for (const role of ["family", "gallery_only", "parent"] as const) {
+    test(`앱에 없는 주소면 토큰을 보내지 않는다 (${role})`, async ({ page }) => {
+      const desk = await open(page, { role, albumReady: true, photos: 2, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", { version: "1.3.0" }, false);
+      await page.locator(".photo-card button").first().click();
+      await expect(big(page)).toHaveAttribute("src", /^(?!blob:).+/);
+      await page.waitForTimeout(500);
+      expect(desk.calls).toHaveLength(0);
+      await expect(page.getByRole("dialog", { name: "💾 데스크탑 저장소 확인" })).toHaveCount(0);
+    });
+  }
+
+  test("우리 집 주소면 관리자에게도 묻지 않는다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", albumReady: true, photos: 2, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", { version: "1.3.0", home: true }, false);
+    await expect(page.getByRole("dialog", { name: "💾 데스크탑 저장소 확인" })).toHaveCount(0);
+    await page.locator(".photo-card button").first().click();
+    await expect(big(page)).toHaveAttribute("src", /^blob:/);
+    expect(previews(desk).length).toBeGreaterThan(0);
   });
 
   test("슬라이드쇼도 집에서 받는다", async ({ page }) => {

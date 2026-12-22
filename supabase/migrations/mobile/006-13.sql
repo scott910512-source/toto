@@ -20,6 +20,9 @@ declare
   v_only uuid;                   -- 이 사람에게만 (답장 = 편지 쓴 사람)
   v_owner_only boolean := false; -- 관리자 + 올린 사람에게만 (댓글·좋아요)
 begin
+  if not public.push_from_server() then
+    raise exception '알림 함수만 부를 수 있습니다.' using errcode = 'insufficient_privilege';
+  end if;
   if p_kind = 'signup' then
     select p.family_id, coalesce(nullif(p.display_name, ''), '새 가족') into v_fam, v_name
       from public.profiles p

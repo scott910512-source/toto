@@ -13,7 +13,7 @@ $$;
 create or replace function public.push_gone(p_endpoint text)
 returns void
 language sql volatile security definer set search_path = public as $$
-  delete from public.push_subs s where s.endpoint = p_endpoint and public.can_view()
+  delete from public.push_subs s where s.endpoint = p_endpoint and public.push_from_server() and public.can_view()
      and exists (select 1 from public.family_members m where m.user_id = s.user_id and m.family_id = public.my_family_id());
 $$;
 

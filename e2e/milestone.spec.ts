@@ -4,6 +4,8 @@ import { serveVendorLocally } from "./fixtures/offline";
 
 /* 🎂 기념일 카드 — 그날부터 3일 동안, 날 수는 백일 셈법(태어난 날 = 1일) */
 
+// 날짜를 한국 기준으로 만드니 브라우저도 한국 시간으로 (UTC 면 한국 새벽·오전에 하루 어긋난다)
+test.use({ timezoneId: "Asia/Seoul" });
 const ymdKst = (daysAgo: number) => new Date(Date.now() - daysAgo * 86400000 + 9 * 3600000).toISOString().slice(0, 10);
 
 async function boot(page: Page, seed: Seed, hash = "#/") {

@@ -91,7 +91,7 @@ const ORIGIN = "https://scott910512-source.github.io";
 async function world(opts: { claim?: unknown; claimStatus?: number; pushStatus?: number[] } = {}) {
   const v = await vapidPair();
   const b1 = await browser(), b2 = await browser();
-  const env: Env = { SUPABASE_URL: "https://db.example", SUPABASE_ANON_KEY: "anon", VAPID_PUBLIC_KEY: v.pub, VAPID_PRIVATE_KEY: v.priv };
+  const env: Env = { SUPABASE_URL: "https://db.example", SUPABASE_ANON_KEY: "anon", VAPID_PUBLIC_KEY: v.pub, VAPID_PRIVATE_KEY: v.priv, PUSH_DB_KEY: "db-key" };
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const pushed: Array<{ endpoint: string; headers: Record<string, string>; body: Uint8Array }> = [];
   const targets = [
@@ -135,6 +135,9 @@ describe("toto-push 함수", () => {
     expect(await r.json()).toEqual({ sent: 2, failed: 0, gone: 0, total: 2 });
     const claim = w.calls.find((c) => c.url.includes("push_claim"))!;
     expect((claim.init!.headers as Record<string, string>).Authorization).toBe("Bearer user-token");
+    expect((claim.init!.headers as Record<string, string>)["x-toto-push"]).toBe("db-key");
+    // DB 열쇠는 DB 로만 간다 — 알림 서버로 새지 않는다
+    expect(JSON.stringify(w.calls.filter((c) => !c.url.startsWith("https://db.example")).map((c) => c.init!.headers))).not.toContain("db-key");
     expect(JSON.parse(String(claim.init!.body))).toEqual({ p_kind: "media", p_ref: "c1000000-0000-0000-0000-000000000001", p_n: 3 });
     expect(w.pushed).toHaveLength(2);
     expect(w.pushed[0]!.headers.Authorization).toMatch(/^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=/);

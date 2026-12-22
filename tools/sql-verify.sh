@@ -69,7 +69,7 @@ askw() {  # askw <uid> <경로> <update|delete> → 1/0
 # "이 사람이 이 질의를 하면?" — 결과 글자 하나, 실패면 ERR:<SQLSTATE>. 기본은 되돌린다.
 askq() {  # askq <uid> <질의> [authenticated|anon] [rollback|commit]
   run -At -d "$DB" -f "$ROOT/tools/sql-ask-q.sql" -v "uid='$1'" -v "q=$2" \
-      -v "r=${3:-authenticated}" -v "end=${4:-rollback}" 2>/dev/null | tail -1
+      -v "r=${3:-authenticated}" -v "end=${4:-rollback}" -v "hk=${HK:-}" 2>/dev/null | tail -1
 }
 PASSED=0
 
@@ -388,6 +388,15 @@ expect "로그인 전(anon)은 부를 수 없다"                "$(askq "" "sel
 
 echo "▶ 006 · 📣 새 소식 알림"
 EP=https://push.example.com/send
+expect "열쇠가 등록되기 전에는 닫혀 있다"              "$(HK=test-key askq "$A_ADMIN" "select public.push_claim('media', '$A_ADMIN', 1)")" ERR:42501
+run -At -d "$DB" -c "insert into public.push_secret (hash) values (encode(sha256(convert_to('test-key', 'UTF8')), 'hex')) on conflict (id) do update set hash = excluded.hash" >/dev/null
+expect "열쇠 없이(앱에서 바로)는 받을 기기를 못 꺼낸다" "$(HK= askq "$A_ADMIN" "select public.push_claim('media', '$A_ADMIN', 1)")" ERR:42501
+expect "틀린 열쇠도 안 된다"                           "$(HK=wrong askq "$A_ADMIN" "select public.push_claim('media', '$A_ADMIN', 1)")" ERR:42501
+expect "승인 대기자가 관리자 기기를 못 꺼낸다"         "$(HK= askq "$A_PENDING" "select public.push_claim('signup', '$A_PENDING', 1)")" ERR:42501
+expect "열쇠 표는 못 읽는다"                           "$(askq "$A_ADMIN" "select hash from public.push_secret")" ERR:42501
+expect "옛 settings 표는 다른 가족 관리자가 못 읽는다"  "$(askq "$B_ADMIN" "select count(*) from public.settings")" 0
+expect "우리 가족도 안 읽는다 (안 쓰는 표) · 자료는 남아 있다" "$(askq "$A_ADMIN" "select count(*) from public.settings")|$(run -At -d "$DB" -c "select count(*) from public.settings")" "0|1"
+HK=test-key    # 여기부터는 알림 함수가 부르는 것처럼
 KEY_P=$(printf 'B%.0s' $(seq 1 87)); KEY_A=$(printf 'a%.0s' $(seq 1 22))
 psub() { askq "$1" "select public.push_subscribe('$EP/$2', '$KEY_P', '$KEY_A', ${3:-jsonb_build_object()})" authenticated commit; }
 expect "아빠 폰 알림 켜기"                             "$(psub "$A_ADMIN"  admin)" true
@@ -395,6 +404,9 @@ expect "엄마 폰 알림 켜기"                             "$(psub "$A_PARENT
 expect "친척 폰 (댓글 알림은 끔)"                      "$(psub "$A_FAMILY" family "jsonb_build_object('comment', false)")" true
 expect "할머니 폰"                                     "$(psub "$A_GRAND"  grand)" true
 expect "다른집 관리자 폰"                              "$(psub "$B_ADMIN"  other)" true
+expect "남의 기기 주소를 다른 열쇠로 못 가져간다"      "$(askq "$B_ADMIN" "select public.push_subscribe('$EP/admin', '${KEY_P/B/C}', '$KEY_A')" authenticated commit)" false
+expect "〃 아빠 기기는 그대로 아빠 것"                 "$(askq "$A_ADMIN" "select coalesce(public.push_mine('$EP/admin')::text, 'null')")" "{}"
+expect "같은 폰에서 계정만 바꾸면(열쇠 같음) 옮겨진다"  "$(psub "$B_ADMIN" admin)|$(psub "$A_ADMIN" admin)" "true|true"
 expect "차단된 친척은 못 켠다"                         "$(psub "$A_BLOCKED" blocked)" false
 expect "http 주소는 안 된다"                           "$(askq "$A_GRAND" "select public.push_subscribe('http://x/y', '$KEY_P', '$KEY_A')" authenticated commit)" ERR:23514
 expect "구독 표를 직접 읽을 수 없다"                   "$(askq "$A_ADMIN" "select count(*) from public.push_subs")" ERR:42501
@@ -473,6 +485,7 @@ expect "모르는 종류"                                   "$(claim "$A_ADMIN" 
 expect "다른집은 우리 사진으로 못 알린다"              "$(claim "$B_ADMIN" media $M3)" not_found
 expect "시험 알림은 내 기기로만"                       "$(askq "$A_ADMIN" "select jsonb_array_length(public.push_self())")" 1
 expect "다른집은 우리 구독을 못 지운다"                "$(askq "$B_ADMIN" "select public.push_gone('$EP/grand'); select count(*) from public.push_subs" authenticated commit)" ERR:42501
+expect "열쇠 없이는 같은 가족도 남의 구독을 못 지운다" "$(HK= askq "$A_ADMIN" "select public.push_gone('$EP/grand')" authenticated commit)|$(askq "$A_GRAND" "select coalesce(public.push_mine('$EP/grand')::text, 'null')")" "null|{}"
 expect "할머니 구독 그대로"                            "$(askq "$A_GRAND" "select coalesce(public.push_mine('$EP/grand')::text, 'null')")" "{}"
 expect "없는 구독은 같은 가족이 지운다"                "$(askq "$A_ADMIN" "select public.push_gone('$EP/grand'); select coalesce(public.push_mine('$EP/grand')::text, 'null')" authenticated commit)" null
 expect "알림 끄기"                                     "$(askq "$A_FAMILY" "select public.push_unsubscribe('$EP/family'); select coalesce(public.push_mine('$EP/family')::text, 'null')" authenticated commit)" null

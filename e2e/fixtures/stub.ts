@@ -300,7 +300,7 @@ export function stubScript(seed: Seed = {}): string {
       },
       signUp: function (a) { window.__E2E.calls.push({ op: "signUp", args: a }); return Promise.resolve({ data: { user: { id: UID }, session: {} }, error: null }); },
       resetPasswordForEmail: function () { return Promise.resolve({ error: null }); },
-      signOut: function () { window.__E2E.calls.push({ op: "signOut" }); return Promise.resolve({ error: null }); }
+      signOut: function () { window.__E2E.calls.push({ op: "signOut" }); return Promise.resolve({ error: window.__E2E.signOutError ? { message: "Failed to fetch" } : null }); }
     },
     from: qb,
     rpc: function (fn, args) {

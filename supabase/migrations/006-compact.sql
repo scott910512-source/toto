@@ -885,6 +885,31 @@ begin
     execute 'revoke all on public.push_log from authenticated';
   end if;
 end $psr$;
+create table if not exists public.push_secret (
+  id   boolean primary key default true check (id),
+  hash text not null check (hash ~ '^[0-9a-f]{64}$')
+);
+alter table public.push_secret enable row level security;
+revoke all on public.push_secret from public;
+create or replace function public.push_from_server()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((
+    select s.hash = encode(sha256(convert_to(
+             nullif(current_setting('request.headers', true), '')::jsonb ->> 'x-toto-push', 'UTF8')), 'hex')
+      from public.push_secret s), false);
+$$;
+revoke execute on function public.push_from_server() from public;
+do $pss$
+declare r text;
+begin
+  foreach r in array array['anon', 'authenticated'] loop
+    if exists (select 1 from pg_roles where rolname = r) then
+      execute format('revoke all on public.push_secret from %I', r);
+      execute format('revoke execute on function public.push_from_server() from %I', r);
+    end if;
+  end loop;
+end $pss$;
 create or replace function public.push_subscribe(p_endpoint text, p_p256dh text, p_auth text, p_prefs jsonb default '{}'::jsonb)
 returns boolean
 language plpgsql volatile security definer set search_path = public as $$
@@ -895,7 +920,9 @@ begin
   values (p_endpoint, auth.uid(), v_fam, p_p256dh, p_auth, coalesce(p_prefs, '{}'::jsonb))
   on conflict (endpoint) do update
     set user_id = excluded.user_id, family_id = excluded.family_id,
-        p256dh = excluded.p256dh, auth = excluded.auth, prefs = excluded.prefs;
+        p256dh = excluded.p256dh, auth = excluded.auth, prefs = excluded.prefs
+    where s.user_id = auth.uid() or (s.p256dh = excluded.p256dh and s.auth = excluded.auth);
+  if not found then return false; end if;
   delete from public.push_subs d
    where d.user_id = auth.uid()
      and d.endpoint not in (select x.endpoint from public.push_subs x where x.user_id = auth.uid()
@@ -942,6 +969,9 @@ declare
   v_only uuid;                   -- 이 사람에게만 (답장 = 편지 쓴 사람)
   v_owner_only boolean := false; -- 관리자 + 올린 사람에게만 (댓글·좋아요)
 begin
+  if not public.push_from_server() then
+    raise exception '알림 함수만 부를 수 있습니다.' using errcode = 'insufficient_privilege';
+  end if;
   if p_kind = 'signup' then
     select p.family_id, coalesce(nullif(p.display_name, ''), '새 가족') into v_fam, v_name
       from public.profiles p
@@ -1064,7 +1094,7 @@ $$;
 create or replace function public.push_gone(p_endpoint text)
 returns void
 language sql volatile security definer set search_path = public as $$
-  delete from public.push_subs s where s.endpoint = p_endpoint and public.can_view()
+  delete from public.push_subs s where s.endpoint = p_endpoint and public.push_from_server() and public.can_view()
      and exists (select 1 from public.family_members m where m.user_id = s.user_id and m.family_id = public.my_family_id());
 $$;
 revoke execute on function public.push_subscribe(text, text, text, jsonb) from public;
@@ -1364,3 +1394,11 @@ begin
     execute 'grant execute on function public.reset_invite_code(int) to authenticated';
   end if;
 end $grants$;
+do $stg$
+begin
+  if to_regclass('public.settings') is not null then
+    execute 'alter table public.settings enable row level security';
+    execute 'drop policy if exists settings_select on public.settings';
+    execute 'drop policy if exists settings_write on public.settings';
+  end if;
+end $stg$;

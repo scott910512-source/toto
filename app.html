@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.6"></script>
+  <script src="vendor/toto-core.js?v=9.7"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.6"></script>
+  <script src="vendor/toto-sql.js?v=9.7"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.6" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.7" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -522,7 +522,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.6";
+  const APP_VERSION = "v9.7";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -800,7 +800,20 @@
     return AL.isParent(profile, isAdmin);
   };
 
+  /* 로그아웃한 폰에 가족 알림이 계속 오지 않게 — 토큰이 살아 있을 때 먼저 끈다 (안 돼도 로그아웃은 한다) */
+  const pushOffHere = async () => {
+    if (!pushSupported() || Notification.permission !== "granted") return;   // 알림을 켠 적 없으면 기다릴 것도 없다
+    const reg = await swReg();
+    const sub = reg && reg.pushManager && await reg.pushManager.getSubscription();
+    if (!sub) return;
+    await Promise.all([
+      Promise.resolve(sb.rpc("push_unsubscribe", { p_endpoint: sub.endpoint })).catch(() => {}),
+      sub.unsubscribe().catch(() => {}),
+    ]);
+  };
+  const within = (p, ms, late) => Promise.race([p, new Promise((r) => setTimeout(() => r(late), ms))]);
   const signOutApp = async () => {
+    await within(pushOffHere().catch(() => {}), 3000);
     purgeLegacyCredentials();
     photoStore.clearSignedUrlCache();   // 다음 사람에게 남의 사진이 보이지 않게
     homePreview.reset();
@@ -808,7 +821,13 @@
     // 로그아웃을 기다리게 하지 않는다 — 지우기는 뒤에서 끝난다
     try { if (window.caches) caches.delete("toto-thumbs-v1").catch(() => {}); } catch (e) { /* 무시 */ }
     store.resetFamilyId();           // 다음 사람이 남의 가족 폴더에 올리지 않게
-    return sb.auth.signOut();
+    /* 인터넷이 끊겼거나 서버가 답이 없으면 supabase-js 는 오류만 돌려주고 로그인을 그대로 둔다.
+       그러면 이 폰에 남은 로그인 정보를 직접 지우고 새로 연다. */
+    const { error } = await within(sb.auth.signOut().catch((e) => ({ error: e || true })), 5000, { error: true });
+    if (error) {
+      try { Object.keys(localStorage).filter((k) => /^sb-.+-auth-token/.test(k)).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* 무시 */ }
+      location.reload();
+    }
   };
 
 
@@ -1226,17 +1245,19 @@
       declined: (url) => !!declined && declined === deskOrigin(url),
     };
   })();
+  /* 🏠 앱에 적어 둔 우리 집 주소(supabase-config.js). 다른 가족 방의 관리자가 자기 서버 주소를
+     넣어도 여기 없으면 로그인 정보를 보내지 않는다 (v9.7) */
+  const HOME_DESKS = (Array.isArray(window.TOTO_HOME_DESKS) ? window.TOTO_HOME_DESKS : []).map(deskOrigin).filter(Boolean);
+  const deskOk = (url, trustedOrigin) => isTrustedDesk(url, trustedOrigin) || HOME_DESKS.includes(deskOrigin(url));
   const useDeskTrusted = () => { React.useSyncExternalStore(deskTrust.subscribe, deskTrust.snap); return deskTrust.get(); };
   const useDesk = () => {
     const baby = useBaby();
     const cfg = (baby && baby.desk) || {};
     const trustedOrigin = useDeskTrusted();
-    const { isAdmin } = useAuth();
     // 초대 가족(family·gallery_only)은 원본·백업을 못 받는다(서버가 403) — 아예 부르지 않는다
     const parent = useIsParent();
-    /* 주소(baby.desk)는 관리자만 바꿀 수 있다(DB 006 guard_family_update). 그래서 확인 질문은
-       관리자에게만 하고, 관리자 아닌 부모는 관리자가 정한 주소를 그대로 쓴다 (v9.0) */
-    const trusted = isTrustedDesk(cfg.url, trustedOrigin) || (parent && !isAdmin && !!deskOrigin(cfg.url));
+    /* 우리 집 주소이거나 이 기기에서 확인한 주소만. 확인 질문은 관리자에게만 한다 */
+    const trusted = deskOk(cfg.url, trustedOrigin);
     const client = useMemo(() => (trusted && parent ? deskClientFor(cfg.url) : null), [cfg.url, trusted, parent]);
     return { url: cfg.url || "", enabled: !!(cfg.enabled && client), client, trusted, untrusted: !!(cfg.url && deskOrigin(cfg.url) && !trusted) };
   };
@@ -1282,13 +1303,12 @@
       reset: () => { gen++; downUntil = 0; for (const v of done.values()) URL.revokeObjectURL(v); done.clear(); going.clear(); },
     };
   })();
-  /* 미리보기는 초대 가족도 집에서 받는다. 주소는 관리자만 바꿀 수 있고(DB), 관리자는 이 기기에서 확인한 주소만 믿는다 */
+  /* 미리보기는 초대 가족도 집에서 받는다 — 역할과 상관없이 믿는 주소일 때만 (deskOk) */
   const useHomeClient = () => {
     const baby = useBaby();
     const cfg = (baby && baby.desk) || {};
     const trustedOrigin = useDeskTrusted();
-    const { isAdmin } = useAuth();
-    const ok = !!cfg.enabled && !!deskOrigin(cfg.url) && (!isAdmin || isTrustedDesk(cfg.url, trustedOrigin));
+    const ok = !!cfg.enabled && deskOk(cfg.url, trustedOrigin);
     return useMemo(() => (ok ? deskClientFor(cfg.url) : null), [cfg.url, ok]);
   };
   /* 그 사진의 큰 그림 주소. 집에서 받는 동안은 null (밑에 깔린 작은 사진이 보인다) */
@@ -1311,7 +1331,7 @@
     const url = (baby && baby.desk && baby.desk.url) || "";
     const trustedOrigin = useDeskTrusted();
     const { isAdmin } = useAuth();
-    const need = isAdmin && !!deskOrigin(url) && !isTrustedDesk(url, trustedOrigin) && !deskTrust.declined(url);
+    const need = isAdmin && !!deskOrigin(url) && !deskOk(url, trustedOrigin) && !deskTrust.declined(url);
     return (
       <Modal open={need} onClose={() => deskTrust.decline(url)} title="💾 데스크탑 저장소 확인">
         <div className="space-y-4">
@@ -1851,7 +1871,7 @@
             <button onClick={() => setDark(!dark)} aria-label={dark ? "라이트 모드로 전환" : "다크 모드로 전환"}
               className="w-11 h-11 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 text-xl">{dark ? "☀️" : "🌙"}</button>
             <span className="text-xs font-medium text-slate-600 dark:text-slate-300 leading-tight mr-1 truncate max-w-[90px]">{profile ? profile.name : "..."}</span>
-            <button onClick={() => { signOutApp(); toast("로그아웃 되었습니다."); }} aria-label="로그아웃"
+            <button onClick={() => signOutApp().then(() => toast("로그아웃 되었습니다."))} aria-label="로그아웃"
               className="text-xs px-3 min-h-[44px] rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300">로그아웃</button>
           </div>
         </div>
@@ -9863,7 +9883,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.6"></script>
+  <script src="vendor/app-compiled.js?v=9.7"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

@@ -103,6 +103,9 @@ Invoke-WebRequest "$u/backup.mjs" -OutFile backup.mjs
 3. (선택) **🚚 Supabase 원본을 데스크탑으로** → 예전 원본도 옮겨 Supabase 용량 확보.
    데스크탑에 같은 크기로 저장된 걸 확인한 뒤에만 Supabase 쪽을 지운다. 중간에 멈춰도 안전.
 
+> 주소가 바뀌면 `supabase-config.js` 의 `TOTO_HOME_DESKS` 도 고쳐서 올려야 한다 (v9.7).
+> 앱은 거기 적힌 주소에만 로그인 정보를 자동으로 보낸다. 안 고치면 관리자에게만 확인 창이 뜬다.
+
 ### 1-7. 두 번째 복사본 (꼭)
 하드 하나가 죽으면 원본이 다 사라진다. 작업 스케줄러에 매주:
 ```

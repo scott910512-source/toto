@@ -23,5 +23,10 @@ window.BABY_INFO = {
   birthDate: "", // 예: "2026-05-01" — 비워두면 D+ 표시를 생략합니다
 };
 
+/* 🏠 우리 집 사진 저장소(데스크탑) 주소. 앱은 여기 적힌 주소에만 묻지 않고 로그인 정보를 보낸다.
+   주소가 바뀌면(미니 PC 로 옮길 때 등) 여기도 고친다. 안 고치면 관리자는 확인 창이 뜨고,
+   다른 가족은 데스크탑 대신 Supabase 에서 받는다. */
+window.TOTO_HOME_DESKS = ["https://desktop-dp0gufa.tailc3eb66.ts.net"];
+
 /* 저장소 버킷 이름 (schema.sql 과 동일해야 합니다) */
 window.MEDIA_BUCKET = "family-media";

@@ -16,6 +16,8 @@
    🔑 필요한 비밀값 (docs/또또-알림.md)
      VAPID_PUBLIC_KEY   앱 → 더보기 → 🔔 알림 → '알림 키 만들기' 에서 만든 값
      VAPID_PRIVATE_KEY  〃
+     PUSH_DB_KEY        긴 무작위 글자. DB(push_secret)에는 이 값의 sha256 만 둔다 —
+                        받을 기기 정보를 이 함수만 꺼낼 수 있게 (006 14장)
      VAPID_SUBJECT      (선택) 연락처 — 기본은 앱 주소
 
    요청 (POST, 로그인 토큰 필요)
@@ -36,6 +38,7 @@ export interface Env {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  PUSH_DB_KEY?: string;
   ALLOWED_ORIGINS?: string;
 }
 export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
@@ -173,7 +176,11 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, n
   const subject = String(env.VAPID_SUBJECT || "").trim() || "https://scott910512-source.github.io/toto/";
 
   // 부른 사람의 토큰으로 DB 에 묻는다 → 권한은 DB 가 정한다
-  const asUser = { apikey: anon, Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  // PUSH_DB_KEY 는 "알림 함수가 부른다"는 표시 — 없으면 DB 가 받을 기기를 안 알려 준다
+  const dbKey = String(env.PUSH_DB_KEY || "").trim();
+  const asUser: Record<string, string> = {
+    apikey: anon, Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(dbKey ? { "x-toto-push": dbKey } : {}),
+  };
   const rpc = async (fn: string, args: unknown) => {
     const r = await fetchFn(`${base}/rest/v1/rpc/${fn}`, { method: "POST", headers: asUser, body: JSON.stringify(args) });
     return { ok: r.ok, status: r.status, data: await r.json().catch(() => null) };
@@ -229,6 +236,7 @@ if (typeof Deno !== "undefined" && Deno.serve) {
     VAPID_PUBLIC_KEY: Deno.env.get("VAPID_PUBLIC_KEY"),
     VAPID_PRIVATE_KEY: Deno.env.get("VAPID_PRIVATE_KEY"),
     VAPID_SUBJECT: Deno.env.get("VAPID_SUBJECT"),
+    PUSH_DB_KEY: Deno.env.get("PUSH_DB_KEY"),
     ALLOWED_ORIGINS: Deno.env.get("ALLOWED_ORIGINS"),
   }));
 }

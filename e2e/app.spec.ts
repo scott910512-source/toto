@@ -218,6 +218,18 @@ test.describe("설정 · 가족", () => {
     const c = (await calls(page)) as Array<{ op: string }>;
     expect(c.some((x) => x.op === "signOut")).toBe(true);
   });
+
+  test("17-1) 인터넷이 끊겨 서버 로그아웃이 안 돼도 이 폰의 로그인 정보는 지운다", async ({ page }) => {
+    await open(page, { role: "admin" });
+    await page.evaluate(() => {
+      localStorage.setItem("sb-e2e-auth-token", "secret"); localStorage.setItem("toto-keep", "1");
+      (window as unknown as { __E2E: { signOutError: boolean } }).__E2E.signOutError = true;
+    });
+    const reloaded = page.waitForEvent("load");
+    await page.getByRole("button", { name: /로그아웃/ }).first().click();
+    await reloaded;
+    expect(await page.evaluate(() => [localStorage.getItem("sb-e2e-auth-token"), localStorage.getItem("toto-keep")])).toEqual([null, "1"]);
+  });
 });
 
 test.describe("더보기 · 주소 기억", () => {

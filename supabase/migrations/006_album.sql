@@ -1119,6 +1119,37 @@ begin
   end if;
 end $psr$;
 
+-- 🔐 v9.7: 받을 기기의 주소·열쇠를 꺼내는 함수(push_claim)와 지우는 함수(push_gone)는
+--    알림 함수(toto-push)만 부를 수 있다. 함수가 비밀값 PUSH_DB_KEY 를 x-toto-push 헤더로
+--    보내고, DB 는 그 sha256 만 갖고 견준다. 열쇠가 등록돼 있지 않으면 닫힌다.
+--    등록: insert into public.push_secret (hash) values (encode(sha256(convert_to('<PUSH_DB_KEY>','UTF8')),'hex'))
+--          on conflict (id) do update set hash = excluded.hash;
+create table if not exists public.push_secret (
+  id   boolean primary key default true check (id),
+  hash text not null check (hash ~ '^[0-9a-f]{64}$')
+);
+alter table public.push_secret enable row level security;
+revoke all on public.push_secret from public;
+create or replace function public.push_from_server()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((
+    select s.hash = encode(sha256(convert_to(
+             nullif(current_setting('request.headers', true), '')::jsonb ->> 'x-toto-push', 'UTF8')), 'hex')
+      from public.push_secret s), false);
+$$;
+revoke execute on function public.push_from_server() from public;
+do $pss$
+declare r text;
+begin
+  foreach r in array array['anon', 'authenticated'] loop
+    if exists (select 1 from pg_roles where rolname = r) then
+      execute format('revoke all on public.push_secret from %I', r);
+      execute format('revoke execute on function public.push_from_server() from %I', r);
+    end if;
+  end loop;
+end $pss$;
+
 -- 이 기기 알림 켜기 · 종류 고르기 (prefs: {"media":false} 처럼 끈 것만)
 create or replace function public.push_subscribe(p_endpoint text, p_p256dh text, p_auth text, p_prefs jsonb default '{}'::jsonb)
 returns boolean
@@ -1130,7 +1161,10 @@ begin
   values (p_endpoint, auth.uid(), v_fam, p_p256dh, p_auth, coalesce(p_prefs, '{}'::jsonb))
   on conflict (endpoint) do update
     set user_id = excluded.user_id, family_id = excluded.family_id,
-        p256dh = excluded.p256dh, auth = excluded.auth, prefs = excluded.prefs;
+        p256dh = excluded.p256dh, auth = excluded.auth, prefs = excluded.prefs
+    -- 남의 기기 주소를 알아도 가져갈 수 없다. 같은 폰에서 계정만 바꾼 때는 열쇠가 같다
+    where s.user_id = auth.uid() or (s.p256dh = excluded.p256dh and s.auth = excluded.auth);
+  if not found then return false; end if;
   -- 한 사람 기기는 10대까지 (오래된 것부터 정리)
   delete from public.push_subs d
    where d.user_id = auth.uid()
@@ -1185,6 +1219,9 @@ declare
   v_only uuid;                   -- 이 사람에게만 (답장 = 편지 쓴 사람)
   v_owner_only boolean := false; -- 관리자 + 올린 사람에게만 (댓글·좋아요)
 begin
+  if not public.push_from_server() then
+    raise exception '알림 함수만 부를 수 있습니다.' using errcode = 'insufficient_privilege';
+  end if;
   -- 🙋 가입 승인 요청 — 아직 승인 안 된 사람이 자기 가입을 관리자에게 알린다 (한 사람 한 번)
   if p_kind = 'signup' then
     select p.family_id, coalesce(nullif(p.display_name, ''), '새 가족') into v_fam, v_name
@@ -1320,7 +1357,7 @@ $$;
 create or replace function public.push_gone(p_endpoint text)
 returns void
 language sql volatile security definer set search_path = public as $$
-  delete from public.push_subs s where s.endpoint = p_endpoint and public.can_view()
+  delete from public.push_subs s where s.endpoint = p_endpoint and public.push_from_server() and public.can_view()
      and exists (select 1 from public.family_members m where m.user_id = s.user_id and m.family_id = public.my_family_id());
 $$;
 
@@ -1665,3 +1702,17 @@ end $grants$;
 --    select conname from pg_constraint where conrelid = 'public.media'::regclass;
 --    select id, file_size_limit, allowed_mime_types from storage.buckets;
 -- ============================================================================
+
+-- ============================================================================
+-- 🔐 v9.7 보안 점검 — 옛 settings 표(v2 의 아기 정보)는 가족 구분 없이 can_view() 로
+--    열려 있어서, 새로 가입해 자기 가족을 만든 남도 읽을 수 있었다. 지금은 아무 데서도
+--    안 쓴다(families.baby 로 옮겼다). 읽기 정책만 없앤다 — 자료는 지우지 않는다.
+-- ============================================================================
+do $stg$
+begin
+  if to_regclass('public.settings') is not null then
+    execute 'alter table public.settings enable row level security';
+    execute 'drop policy if exists settings_select on public.settings';
+    execute 'drop policy if exists settings_write on public.settings';
+  end if;
+end $stg$;

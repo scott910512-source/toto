@@ -18,3 +18,12 @@ begin
     execute 'grant execute on function public.reset_invite_code(int) to authenticated';
   end if;
 end $grants$;
+
+do $stg$
+begin
+  if to_regclass('public.settings') is not null then
+    execute 'alter table public.settings enable row level security';
+    execute 'drop policy if exists settings_select on public.settings';
+    execute 'drop policy if exists settings_write on public.settings';
+  end if;
+end $stg$;

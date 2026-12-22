@@ -315,7 +315,8 @@ const AuthProvider = ({ children }) => {
     isAdmin: role === "admin" && approved,
     refreshProfile: () => session && loadProfile(session.user.id),
     signOut: async () => {
-      try { await sb.auth.signOut(); } catch (e) { /* 세션이 이미 없으면 무시 */ }
+      let failed = false;
+      try { const { error } = await sb.auth.signOut(); failed = !!error; } catch (e) { failed = true; }
       // 로그아웃 시 개인정보 흔적 제거
       try {
         localStorage.removeItem("toto-remember-email");
@@ -323,6 +324,11 @@ const AuthProvider = ({ children }) => {
         if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.filter((k) => /media|thumb/i.test(k)).map((k) => caches.delete(k))); }
       } catch (e) { /* 무시 */ }
       signedUrlCache.clear();
+      // 인터넷이 끊겨 서버 로그아웃이 안 되면 로그인이 그대로 남는다 → 이 기기 것을 직접 지운다
+      if (failed) {
+        try { Object.keys(localStorage).filter((k) => /^sb-.+-auth-token/.test(k)).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* 무시 */ }
+        location.reload();
+      }
     },
   };
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;
