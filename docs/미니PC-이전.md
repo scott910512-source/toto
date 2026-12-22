@@ -74,6 +74,18 @@ Invoke-WebRequest http://localhost:8787/health | Select -Expand Content
 ```
 컴퓨터를 껐다 켜도 Docker 가 다시 띄운다 (`restart: unless-stopped`). 둘을 **동시에 켜지는 말 것** (포트 8787 충돌).
 
+### 1-4-b. 서버 새 버전으로 바꾸기 (Docker 없이)
+PowerShell 에 붙여넣기 → 검은 창을 닫고 `start-toto-store.bat` 다시 더블클릭. 사진·`.env` 는 그대로다.
+```powershell
+$u = "https://raw.githubusercontent.com/scott910512-source/toto/claude/baby-care-firebase-app-QPyK0/desktop-store"
+cd D:\toto-src\desktop-store
+Invoke-WebRequest "$u/server.mjs" -OutFile server.mjs
+Invoke-WebRequest "$u/backup.mjs" -OutFile backup.mjs
+```
+`http://localhost:8787/health` 의 `version` 이 바뀌었으면 끝.
+- **1.3.0** 부터: 크게 보는 사진(미리보기)을 이 PC 가 내준다 → Supabase 전송량(월 5GB) 절약.
+  옛 버전이어도 앱은 그대로 되고, 그때는 Supabase 에서 받는다.
+
 ### 1-5. 밖에서 들어올 https 주소 — Tailscale Funnel (무료)
 1. https://tailscale.com/download 설치 · 로그인
 2. https://login.tailscale.com/admin/dns → **MagicDNS** · **HTTPS Certificates** 켜기

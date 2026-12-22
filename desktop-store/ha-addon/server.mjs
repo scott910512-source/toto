@@ -9,6 +9,7 @@
    · 가족 격리: 키는 반드시 "<family_id>/…" 로 시작해야 한다 (Supabase 의
        005_storage_scope 와 같은 규칙).
    · 경로: PUT/GET/HEAD/DELETE /o/<family>/<yyyy>/<mm>/<file>   GET /health
+           GET /p/<미리보기 키>_p.jpg (승인된 가족 — 그 사진이 보이는 사람만)
            GET /backup/status (부모)   POST /backup/run (관리자)   — backup.mjs
    · 원본(GET/HEAD)은 부모만, 그리고 그 키의 media 행이 **그 사람의 토큰으로** 보여야
        한다 (= RLS 가 판정). 행이 아직 없으면(업로드 직후 크기 확인) 30분 안에 직접
@@ -33,7 +34,7 @@ import { pathToFileURL } from "node:url";
 import { execFile } from "node:child_process";
 import { createBackup } from "./backup.mjs";
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*(\/[A-Za-z0-9][A-Za-z0-9_-]*)*\.[a-z0-9]{1,5}$/;
 const RESERVED_TOP = new Set(["mirror", "backups"]);   // /data 안의 백업 폴더 — 키로 못 쓴다
@@ -188,6 +189,74 @@ export function createServer(cfg) {
     decisions.set(ck, { at: Date.now(), ok, ttl: ok ? 60_000 : 10_000 });
     if (decisions.size > 2000) decisions.delete(decisions.keys().next().value);
     return ok;
+  }
+
+  /* ── 미리보기 (GET /p/<키>_p.jpg) ───────────────────────────────────
+     Supabase 전송량을 아끼려고, 크게 보는 사진을 집에서 내준다 (1.3.0).
+     · 볼 수 있는 사람은 Supabase 와 같다: 그 사람 토큰으로 media 행이 보여야 한다 (RLS).
+       그래서 초대 가족도 자기에게 보이는 사진의 미리보기는 받는다. 원본은 여전히 부모만.
+     · 파일은 매일 백업이 받아 둔 /data/mirror 사본. 아직 없으면 그 사람 토큰으로
+       Supabase 에서 한 번만 받아 같은 자리에 둔다 (다음 백업은 이미 있음으로 건너뛴다). */
+  const mirrorDir = path.join(dataDir, "mirror");
+  const bucket = cfg.bucket || (cfg.backup && cfg.backup.bucket) || "family-media";
+  const PREVIEW_MAX = 5 * 1024 * 1024;
+  const pulling = new Map();   // key → Promise<Buffer|null> (여럿이 동시에 열어도 한 번만 받는다)
+  async function canSeePreview(user, key) {
+    const ck = `${user.th}\np:${key}`;
+    const c = decisions.get(ck);
+    if (c && Date.now() - c.at < c.ttl) return c.ok;
+    const res = await doFetch(`${supabaseUrl}/rest/v1/media?select=id&limit=1&preview_path=eq.${encodeURIComponent(key)}`, {
+      headers: { apikey: anonKey, Authorization: `Bearer ${user.token}`, Accept: "application/json" },
+    });
+    if (!res.ok) return false;   // Supabase 오류는 캐시하지 않는다
+    const rows = await res.json().catch(() => null);
+    const ok = Array.isArray(rows) && rows.length > 0;
+    decisions.set(ck, { at: Date.now(), ok, ttl: ok ? 60_000 : 10_000 });
+    if (decisions.size > 2000) decisions.delete(decisions.keys().next().value);
+    return ok;
+  }
+  async function pullPreview(user, key, file) {
+    const res = await doFetch(`${supabaseUrl}/storage/v1/object/authenticated/${bucket}/${key.split("/").map(encodeURIComponent).join("/")}`, {
+      headers: { apikey: anonKey, Authorization: `Bearer ${user.token}` },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok || !/^image\//.test(res.headers.get("content-type") || "") || Number(res.headers.get("content-length") || 0) > PREVIEW_MAX) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf.length > PREVIEW_MAX) return null;
+    /* 저장은 못 해도(디스크 부족 등) 이번 요청에는 내준다 */
+    const tmp = `${file}.${crypto.randomBytes(4).toString("hex")}.part`;
+    try {
+      const free = minFree > 0 ? await freeBytes() : null;
+      if (free == null || free - buf.length >= minFree) {
+        await fsp.mkdir(path.dirname(file), { recursive: true });
+        if (await realParentOk(file)) { await fsp.writeFile(tmp, buf, { flag: "wx" }); await fsp.rename(tmp, file); }
+      }
+    } catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); log("미리보기 저장 실패", key, e && (e.code || e.message)); }
+    return buf;
+  }
+  async function handlePreview(req, res, url) {
+    if (req.method !== "GET") return send(res, 405, { error: "method not allowed" });
+    let key;
+    try { key = decodeURIComponent(url.pathname.slice(3)); } catch { return send(res, 400, { error: "bad key" }); }
+    if (!safePath(key) || !/_p\.jpg$/.test(key)) return send(res, 400, { error: "bad key" });
+    const file = path.join(mirrorDir, key);
+    const user = await identify(bearer(req));
+    if (!user) return send(res, 401, { error: "login required" });
+    if (!key.startsWith(user.familyId + "/")) return send(res, 403, { error: "not your family" });
+    if (!(await canSeePreview(user, key))) return send(res, 403, { error: "not visible" });
+    if (!(await realParentOk(file))) return send(res, 400, { error: "bad key" });
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    const st = await fsp.stat(file).catch(() => null);
+    if (st && st.isFile() && st.size > 0) return serveFile(req, res, key, file);
+    let p = pulling.get(key);
+    if (!p) { p = pullPreview(user, key, file).finally(() => pulling.delete(key)); pulling.set(key, p); }
+    const buf = await p.catch((e) => { log("미리보기 받기 실패", key, e && e.message); return null; });
+    if (!buf) return send(res, 404, { error: "no preview" });
+    res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": buf.length, "Cache-Control": "private, no-store" });
+    res.end(buf);
   }
 
   /** 지워도 되나 — 관리자, 또는 meta 에 적힌 올린 사람 본인. (DB 행은 위조될 수 있어 안 본다) */
@@ -388,6 +457,8 @@ export function createServer(cfg) {
       log("백업 요청", user.uid.slice(0, 8));
       return send(res, 202, { ok: true, started: true });
     }
+
+    if (url.pathname.startsWith("/p/")) return handlePreview(req, res, url);
 
     const isSign = url.pathname.startsWith("/sign/");
     if (!isSign && !url.pathname.startsWith("/o/")) return send(res, 404, { error: "not found" });

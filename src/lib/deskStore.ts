@@ -72,6 +72,8 @@ export interface DeskClient {
   streamUrl: (key: string) => Promise<string | null>;
   /** 영상 첫 장면 jpg (p=미리보기, t=썸네일). 서버에 ffmpeg 가 없거나 실패하면 null */
   frame: (key: string, kind: "p" | "t") => Promise<Blob | null>;
+  /** 크게 보는 미리보기 jpg. 옛 서버(1.3.0 전)·못 봄·시간 초과면 blob=null. down=true 면 서버 자체가 안 된다 */
+  preview: (key: string, timeoutMs?: number) => Promise<{ blob: Blob | null; down: boolean }>;
   /** 데스크탑 백업 상태. 옛 서버(404)면 available=false */
   backupStatus: () => Promise<DeskBackupStatus>;
   /** 지금 백업 (admin). 이미 돌고 있으면(409) running=true */
@@ -223,6 +225,22 @@ export function createDeskClient(o: DeskClientOptions): DeskClient {
     } catch { return null; }
   }
 
+  async function preview(key: string, timeoutMs = 4000): Promise<{ blob: Blob | null; down: boolean }> {
+    if (!isValidDeskKey(key) || !key.endsWith("_p.jpg")) return { blob: null, down: false };
+    const h = await health();
+    if (!h.ok) return { blob: null, down: true };
+    if (!versionAtLeast(h.version, DESK_PREVIEW_VERSION)) return { blob: null, down: false };
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const res = await doFetch(`${url}/p/${key}`, { method: "GET", headers: await authed(), signal: ctrl?.signal, cache: "no-store" });
+      if (!res.ok) return { blob: null, down: res.status >= 500 };
+      const b = await res.blob();
+      return { blob: b.size > 100 && /^image\//.test(b.type) ? b : null, down: false };
+    } catch { return { blob: null, down: true }; }
+    finally { if (timer) clearTimeout(timer); }
+  }
+
   async function backupStatus(): Promise<DeskBackupStatus> {
     const res = await doFetch(`${url}/backup/status`, { method: "GET", headers: await authed(), cache: "no-store" });
     if (res.status === 404) return { ...parseBackupStatus({}), available: false, enabled: false };
@@ -240,7 +258,20 @@ export function createDeskClient(o: DeskClientOptions): DeskClient {
     return { started: true, running: true };
   }
 
-  return { url, health, put, get, size, del, streamUrl, frame, backupStatus, backupRun };
+  return { url, health, put, get, size, del, streamUrl, frame, preview, backupStatus, backupRun };
+}
+
+/** 미리보기(/p/…)를 내주는 첫 서버 판 */
+export const DESK_PREVIEW_VERSION = "1.3.0";
+/** "1.10.0" ≥ "1.3.0" — 숫자로 견준다. 모르면 false */
+export function versionAtLeast(v: string | undefined, min: string): boolean {
+  if (!v || !/^\d+(\.\d+)*$/.test(v)) return false;
+  const a = v.split(".").map(Number), b = min.split(".").map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d) return d > 0;
+  }
+  return true;
 }
 
 /** 서버 응답 코드 → 가족에게 보여줄 문구 */

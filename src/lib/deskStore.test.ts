@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import {
   isDeskPath, deskKey, normalizeDeskUrl, isValidDeskKey, createDeskClient,
   estimateUsage, fmtBytes, SUPABASE_FREE_BYTES, VARIANT_BYTES_PER_PHOTO,
-  deskError, parseBackupStatus, fmtBackupCounts, deskOrigin, isTrustedDesk, deskHost, DESK_TRUST_KEY,
+  deskError, parseBackupStatus, fmtBackupCounts, deskOrigin, isTrustedDesk, deskHost, DESK_TRUST_KEY, versionAtLeast,
 } from "./deskStore";
 
 describe("desk 경로", () => {
@@ -316,5 +316,48 @@ describe("영상 — 바로 재생 주소와 첫 장면", () => {
     expect(await none.frame(KEY, "p")).toBeNull();
     const tiny = createDeskClient({ url: "https://d.test", getToken: token, fetchFn: fakeFetch(() => new Response("x", { status: 200 })).fn });
     expect(await tiny.frame(KEY, "p")).toBeNull();
+  });
+});
+
+describe("집에서 받는 미리보기", () => {
+  const KEY = "fam-1/2026/12/a_p.jpg";
+  const setup = (version: string | undefined, photo: () => Response | Promise<Response>) => {
+    const urls: string[] = [];
+    const fetchFn = (async (u: string, init: RequestInit) => {
+      urls.push(String(u));
+      if (String(u).endsWith("/health")) return new Response(JSON.stringify({ ok: true, version }), { status: 200 });
+      expect((init.headers as Record<string, string>).Authorization).toBe("Bearer t");
+      return photo();
+    }) as unknown as typeof fetch;
+    return { urls, c: createDeskClient({ url: "https://desk.test", getToken: async () => "t", fetchFn }) };
+  };
+  const jpg = () => new Response(new Uint8Array(300), { status: 200, headers: { "Content-Type": "image/jpeg" } });
+
+  it("1.3.0 서버면 /p/<키> 로 받는다", async () => {
+    const { urls, c } = setup("1.3.0", jpg);
+    const r = await c.preview(KEY);
+    expect(r.blob?.size).toBe(300); expect(r.down).toBe(false);
+    expect(urls).toEqual(["https://desk.test/health", `https://desk.test/p/${KEY}`]);
+  });
+  it("옛 서버·원본 키면 사진을 청하지 않는다", async () => {
+    const old = setup("1.2.0", jpg);
+    expect(await old.c.preview(KEY)).toEqual({ blob: null, down: false });
+    expect(old.urls).toEqual(["https://desk.test/health"]);
+    const o = setup("1.3.0", jpg);
+    expect((await o.c.preview("fam-1/2026/12/a_o.jpg")).blob).toBeNull();
+    expect(o.urls).toEqual([]);
+  });
+  it("못 보는 사진(403)은 그 사진만, 끊김·500 은 서버가 안 되는 것", async () => {
+    expect(await setup("1.3.0", () => new Response("{}", { status: 403 })).c.preview(KEY)).toEqual({ blob: null, down: false });
+    expect(await setup("1.3.0", () => new Response("{}", { status: 500 })).c.preview(KEY)).toEqual({ blob: null, down: true });
+    expect(await setup("1.3.0", () => { throw new TypeError("Failed to fetch"); }).c.preview(KEY)).toEqual({ blob: null, down: true });
+  });
+  it("그림이 아니면(오류 화면 등) 쓰지 않는다", async () => {
+    const html = () => new Response("<html>".repeat(50), { status: 200, headers: { "Content-Type": "text/html" } });
+    expect((await setup("1.3.0", html).c.preview(KEY)).blob).toBeNull();
+  });
+  it("판 번호는 숫자로 견준다", () => {
+    expect(["1.3.0", "1.10.0", "2.0"].every((v) => versionAtLeast(v, "1.3.0"))).toBe(true);
+    expect(["1.2.9", "0.9", "", undefined, "x"].some((v) => versionAtLeast(v, "1.3.0"))).toBe(false);
   });
 });

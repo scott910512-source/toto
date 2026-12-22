@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { stubScript, type Seed } from "./fixtures/stub";
 import { serveVendorLocally } from "./fixtures/offline";
+import fs from "node:fs";
 
 /* 데스크탑 저장소 — 사진 원본을 집 컴퓨터 하드에.
    진짜 서버(desktop-store/server.mjs)는 node --test 로 따로 검증하고,
@@ -10,7 +11,7 @@ const DESK = "https://desk.test";
 type Call = { method: string; path: string; auth: string | null; size: number };
 
 /** 가짜 데스크탑 서버. 올린 파일 크기를 기억해 HEAD 에 돌려준다 (옮기기의 크기 확인용). */
-type DeskOpts = { down?: boolean; free?: number; backup?: Record<string, unknown> | null; backupRunning?: boolean; frames?: boolean };
+type DeskOpts = { down?: boolean; free?: number; backup?: Record<string, unknown> | null; backupRunning?: boolean; frames?: boolean; version?: string };
 async function fakeDesk(page: Page, opts: DeskOpts = {}) {
   const calls: Call[] = [];
   const files = new Map<string, number>();
@@ -38,11 +39,12 @@ async function fakeDesk(page: Page, opts: DeskOpts = {}) {
     const size = body ? body.length : Number(req.headers()["x-body-size"] || 0);
     calls.push({ method, path: url.pathname, auth: req.headers()["authorization"] || null, size });
     if (opts.down) return route.fulfill({ status: 503, headers: cors, body: "down" });
-    if (url.pathname === "/health") return route.fulfill({ status: 200, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify({ ok: true, used: 12345678, free: opts.free ?? 2 * 1024 ** 4, files: files.size, version: "1.0.0" }) });
+    if (url.pathname === "/health") return route.fulfill({ status: 200, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify({ ok: true, used: 12345678, free: opts.free ?? 2 * 1024 ** 4, files: files.size, version: opts.version ?? "1.0.0" }) });
     if (!req.headers()["authorization"]) return route.fulfill({ status: 401, headers: cors, body: "{}" });
     const json = (status: number, o: unknown) => route.fulfill({ status, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify(o) });
     if (url.pathname === "/backup/status") return opts.backup ? json(200, opts.backup) : json(404, { error: "not found" });
     if (url.pathname === "/backup/run" && method === "POST") return opts.backupRunning ? json(409, { error: "running" }) : json(202, { ok: true });
+    if (url.pathname.startsWith("/p/")) return route.fulfill({ status: 200, headers: { ...cors, "Content-Type": "image/jpeg" }, body: fs.readFileSync("icon-192.png") });
     const key = url.pathname.replace(/^\/o\//, "");
     // 영상 첫 장면 (ffmpeg 가 있는 서버) — 없으면 501
     if (method === "GET" && url.searchParams.has("frame")) {
@@ -364,5 +366,50 @@ test.describe("🗄️ 데스크탑 백업", () => {
     const desk = await open(page, { role: "admin", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/more/storage", {});
     await expect(page.locator(".storage-desk").getByRole("status")).toContainText("🟢 연결됨");
     expect(desk.calls.find((c) => c.path === "/health")?.auth).toBe("Bearer e2e-token");
+  });
+});
+
+test.describe("크게 보는 사진은 집에서 먼저 (v9.6)", () => {
+  const big = (page: Page) => page.getByRole("dialog", { name: "사진 상세" }).locator("img:not(.detail-thumb)").first();
+  const previews = (d: { calls: Call[] }) => d.calls.filter((c) => c.method === "GET" && c.path.startsWith("/p/"));
+
+  test("초대 가족도 집에서 받는다 — 로그인 토큰으로, 다시 열면 또 받지 않는다", async ({ page }) => {
+    const desk = await open(page, { role: "family", albumReady: true, photos: 2, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", { version: "1.3.0" }, false);
+    await page.locator(".photo-card button").first().click();
+    await expect(big(page)).toHaveAttribute("src", /^blob:/);
+    await expect.poll(() => big(page).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    await expect.poll(() => previews(desk).length).toBe(2);              // 이 사진 + 옆 사진
+    expect(previews(desk).every((c) => c.auth === "Bearer e2e-token" && /_p\.jpg$/.test(c.path))).toBe(true);
+    await page.getByRole("dialog", { name: "사진 상세" }).getByRole("button", { name: "다음 사진" }).click();
+    await expect(big(page)).toHaveAttribute("src", /^blob:/);
+    await page.waitForTimeout(300);
+    expect(previews(desk)).toHaveLength(2);
+    // 원본은 여전히 청하지 않는다
+    expect(desk.calls.some((c) => c.path.startsWith("/o/"))).toBe(false);
+  });
+
+  for (const [name, opts] of [["꺼져 있으면", { down: true }], ["옛 서버면", { version: "1.2.0" }]] as const) {
+    test(`${name} 예전처럼 Supabase 에서 받는다`, async ({ page }) => {
+      const desk = await open(page, { role: "admin", albumReady: true, photos: 2, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", opts);
+      await page.locator(".photo-card button").first().click();
+      await expect(big(page)).toHaveAttribute("src", /^(?!blob:).+/);
+      await expect.poll(() => big(page).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+      expect(previews(desk)).toHaveLength(0);
+    });
+  }
+
+  test("관리자가 주소를 확인하기 전에는 집에 토큰을 보내지 않는다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", albumReady: true, photos: 2, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", { version: "1.3.0" }, false);
+    await page.getByRole("dialog", { name: "💾 데스크탑 저장소 확인" }).getByRole("button", { name: "아니요" }).click();
+    await page.locator(".photo-card button").first().click();
+    await expect(big(page)).toHaveAttribute("src", /^(?!blob:).+/);
+    expect(desk.calls).toHaveLength(0);
+  });
+
+  test("슬라이드쇼도 집에서 받는다", async ({ page }) => {
+    const desk = await open(page, { role: "admin", albumReady: true, photos: 3, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", { version: "1.3.0" });
+    await page.getByRole("button", { name: /슬라이드쇼/ }).first().click();
+    await expect(page.locator(".ss-photo")).toHaveAttribute("src", /^blob:/, { timeout: 8000 });
+    await expect.poll(() => previews(desk).length).toBe(3);
   });
 });

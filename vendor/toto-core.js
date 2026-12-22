@@ -944,6 +944,24 @@ var TotoCoreBundle = function(exports) {
         return null;
       }
     }
+    async function preview(key, timeoutMs = 4e3) {
+      if (!isValidDeskKey(key) || !key.endsWith("_p.jpg")) return { blob: null, down: false };
+      const h = await health();
+      if (!h.ok) return { blob: null, down: true };
+      if (!versionAtLeast(h.version, DESK_PREVIEW_VERSION)) return { blob: null, down: false };
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      try {
+        const res = await doFetch(`${url}/p/${key}`, { method: "GET", headers: await authed(), signal: ctrl == null ? void 0 : ctrl.signal, cache: "no-store" });
+        if (!res.ok) return { blob: null, down: res.status >= 500 };
+        const b = await res.blob();
+        return { blob: b.size > 100 && /^image\//.test(b.type) ? b : null, down: false };
+      } catch {
+        return { blob: null, down: true };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
     async function backupStatus() {
       const res = await doFetch(`${url}/backup/status`, { method: "GET", headers: await authed(), cache: "no-store" });
       if (res.status === 404) return { ...parseBackupStatus({}), available: false, enabled: false };
@@ -959,7 +977,18 @@ var TotoCoreBundle = function(exports) {
       if (!res.ok) throw fail(res);
       return { started: true, running: true };
     }
-    return { url, health, put, get, size, del, streamUrl, frame, backupStatus, backupRun };
+    return { url, health, put, get, size, del, streamUrl, frame, preview, backupStatus, backupRun };
+  }
+  const DESK_PREVIEW_VERSION = "1.3.0";
+  function versionAtLeast(v, min) {
+    var _a, _b;
+    if (!v || !/^\d+(\.\d+)*$/.test(v)) return false;
+    const a = v.split(".").map(Number), b = min.split(".").map(Number);
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const d = ((_a = a[i]) != null ? _a : 0) - ((_b = b[i]) != null ? _b : 0);
+      if (d) return d > 0;
+    }
+    return true;
   }
   function deskError(status) {
     switch (status) {

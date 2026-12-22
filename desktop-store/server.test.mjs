@@ -34,6 +34,13 @@ const MEDIA = [
   { id: "m-plain", storage_path: "fam-1/2026/12/plain_o.jpg", uploaded_by: "u-dad", vis: "parents", visibleTo: ["u-dad", "u-mom"] },
 ];
 
+const PREVIEWS = [
+  { id: "v-pub", preview_path: "fam-1/2026/12/pub_p.jpg", visibleTo: ALL },
+  { id: "v-new", preview_path: "fam-1/2026/12/new_p.jpg", visibleTo: ALL },
+  { id: "v-par", preview_path: "fam-1/2026/12/par_p.jpg", visibleTo: ["u-dad", "u-mom"] },
+  { id: "v-gone", preview_path: "fam-1/2026/12/gone_p.jpg", visibleTo: ALL, gone: true },
+];
+
 /* 백업 계정이 보는 자료 */
 const BACKUP = {
   families: [{ id: "fam-1", name: "또또네", baby: { name: "또또", birthDate: "2026-12-01" } }],
@@ -80,8 +87,18 @@ before(async () => {
     const tok = (req.headers.authorization || "").replace("Bearer ", "");
     const sub = Object.values(TOK).includes(tok) && JSON.parse(Buffer.from(tok.split(".")[1], "base64url").toString()).sub;
     if (!sub) return json(401, {});
+    const AUTHED = "/storage/v1/object/authenticated/family-media/";
+    if (u.pathname.startsWith(AUTHED)) {
+      const m = PREVIEWS.find((x) => x.preview_path === u.pathname.slice(AUTHED.length) && x.visibleTo.includes(sub));
+      if (!m || m.gone) return json(404, {});
+      res.writeHead(200, { "content-type": "image/jpeg" }); return res.end("PULLED-" + m.id);
+    }
     const table = u.pathname.replace("/rest/v1/", "");
     let rows = [];
+    if (table === "media" && u.searchParams.get("preview_path")) {
+      const k = u.searchParams.get("preview_path").replace(/^eq\./, "");
+      return json(200, PREVIEWS.filter((m) => m.preview_path === k && m.visibleTo.includes(sub)).map(({ id }) => ({ id })));
+    }
     if (table === "profiles") rows = PROFILES[sub] ? [PROFILES[sub]] : [];
     else if (table === "media" && sub !== "u-bak") {
       const or = u.searchParams.get("or") || "";
@@ -625,4 +642,38 @@ test("영상 첫 장면: ffmpeg 결과를 jpg 로 주고, 없으면 501", async 
     mode = "fail";
     assert.equal((await r3("GET", `/o/${key}?frame=t`, { token: TOK.dad })).status, 422);
   } finally { s3.close(); }
+});
+
+test("미리보기: 보이는 가족에게만 백업 사본을 준다 — 초대 가족도, 원본은 여전히 부모만", async () => {
+  await fs.mkdir(path.join(dir, "mirror/fam-1/2026/12"), { recursive: true });
+  await fs.writeFile(path.join(dir, "mirror/fam-1/2026/12/pub_p.jpg"), "MIRROR-PUB");
+  await fs.writeFile(path.join(dir, "mirror/fam-1/2026/12/par_p.jpg"), "MIRROR-PAR");
+  const pulls = () => supaCalls.filter((c) => c.includes("/object/authenticated/")).length;
+  const n0 = pulls();
+  for (const token of [TOK.dad, TOK.mom, TOK.aunt, TOK.viewer]) {
+    const r = await req("GET", "/p/fam-1/2026/12/pub_p.jpg", { token });
+    assert.equal(r.status, 200); assert.equal(r.headers.get("content-type"), "image/jpeg");
+    assert.equal(await r.text(), "MIRROR-PUB");
+  }
+  assert.equal(pulls(), n0);                                   // Supabase 에서 안 받았다
+  assert.equal((await req("GET", "/p/fam-1/2026/12/par_p.jpg", { token: TOK.mom })).status, 200);
+  for (const token of [TOK.aunt, TOK.viewer]) assert.equal((await req("GET", "/p/fam-1/2026/12/par_p.jpg", { token })).status, 403);
+  assert.equal((await req("GET", "/p/fam-1/2026/12/pub_p.jpg", { token: TOK.other })).status, 403);   // 남의 가족
+  for (const token of [undefined, TOK.pending, TOK.expired, "junk"]) assert.equal((await req("GET", "/p/fam-1/2026/12/pub_p.jpg", { token })).status, 401);
+});
+
+test("미리보기: 사본이 없으면 한 번만 받아 두고 나눠 준다", async () => {
+  const pulls = () => supaCalls.filter((c) => c.includes("/object/authenticated/") && c.includes("new_p.jpg")).length;
+  const rs = await Promise.all([TOK.aunt, TOK.dad, TOK.viewer].map((token) => req("GET", "/p/fam-1/2026/12/new_p.jpg", { token })));
+  for (const r of rs) { assert.equal(r.status, 200); assert.equal(await r.text(), "PULLED-v-new"); }
+  assert.equal(await (await req("GET", "/p/fam-1/2026/12/new_p.jpg", { token: TOK.mom })).text(), "PULLED-v-new");
+  assert.equal(pulls(), 1);
+  assert.equal(await fs.readFile(path.join(dir, "mirror/fam-1/2026/12/new_p.jpg"), "utf8"), "PULLED-v-new");
+  assert.equal((await req("GET", "/p/fam-1/2026/12/gone_p.jpg", { token: TOK.dad })).status, 404);
+});
+
+test("미리보기: _p.jpg 만, 읽기만, 폴더 밖으로 못 나간다", async () => {
+  for (const k of ["fam-1/2026/12/shared_o.jpg", "fam-1/2026/12/x_t.jpg", "fam-1%2F..%2F..%2Fx_p.jpg", "mirror/fam-1/2026/12/pub_p.jpg", "backups/x_p.jpg"])
+    assert.equal((await req("GET", `/p/${k}`, { token: TOK.dad })).status, 400, k);
+  for (const m of ["PUT", "DELETE", "POST"]) assert.equal((await req(m, "/p/fam-1/2026/12/pub_p.jpg", { token: TOK.dad })).status, 405);
 });
