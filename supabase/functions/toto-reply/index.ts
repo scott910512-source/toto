@@ -57,6 +57,48 @@ export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 /** 아이디당 하루 또또 답장 횟수 (실제 제한은 DB 함수 toto_reply_take 가 한다) */
 export const DAILY_LIMIT = 5;
 
+/* 🍼 미리 만든 답장 — 생후 10개월 전까지는 AI 없이 이 중에서 하나를 고른다 (v8.8~).
+   신생아가 긴 문장으로 답하면 부담스럽다 → 울음·웃음·옹알이 소리만.
+   Gemini 를 부르지 않으니 키·하루 5번 횟수도 쓰지 않는다. */
+export const CANNED_UNTIL_MONTHS = 10;
+export const CANNED_REPLIES: readonly string[] = [
+  "응애~ 응애~ 🍼",
+  "으앙! 으아앙~ 😭",
+  "흐에에… 응애 💧",
+  "응애애애애~!! 🗣️",
+  "(꼼지락) 응애… 🍼",
+  "으응… 흐앵 😢",
+  "애앵~ 애앵~ 👶",
+  "히잉… 응애 🥺",
+  "으앙~ (발 동동) 🦶",
+  "응애! 응애! (주먹 꼭) ✊",
+  "흐어엉~ 안아줘잉 같은 울음 🤱",
+  "에취! …응애? 🤧",
+  "끄응~ 응애 💨",
+  "(하품) 하아암… 응애 😪",
+  "응애… (쪽쪽) 🍼",
+  "까르르~ 😆",
+  "꺄아~ 히히 😊",
+  "헤헤~ (방긋) 😄",
+  "꺄르륵! 💕",
+  "(배냇짓 방긋) 😇",
+  "으헤헤~ 🥰",
+  "꺄악~ (손 파닥파닥) 🙌",
+  "히히히~ (발 꼼지락) 🦶",
+  "아우~ 아우~ 🎶",
+  "에우~ 우우~ 🗨️",
+  "아아~ 꾸우~ 🕊️",
+  "응? 우아~ 👀",
+  "부우~ 부우~ (침 보글) 🫧",
+  "아부부~ 💬",
+  "(눈 말똥말똥) …꺄! ✨",
+];
+/** 이전 답장과 다른 것을 하나 고른다 (다시 답장해도 같은 게 안 나오게) */
+export function pickCanned(prev: unknown, rand: () => number = Math.random): string {
+  const pool = CANNED_REPLIES.filter((t) => t !== prev);
+  return pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))] ?? CANNED_REPLIES[0]!;
+}
+
 export function babyStage(baby: BabyInfo | null | undefined, now: Date = new Date()): Stage {
   const birth = ymdToUtc(baby?.birthDate || "");
   const today = todayKst(now);
@@ -157,7 +199,7 @@ type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 const json = (status: number, body: unknown, cors: Record<string, string>) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", ...cors } });
 
-export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, now: () => Date = () => new Date()): Promise<Response> {
+export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, now: () => Date = () => new Date(), rand: () => number = Math.random): Promise<Response> {
   const origins = (env.ALLOWED_ORIGINS || "https://scott910512-source.github.io").split(",").map((s) => s.trim()).filter(Boolean);
   const origin = req.headers.get("Origin") || "";
   const cors: Record<string, string> = origins.includes(origin) ? {
@@ -172,8 +214,6 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, n
   // 앱이 보내는 공개 키(apikey 헤더)를 먼저 쓴다 — 새 키(sb_publishable_)만 켜 둔 프로젝트도 되게
   const anon = String(req.headers.get("apikey") || env.SUPABASE_ANON_KEY || "");
   if (!base || !anon) return json(500, { error: "SUPABASE_URL/ANON_KEY 가 없어요" }, cors);
-  if (!env.GEMINI_API_KEY) return json(503, { error: "no_key", message: "GEMINI_API_KEY 비밀값이 없어요 (docs/또또-자동답장.md)" }, cors);
-
   const auth = req.headers.get("Authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
   if (!token || token === anon) return json(401, { error: "로그인이 필요해요" }, cors);
@@ -215,6 +255,20 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, n
 
   const babyName = String(baby.name || "또또");
   const stage = babyStage(baby, now());
+
+  /* 생후 10개월 전 → 미리 만든 울음·웃음 중 하나 (AI·횟수 안 씀) */
+  if (stage.months != null && stage.months < CANNED_UNTIL_MONTHS) {
+    const canned = { reply: pickCanned(data.reply, rand), replyBy: babyName, replyAt: now().toISOString(), replyAuto: true, replyStage: stage.key, replyCanned: true };
+    const up = await rest(`records?id=eq.${encodeURIComponent(letterId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+      body: JSON.stringify({ data: { ...data, ...canned } }),
+    });
+    if (up.ok && !(Array.isArray(up.data) && up.data.length === 1)) return json(403, { error: "답장을 저장할 권한이 없어요" }, cors);
+    if (!up.ok) return json(up.status === 401 || up.status === 403 ? 403 : 500, { error: "답장을 저장하지 못했어요" }, cors);
+    return json(200, canned, cors);
+  }
+  if (!env.GEMINI_API_KEY) return json(503, { error: "no_key", message: "GEMINI_API_KEY 비밀값이 없어요 (docs/또또-자동답장.md)" }, cors);
   const { system, user } = buildPrompt(babyName, stage, { title: data.title, body: data.body, writer: letter.creator_name });
 
   /* 하루 5번 (아이디당, 한국 날짜) — DB 함수가 세고 막는다 (006 10장).

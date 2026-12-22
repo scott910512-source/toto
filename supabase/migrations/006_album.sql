@@ -1131,6 +1131,22 @@ declare
   v_only uuid;                   -- 이 사람에게만 (답장 = 편지 쓴 사람)
   v_owner_only boolean := false; -- 관리자 + 올린 사람에게만 (댓글·좋아요)
 begin
+  -- 🙋 가입 승인 요청 — 아직 승인 안 된 사람이 자기 가입을 관리자에게 알린다 (한 사람 한 번)
+  if p_kind = 'signup' then
+    select p.family_id, coalesce(nullif(p.display_name, ''), '새 가족') into v_fam, v_name
+      from public.profiles p
+     where p.id = v_uid and p_ref = v_uid and not coalesce(p.approved, false) and not coalesce(p.disabled, false);
+    if v_uid is null or v_fam is null then return jsonb_build_object('skip', 'auth'); end if;
+    insert into public.push_log (kind, ref, user_id) values ('signup', md5('signup:' || v_uid::text)::uuid, v_uid) on conflict do nothing;
+    if not found then return jsonb_build_object('skip', 'dup'); end if;
+    select coalesce(jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]'::jsonb)
+      into v_targets
+      from public.push_subs s join public.profiles a on a.id = s.user_id
+     where s.family_id = v_fam and a.family_id = v_fam and a.role = 'admin' and a.approved and not coalesce(a.disabled, false)
+       and coalesce(s.prefs ->> 'signup', 'true') <> 'false';
+    return jsonb_build_object('title', '🙋 가입 승인 요청', 'body', v_name || '님이 가족으로 들어오고 싶어해요. 승인해 주세요',
+                              'url', '#/more/family', 'tag', 'signup', 'targets', v_targets);
+  end if;
   if v_uid is null or v_fam is null or not public.can_view() then return jsonb_build_object('skip', 'auth'); end if;
   select coalesce(nullif(display_name, ''), '가족') into v_name from public.profiles where id = v_uid;
 

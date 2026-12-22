@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v8.7";
+const APP_VERSION = "v8.8";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -9892,7 +9892,7 @@ const ReplyBox = ({
     className: "flex-1 text-sm py-2.5"
   }, letter.reply ? "🍼 또또가 다시 답장" : "🍼 또또가 답장")), /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400 mt-1.5"
-  }, "\uC0C8 \uD3B8\uC9C0\uC5D0\uB294 \uB610\uB610\uAC00 \uB098\uC774\uC5D0 \uB9DE\uB294 \uB9D0\uD22C\uB85C \uC790\uB3D9 \uB2F5\uC7A5\uD574\uC694 (\uD55C \uC0AC\uB78C\uB2F9 \uD558\uB8E8 5\uBC88). \uC9C1\uC811 \uC4F0\uBA74 \uADF8 \uB2F5\uC7A5\uC73C\uB85C \uBC14\uB00C\uC5B4\uC694."));
+  }, "\uC0C8 \uD3B8\uC9C0\uC5D0\uB294 \uB610\uB610\uAC00 \uC790\uB3D9 \uB2F5\uC7A5\uD574\uC694 \u2014 10\uAC1C\uC6D4 \uC804\uAE4C\uC9C0\uB294 \uC6B8\uC74C\xB7\uC6C3\uC74C \uC18C\uB9AC\uB85C\uB9CC. \uC9C1\uC811 \uC4F0\uBA74 \uADF8 \uB2F5\uC7A5\uC73C\uB85C \uBC14\uB00C\uC5B4\uC694."));
 };
 
 /* ========================================================================
@@ -9977,7 +9977,7 @@ const Letters = () => {
     className: "underline"
   }, autoOn ? "끄기" : "켜기"), /*#__PURE__*/React.createElement("span", {
     className: "block text-[12px] opacity-80 mt-0.5"
-  }, "\uC0C8 \uD3B8\uC9C0\uC5D0 \uB610\uB610\uAC00 \uAC1C\uC6D4 \uC218\uC5D0 \uB9DE\uB294 \uD45C\uC815\xB7\uC639\uC54C\uC774\xB7\uB2E8\uC5B4\uB85C \uB2F5\uC7A5\uD574\uC694 \xB7 \uD55C \uC0AC\uB78C\uB2F9 \uD558\uB8E8 5\uBC88 (\uAD00\uB9AC\uC790\uB9CC \uBC14\uAFC0 \uC218 \uC788\uC5B4\uC694)")), authors.length > 1 && /*#__PURE__*/React.createElement("select", {
+  }, "\uC0C8 \uD3B8\uC9C0\uC5D0 \uB610\uB610\uAC00 \uB2F5\uC7A5\uD574\uC694 \xB7 10\uAC1C\uC6D4 \uC804\uAE4C\uC9C0\uB294 \uBBF8\uB9AC \uB9CC\uB4E0 \uC6B8\uC74C\xB7\uC6C3\uC74C 30\uAC00\uC9C0 \uC911 \uD558\uB098, \uADF8 \uB4A4\uC5D4 \uB098\uC774\uC5D0 \uB9DE\uB294 \uB9D0\uD22C (\uAD00\uB9AC\uC790\uB9CC \uBC14\uAFC0 \uC218 \uC788\uC5B4\uC694)")), authors.length > 1 && /*#__PURE__*/React.createElement("select", {
     value: who,
     onChange: e => setWho(e.target.value),
     "aria-label": "\uB4F1\uB85D\uC790\uBCC4 \uBCF4\uAE30",
@@ -11043,6 +11043,10 @@ const PUSH_KINDS = [{
   l: "🚩 가리기 요청",
   admin: true
 }, {
+  k: "signup",
+  l: "🙋 가입 승인 요청",
+  admin: true
+}, {
   k: "like",
   l: "❤️ 좋아요"
 }, {
@@ -11099,6 +11103,17 @@ const notifyPush = (kind, ref, n = 1) => {
     const e = await pushErr(error, data);
     if (e.code === "no_fn" || e.code === "no_key" || e.code === "no_sql") pushOff = true;
   }, () => {});
+};
+/* 🙋 가입 승인 요청 — 승인 대기 화면이 뜨면 관리자에게 한 번 알린다 (DB 가 한 사람 한 번만) */
+const SignupPing = () => {
+  const {
+    user
+  } = useAuth();
+  const uid = user && user.uid;
+  useEffect(() => {
+    if (uid) notifyPush("signup", uid);
+  }, [uid]);
+  return null;
 };
 // 이 기기의 서비스워커 (테스트·막힌 환경에선 4초 안에 안 오면 null)
 const swReg = () => Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(null), 4000))]);
@@ -13686,7 +13701,7 @@ const MainApp = () => {
   if (profile && !approved) {
     return /*#__PURE__*/React.createElement("div", {
       className: "app-shell items-center justify-center text-center p-8 bg-warm overflow-y-auto"
-    }, /*#__PURE__*/React.createElement("div", {
+    }, /*#__PURE__*/React.createElement(SignupPing, null), /*#__PURE__*/React.createElement("div", {
       className: "text-5xl mb-3"
     }, "\u23F3"), /*#__PURE__*/React.createElement("p", {
       className: "text-slate-700 dark:text-white font-bold"

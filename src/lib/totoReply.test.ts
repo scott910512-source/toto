@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { babyStage, buildPrompt, cleanReply, handle, type Env } from "../../supabase/functions/toto-reply/index";
+import { babyStage, buildPrompt, cleanReply, handle, pickCanned, CANNED_REPLIES, type Env } from "../../supabase/functions/toto-reply/index";
 
 /* 🍼 또또 자동 답장 (supabase/functions/toto-reply) — 나이 단계 · 프롬프트 · 권한 */
 
@@ -59,7 +59,7 @@ function fakeWorld(o: { role?: string; approved?: boolean; letter?: Row | null; 
     if (url.includes("/rest/v1/profiles")) return j([{ role: o.role ?? "family", approved: o.approved ?? true, disabled: false, family_id: "f1" }]);
     if (url.includes("/rest/v1/records") && (!init || !init.method)) return j(letter ? [letter] : []);
     if (url.includes("/rest/v1/records") && init?.method === "PATCH") return j(Array.from({ length: o.patchRows ?? 1 }, () => ({})));
-    if (url.includes("/rest/v1/families")) return j([{ baby: o.baby ?? { name: "또또", birthDate: "2026-12-08" } }]);
+    if (url.includes("/rest/v1/families")) return j([{ baby: o.baby ?? { name: "또또", birthDate: "2025-12-08" } }]);
     if (url.includes("/rest/v1/rpc/toto_reply_take")) return o.take === "missing" ? j({ code: "PGRST202" }, 404) : j(o.take ?? 4);
     if (url.includes("generativelanguage")) return j({ candidates: [{ content: { parts: [{ text: o.geminiText ?? "또또: (꼼지락) 응애 🍼" }] } }] });
     return j({}, 404);
@@ -89,7 +89,7 @@ describe("handle — 권한과 흐름", () => {
     // Gemini 키는 Gemini 에만
     const g = w.calls.find((c) => c.url.includes("generativelanguage"))!;
     expect((g.init!.headers as Record<string, string>)["x-goog-api-key"]).toBe("g-key");
-    expect(String(g.init!.body)).toContain("생후 12일");
+    expect(String(g.init!.body)).toContain("생후 377일");
     expect(r.headers.get("Access-Control-Allow-Origin")).toBe("https://app.test");
   });
   it("이미 답장이 있으면 다시 만들지 않는다", async () => {
@@ -184,5 +184,44 @@ describe("handle — 권한과 흐름", () => {
     const w = fakeWorld({ letter: { id: "L1", type: "letter", family_id: "f1", created_by: "u1", data: { body: "x", reply: "이미" } } });
     await handle(post({ letterId: "L1" }), ENV, w.fetchFn, NOW);
     expect(w.calls.some((c) => c.url.includes("toto_reply_take"))).toBe(false);
+  });
+});
+
+describe("🍼 10개월 전에는 미리 만든 울음·웃음 (AI 없이)", () => {
+  const NEWBORN = { name: "또또", birthDate: "2026-12-08" };
+  it("30개가 있고 모두 짧은 소리다", () => {
+    expect(CANNED_REPLIES.length).toBe(30);
+    expect(new Set(CANNED_REPLIES).size).toBe(30);
+    for (const t of CANNED_REPLIES) expect(t.length).toBeLessThanOrEqual(30);
+  });
+  it("pickCanned 는 이전 답장과 다른 것을 고른다", () => {
+    for (let i = 0; i < 30; i++) expect(pickCanned(CANNED_REPLIES[0], () => i / 30)).not.toBe(CANNED_REPLIES[0]);
+    expect(pickCanned(null, () => 0.9999)).toBe(CANNED_REPLIES[29]);
+  });
+  it("생후 12일 아기 편지 → 목록에서 하나 저장, Gemini·횟수 안 씀, 키 없어도 된다", async () => {
+    const w = fakeWorld({ baby: NEWBORN });
+    const r = await handle(post({ letterId: "L1" }), { ...ENV, GEMINI_API_KEY: "" }, w.fetchFn, NOW, () => 0);
+    expect(r.status).toBe(200);
+    const j = await r.json();
+    expect(j).toMatchObject({ reply: CANNED_REPLIES[0], replyBy: "또또", replyAuto: true, replyCanned: true });
+    expect(w.calls.some((c) => c.url.includes("generativelanguage"))).toBe(false);
+    expect(w.calls.some((c) => c.url.includes("toto_reply_take"))).toBe(false);
+    const patch = w.calls.find((c) => c.init?.method === "PATCH")!;
+    expect(JSON.parse(String(patch.init!.body)).data).toMatchObject({ title: "안녕", body: "사랑해", reply: CANNED_REPLIES[0] });
+    expect((patch.init!.headers as Record<string, string>).Authorization).toBe("Bearer user-jwt");
+  });
+  it("관리자 '다시 답장'은 다른 소리로 바꾼다", async () => {
+    const w = fakeWorld({ role: "admin", baby: NEWBORN, letter: { id: "L1", type: "letter", family_id: "f1", created_by: "u9", data: { reply: CANNED_REPLIES[0] } } });
+    const j = await (await handle(post({ letterId: "L1", force: true }), ENV, w.fetchFn, NOW, () => 0)).json();
+    expect(j.reply).toBe(CANNED_REPLIES[1]);
+  });
+  it("남의 편지는 여전히 막는다", async () => {
+    const w = fakeWorld({ baby: NEWBORN, letter: { id: "L1", type: "letter", family_id: "f1", created_by: "u9", data: {} } });
+    expect((await handle(post({ letterId: "L1" }), ENV, w.fetchFn, NOW)).status).toBe(403);
+  });
+  it("10개월이 되면 다시 AI 로", async () => {
+    const w = fakeWorld({ baby: { name: "또또", birthDate: "2026-02-10" } });
+    await handle(post({ letterId: "L1" }), ENV, w.fetchFn, NOW);
+    expect(w.calls.some((c) => c.url.includes("generativelanguage"))).toBe(true);
   });
 });

@@ -483,6 +483,15 @@ expect "Supabase 기본 권한이 있어도 anon 은 알림 함수를 못 부른
 expect "〃 전송량 함수도"                                         "$(askq "" "select public.usage_info()" anon)" ERR:42501
 expect "push_can_see 는 내부용 (로그인해도 못 부른다)"            "$(askq "$A_ADMIN" "select public.push_can_see('$A_ADMIN', '$FA', 'public', null)")" ERR:42501
 
+echo "▶ 006 · 🙋 가입 승인 요청 알림"
+expect "승인 대기 중인 사람이 자기 가입을 알린다 → 아빠 1명" "$(claim "$A_PENDING" signup $A_PENDING)" 1
+expect "기록이 한 줄 남는다"                            "$(run -At -d "$DB" -c "select count(*) from public.push_log where kind = 'signup'")" 1
+expect "두 번째부터는 안 보낸다"                       "$(claim "$A_PENDING" signup $A_PENDING)" dup
+expect "남의 id 로는 못 보낸다"                        "$(claim "$A_PENDING" signup $A_ADMIN)" auth
+expect "이미 승인된 사람은 못 보낸다"                  "$(claim "$A_FAMILY" signup $A_FAMILY)" auth
+expect "차단된 사람은 못 보낸다"                       "$(claim "$A_BLOCKED" signup $A_BLOCKED)" auth
+expect "로그인 전(anon)은 못 부른다"                   "$(askq "" "select public.push_claim('signup', '$A_PENDING')" anon)" ERR:42501
+
 echo "▶ 006 · 🚩 가리기 요청"
 F1=c1000000-0000-0000-0000-0000000000f1; F2=c1000000-0000-0000-0000-0000000000f2; F3=c1000000-0000-0000-0000-0000000000f3
 newm $F1 "$A_ADMIN" public; newm $F2 "$A_PARENT" parents; newm $F3 "$A_ADMIN" private

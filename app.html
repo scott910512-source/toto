@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=8.7"></script>
+  <script src="vendor/toto-core.js?v=8.8"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=8.7"></script>
+  <script src="vendor/toto-sql.js?v=8.8"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=8.7" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=8.8" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -520,7 +520,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v8.7";
+  const APP_VERSION = "v8.8";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -6471,7 +6471,7 @@
           <Btn variant="lavender" onClick={save} disabled={busy} className="flex-1 text-sm py-2.5">{busy ? "저장 중..." : (letter.reply ? "✍️ 직접 답장 수정" : "✍️ 직접 답장")}</Btn>
           <Btn variant="ghost" onClick={regen} disabled={busy} className="flex-1 text-sm py-2.5">{letter.reply ? "🍼 또또가 다시 답장" : "🍼 또또가 답장"}</Btn>
         </div>
-        <p className="text-[12px] text-slate-400 mt-1.5">새 편지에는 또또가 나이에 맞는 말투로 자동 답장해요 (한 사람당 하루 5번). 직접 쓰면 그 답장으로 바뀌어요.</p>
+        <p className="text-[12px] text-slate-400 mt-1.5">새 편지에는 또또가 자동 답장해요 — 10개월 전까지는 울음·웃음 소리로만. 직접 쓰면 그 답장으로 바뀌어요.</p>
       </div>
     );
   };
@@ -6536,7 +6536,7 @@
           <button type="button" onClick={toggleAuto} aria-pressed={autoOn}
             className={"w-full text-left text-xs rounded-xl px-3 py-2 " + (autoOn ? "bg-violet-50 text-violet-600 dark:bg-violet-900/30 dark:text-violet-200" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300")}>
             🍼 또또 자동 답장 {autoOn ? "켜짐" : "꺼짐"} · <span className="underline">{autoOn ? "끄기" : "켜기"}</span>
-            <span className="block text-[12px] opacity-80 mt-0.5">새 편지에 또또가 개월 수에 맞는 표정·옹알이·단어로 답장해요 · 한 사람당 하루 5번 (관리자만 바꿀 수 있어요)</span>
+            <span className="block text-[12px] opacity-80 mt-0.5">새 편지에 또또가 답장해요 · 10개월 전까지는 미리 만든 울음·웃음 30가지 중 하나, 그 뒤엔 나이에 맞는 말투 (관리자만 바꿀 수 있어요)</span>
           </button>
         )}
 
@@ -7383,6 +7383,7 @@
     { k: "comment", l: "💬 사진 댓글" },
     { k: "letter", l: "💌 새 편지" },
     { k: "flag", l: "🚩 가리기 요청", admin: true },
+    { k: "signup", l: "🙋 가입 승인 요청", admin: true },
     { k: "like", l: "❤️ 좋아요" },
     { k: "reply", l: "🍼 또또 답장" },
   ];
@@ -7413,6 +7414,13 @@
         const e = await pushErr(error, data);
         if (e.code === "no_fn" || e.code === "no_key" || e.code === "no_sql") pushOff = true;
       }, () => {});
+  };
+  /* 🙋 가입 승인 요청 — 승인 대기 화면이 뜨면 관리자에게 한 번 알린다 (DB 가 한 사람 한 번만) */
+  const SignupPing = () => {
+    const { user } = useAuth();
+    const uid = user && user.uid;
+    useEffect(() => { if (uid) notifyPush("signup", uid); }, [uid]);
+    return null;
   };
   // 이 기기의 서비스워커 (테스트·막힌 환경에선 4초 안에 안 오면 null)
   const swReg = () => Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 4000))]);
@@ -9208,6 +9216,7 @@ Script.complete();
     if (profile && !approved) {
       return (
         <div className="app-shell items-center justify-center text-center p-8 bg-warm overflow-y-auto">
+          <SignupPing />
           <div className="text-5xl mb-3">⏳</div>
           <p className="text-slate-700 dark:text-white font-bold">승인 대기 중이에요</p>
           <p className="text-sm text-slate-400 mt-2 leading-relaxed">관리자(엄마·아빠)가 승인하면<br />바로 사용할 수 있어요.<br />승인 후 다시 들어오면 됩니다.</p>
@@ -9351,7 +9360,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=8.7"></script>
+  <script src="vendor/app-compiled.js?v=8.8"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
