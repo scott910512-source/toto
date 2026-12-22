@@ -41,6 +41,10 @@ export type Seed = {
   mediaPatch?: Record<string, Record<string, unknown>>;
   /** records 에 더 넣을 행 (그대로 들어간다) */
   extraRecords?: Array<Record<string, unknown>>;
+  /** 👶 006 16장 my_families 결과 (없으면 함수 없음) */
+  kids?: Array<Record<string, unknown>> | null;
+  /** family_others 결과 */
+  kidOthers?: Array<Record<string, unknown>>;
   /** 총관리자(가족을 만든 사람)인가 — 006 의 family_role_info. 기본 true */
   owner?: boolean;
   /** profiles 에 더 넣을 행 (그대로 들어간다) */
@@ -85,7 +89,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], loginDays: [], lastLogin: "", egress: { bytes: 0 }, push: "none",
+    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], loginDays: [], lastLogin: "", egress: { bytes: 0 }, push: "none", kids: null, kidOthers: [],
     ...seed,
   };
 
@@ -343,6 +347,17 @@ export function stubScript(seed: Seed = {}): string {
         if (SEED.role !== "admin") return Promise.resolve({ data: null, error: null });
         var cs = eg.cycle_start || (function () { var d = new Date(Date.now() + 9 * 3600000); var y = d.getUTCFullYear(), m = d.getUTCMonth(); if (d.getUTCDate() < 20) { m -= 1; if (m < 0) { m = 11; y -= 1; } } return y + "-" + String(m + 1).padStart(2, "0") + "-20"; })();
         return Promise.resolve({ data: { cycle_start: cs, bytes: DB.egress, limit: 5368709120 }, error: null });
+      }
+      /* 006 16장 — 👶 여러 아이 */
+      if (fn === "my_families" || fn === "switch_family" || fn === "join_family" || fn === "family_others" || fn === "member_set" || fn === "member_remove") {
+        if (!SEED.kids) return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn } });
+        if (fn === "my_families") return Promise.resolve({ data: SEED.kids, error: null });
+        if (fn === "switch_family") return Promise.resolve({ data: true, error: null });
+        if (fn === "join_family") return args.p_code === "BBBBBB"
+          ? Promise.resolve({ data: "fam-2", error: null })
+          : Promise.resolve({ data: null, error: { code: "23514", message: "초대코드를 찾을 수 없거나 만료됐어요." } });
+        if (fn === "family_others") return Promise.resolve({ data: SEED.kidOthers || [], error: null });
+        return Promise.resolve({ data: true, error: null });
       }
       /* 006 15장 — 🚩 가리기 요청 */
       if (fn === "media_flag" || fn === "media_flag_resolve") {

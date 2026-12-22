@@ -275,6 +275,17 @@ test.describe("데스크탑 주소 확인 (토큰을 보내도 되는 곳인가)
     expect((await calls(page)).some((x) => x.op === "upload" && /_o\./.test(String(x.path)))).toBe(true);
   });
 
+  test("11-b) 관리자 아닌 부모에겐 묻지 않는다 — 관리자가 정한 주소를 쓴다 (v9.0)", async ({ page }) => {
+    const desk = await open(page, { role: "parent", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", {}, false);
+    await page.getByRole("button", { name: "사진 업로드" }).click();
+    await expect(page.getByRole("dialog", { name: "💾 데스크탑 저장소 확인" })).toHaveCount(0);
+    const dlg = page.getByRole("dialog", { name: "📷 사진 업로드" });
+    await dlg.locator("input[multiple]").setInputFiles("icon-192.png");
+    await dlg.getByRole("button", { name: "업로드", exact: true }).click();
+    await expect(dlg).not.toBeVisible();
+    expect(desk.calls.some((c) => c.method === "PUT")).toBe(true);
+  });
+
   test("12) '네' 를 누르면 기억하고 그때부터 데스크탑에 올린다", async ({ page }) => {
     const desk = await open(page, { role: "admin", photos: 0, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", {}, false);
     const ask = page.getByRole("dialog", { name: "💾 데스크탑 저장소 확인" });

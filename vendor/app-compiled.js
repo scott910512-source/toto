@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v8.9";
+const APP_VERSION = "v9.0";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -1209,9 +1209,14 @@ const useDesk = () => {
   const baby = useBaby();
   const cfg = baby && baby.desk || {};
   const trustedOrigin = useDeskTrusted();
-  const trusted = isTrustedDesk(cfg.url, trustedOrigin);
+  const {
+    isAdmin
+  } = useAuth();
   // 초대 가족(family·gallery_only)은 원본·백업을 못 받는다(서버가 403) — 아예 부르지 않는다
   const parent = useIsParent();
+  /* 주소(baby.desk)는 관리자만 바꿀 수 있다(DB 006 guard_family_update). 그래서 확인 질문은
+     관리자에게만 하고, 관리자 아닌 부모는 관리자가 정한 주소를 그대로 쓴다 (v9.0) */
+  const trusted = isTrustedDesk(cfg.url, trustedOrigin) || parent && !isAdmin && !!deskOrigin(cfg.url);
   const client = useMemo(() => trusted && parent ? deskClientFor(cfg.url) : null, [cfg.url, trusted, parent]);
   return {
     url: cfg.url || "",
@@ -1227,8 +1232,10 @@ const DeskTrustPrompt = () => {
   const baby = useBaby();
   const url = baby && baby.desk && baby.desk.url || "";
   const trustedOrigin = useDeskTrusted();
-  const parent = useIsParent();
-  const need = parent && !!deskOrigin(url) && !isTrustedDesk(url, trustedOrigin) && !deskTrust.declined(url);
+  const {
+    isAdmin
+  } = useAuth();
+  const need = isAdmin && !!deskOrigin(url) && !isTrustedDesk(url, trustedOrigin) && !deskTrust.declined(url);
   return /*#__PURE__*/React.createElement(Modal, {
     open: need,
     onClose: () => deskTrust.decline(url),
@@ -1775,6 +1782,306 @@ const InstallBanner = () => {
     className: "text-slate-400 text-lg w-11 h-11 -mr-2 shrink-0"
   }, "\xD7"));
 };
+
+/* ========================================================================
+   👶 여러 아이 (v9.0) — 한 계정이 여러 아이(가족)를 본다.
+   소속·역할은 DB 소속 목록(006 16장)에 있고, 전환은 switch_family 함수만 한다.
+   앱은 역할을 직접 정하지 않는다. 전환하면 새로 불러온다(모든 구독을 그 아이로).
+   ======================================================================== */
+const KID_ROLE = {
+  admin: "관리자",
+  parent: "부모",
+  family: "가족",
+  gallery_only: "관람"
+};
+const useMyFamilies = (tick = 0) => {
+  const [st, setSt] = useState({
+    list: null,
+    off: false
+  });
+  useEffect(() => {
+    let alive = true;
+    if (!sb) {
+      setSt({
+        list: [],
+        off: true
+      });
+      return;
+    }
+    sb.rpc("my_families").then(({
+      data,
+      error
+    }) => {
+      if (!alive) return;
+      if (error) setSt({
+        list: [],
+        off: true
+      });else setSt({
+        list: Array.isArray(data) ? data : [],
+        off: false
+      });
+    }, () => alive && setSt({
+      list: [],
+      off: true
+    }));
+    return () => {
+      alive = false;
+    };
+  }, [tick]);
+  return st;
+};
+const switchFamily = async id => {
+  const {
+    error
+  } = await sb.rpc("switch_family", {
+    p_family: id
+  });
+  if (error) throw error;
+  try {
+    sessionStorage.clear();
+  } catch (e) {}
+  history.replaceState(null, "", location.pathname + location.search + "#/dashboard");
+  location.reload();
+};
+const KidsPanel = ({
+  showJoin = true
+}) => {
+  const toast = useToast();
+  const [tick, setTick] = useState(0);
+  const {
+    list,
+    off
+  } = useMyFamilies(tick);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const go = async f => {
+    if (busy || f.current) return;
+    setBusy(true);
+    try {
+      await switchFamily(f.id);
+    } catch (e) {
+      toast(errMsg(e), "error");
+      setBusy(false);
+    }
+  };
+  const join = async () => {
+    const c = code.trim().toUpperCase();
+    if (!/^[A-Z0-9]{4,12}$/.test(c)) {
+      toast("초대코드는 영문·숫자 4~12자예요.", "error");
+      return;
+    }
+    setBusy(true);
+    try {
+      const {
+        error
+      } = await sb.rpc("join_family", {
+        p_code: c
+      });
+      if (error) throw error;
+      try {
+        sessionStorage.clear();
+      } catch (e) {}
+      history.replaceState(null, "", location.pathname + location.search + "#/dashboard");
+      location.reload();
+    } catch (e) {
+      toast(errMsg(e), "error");
+      setBusy(false);
+      setTick(n => n + 1);
+    }
+  };
+  if (off) return /*#__PURE__*/React.createElement("p", {
+    className: "kids-off text-sm text-slate-500 dark:text-slate-400"
+  }, "\uC5EC\uB7EC \uC544\uC774 \uBCF4\uAE30\uB294 \uAD00\uB9AC\uC790\uAC00 DB \uB97C \uC5C5\uB370\uC774\uD2B8\uD558\uBA74 \uC4F8 \uC218 \uC788\uC5B4\uC694 (006 SQL 16\uC7A5).");
+  return /*#__PURE__*/React.createElement("div", {
+    className: "kids-panel space-y-3"
+  }, !list ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-400"
+  }, "\uBD88\uB7EC\uC624\uB294 \uC911\u2026") : /*#__PURE__*/React.createElement("ul", {
+    className: "space-y-2",
+    "aria-label": "\uB0B4 \uC544\uC774 \uBAA9\uB85D"
+  }, list.map(f => /*#__PURE__*/React.createElement("li", {
+    key: f.id
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: () => go(f),
+    disabled: busy,
+    "aria-current": f.current ? "true" : undefined,
+    className: `kid-item w-full min-h-[52px] flex items-center gap-3 rounded-xl px-3 py-2 text-left border ${f.current ? "border-teal-400 bg-teal-50 dark:bg-teal-900/30" : "border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800"}`
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "text-2xl",
+    "aria-hidden": "true"
+  }, "\uD83D\uDC76"), /*#__PURE__*/React.createElement("span", {
+    className: "flex-1 min-w-0"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "block font-bold text-slate-800 dark:text-white truncate"
+  }, f.baby), /*#__PURE__*/React.createElement("span", {
+    className: "block text-[12px] text-slate-500 dark:text-slate-400"
+  }, KID_ROLE[f.role] || f.role, f.disabled ? " · 🚫 차단됨" : !f.approved ? " · ⏳ 승인 대기" : "", f.birthDate ? ` · ${f.birthDate}` : "")), f.current ? /*#__PURE__*/React.createElement("span", {
+    className: "text-teal-600 dark:text-teal-300 text-sm font-bold"
+  }, "\uC9C0\uAE08 \uBCF4\uB294 \uC911") : /*#__PURE__*/React.createElement("span", {
+    className: "text-slate-400 text-sm"
+  }, "\uC804\uD658 \u203A"))))), showJoin && /*#__PURE__*/React.createElement("div", {
+    className: "kids-join rounded-xl bg-slate-50 dark:bg-slate-900 p-3 space-y-2"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm font-bold text-slate-700 dark:text-slate-200"
+  }, "\u2795 \uB2E4\uB978 \uC544\uC774 \uCD94\uAC00"), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-500 dark:text-slate-400"
+  }, "\uADF8 \uC9D1 \uAD00\uB9AC\uC790\uC5D0\uAC8C \uBC1B\uC740 \uCD08\uB300\uCF54\uB4DC\uB97C \uB123\uC73C\uBA74, \uADF8 \uC9D1 \uC2B9\uC778 \uB300\uAE30\uB85C \uB4E4\uC5B4\uAC00\uC694. \uC2B9\uC778\uB418\uBA74 \uC5EC\uAE30\uC11C \uACE8\uB77C \uBCFC \uC218 \uC788\uC5B4\uC694."), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2"
+  }, /*#__PURE__*/React.createElement("input", {
+    className: inputCls,
+    value: code,
+    onChange: e => setCode(e.target.value),
+    maxLength: 12,
+    autoCapitalize: "characters",
+    placeholder: "\uCD08\uB300\uCF54\uB4DC",
+    "aria-label": "\uC544\uC774 \uCD08\uB300\uCF54\uB4DC",
+    onKeyDown: e => {
+      if (e.key === "Enter") join();
+    }
+  }), /*#__PURE__*/React.createElement(Btn, {
+    className: "shrink-0 text-sm",
+    disabled: busy || !code.trim(),
+    onClick: join
+  }, "\uCD94\uAC00"))));
+};
+// 왼쪽 위 아기 이름 → 아이 목록
+const KidsModal = ({
+  open,
+  onClose
+}) => /*#__PURE__*/React.createElement(Modal, {
+  open: open,
+  onClose: onClose,
+  title: "\uD83D\uDC76 \uC544\uC774 \uBC14\uAFB8\uAE30"
+}, open && /*#__PURE__*/React.createElement(KidsPanel, null));
+
+/* 관리자: 우리 가족 소속인데 지금 다른 아이를 보고 있는 사람 — 계정 목록엔 안 보이므로 여기서.
+   승인·역할·차단·빼기는 member_set / member_remove 함수가 규칙대로 한다 (총관리자 아니면 가족·관람만) */
+const FamilyOthersCard = ({
+  owner
+}) => {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [list, setList] = useState(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    sb.rpc("family_others").then(({
+      data,
+      error
+    }) => {
+      if (alive) setList(error ? [] : data || []);
+    }, () => alive && setList([]));
+    return () => {
+      alive = false;
+    };
+  }, [tick]);
+  if (!list || list.length === 0) return null;
+  const set = async (u, patch, msg) => {
+    try {
+      const v = {
+        role: u.role,
+        approved: u.approved,
+        disabled: u.disabled,
+        ...patch
+      };
+      const {
+        data,
+        error
+      } = await sb.rpc("member_set", {
+        p_user: u.uid,
+        p_role: v.role,
+        p_approved: v.approved,
+        p_disabled: v.disabled
+      });
+      if (error) throw error;
+      if (data !== true) throw new Error("지금은 바꿀 수 없어요. 새로고침 후 다시 해 주세요.");
+      toast(msg, "success");
+      setTick(n => n + 1);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+  const remove = async u => {
+    if (!(await confirm(`${u.name}님을 우리 가족에서 뺄까요? 그분의 다른 아이 정보는 그대로예요.`, {
+      ok: "빼기"
+    }))) return;
+    try {
+      const {
+        error
+      } = await sb.rpc("member_remove", {
+        p_user: u.uid
+      });
+      if (error) throw error;
+      toast("우리 가족에서 뺐어요.", "success");
+      setTick(n => n + 1);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
+  return /*#__PURE__*/React.createElement(Card, {
+    className: "family-others p-4 space-y-3"
+  }, /*#__PURE__*/React.createElement("h3", {
+    className: "font-bold text-slate-800 dark:text-white"
+  }, "\uD83D\uDC76 \uB2E4\uB978 \uC544\uC774\uB97C \uBCF4\uACE0 \uC788\uB294 \uAC00\uC871"), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-500 dark:text-slate-400"
+  }, "\uC6B0\uB9AC \uAC00\uC871\uC774\uC9C0\uB9CC \uC9C0\uAE08\uC740 \uB2E4\uB978 \uC544\uC774 \uD654\uBA74\uC5D0 \uC788\uB294 \uBD84\uB4E4\uC774\uC5D0\uC694. \uC704 \uACC4\uC815 \uBAA9\uB85D\uC5D4 \uC548 \uBCF4\uC5EC\uC11C \uC5EC\uAE30\uC11C \uAD00\uB9AC\uD574\uC694."), /*#__PURE__*/React.createElement("ul", {
+    className: "space-y-2"
+  }, list.map(u => {
+    const locked = !owner && u.approved && (u.role === "admin" || u.role === "parent");
+    return /*#__PURE__*/React.createElement("li", {
+      key: u.uid,
+      className: "other-member rounded-xl border border-slate-200 dark:border-slate-600 p-3 space-y-2"
+    }, /*#__PURE__*/React.createElement("p", {
+      className: "text-sm text-slate-700 dark:text-slate-200"
+    }, /*#__PURE__*/React.createElement("b", null, u.name), " \xB7 ", KID_ROLE[u.role] || u.role, u.disabled ? " · 🚫 차단" : !u.approved ? " · ⏳ 승인 대기" : ""), !locked && /*#__PURE__*/React.createElement("div", {
+      className: "flex flex-wrap gap-2"
+    }, !u.approved && /*#__PURE__*/React.createElement(Btn, {
+      className: "text-sm py-2",
+      onClick: () => set(u, {
+        approved: true,
+        role: "family"
+      }, `${u.name}님을 가족으로 승인했어요.`)
+    }, "\uAC00\uC871\uC73C\uB85C \uC2B9\uC778"), !u.approved && /*#__PURE__*/React.createElement(Btn, {
+      variant: "ghost",
+      className: "text-sm py-2",
+      onClick: () => set(u, {
+        approved: true,
+        role: "gallery_only"
+      }, `${u.name}님을 관람으로 승인했어요.`)
+    }, "\uAD00\uB78C\uC73C\uB85C \uC2B9\uC778"), owner && u.approved && u.role !== "parent" && /*#__PURE__*/React.createElement(Btn, {
+      variant: "ghost",
+      className: "text-sm py-2",
+      onClick: () => set(u, {
+        role: "parent"
+      }, "부모로 바꿨어요.")
+    }, "\uBD80\uBAA8\uB85C"), u.approved && /*#__PURE__*/React.createElement(Btn, {
+      variant: "ghost",
+      className: "text-sm py-2",
+      onClick: () => set(u, {
+        disabled: !u.disabled
+      }, u.disabled ? "차단을 풀었어요." : "차단했어요.")
+    }, u.disabled ? "차단 해제" : "차단"), /*#__PURE__*/React.createElement(Btn, {
+      variant: "danger",
+      className: "text-sm py-2",
+      onClick: () => remove(u)
+    }, "\uBE7C\uAE30")));
+  })));
+};
+
+// 승인 대기·차단 화면에서 — 다른 아이가 있으면 그쪽으로 돌아갈 수 있게
+const OtherKids = () => {
+  const {
+    list
+  } = useMyFamilies();
+  if (!list || list.length < 2) return null;
+  return /*#__PURE__*/React.createElement("div", {
+    className: "other-kids mt-5 w-full max-w-sm text-left"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-500 dark:text-slate-400 mb-2"
+  }, "\uB2E4\uB978 \uC544\uC774 \uBCF4\uAE30"), /*#__PURE__*/React.createElement(KidsPanel, {
+    showJoin: false
+  }));
+};
 const Header = ({
   dark,
   setDark
@@ -1784,22 +2091,31 @@ const Header = ({
   } = useAuth();
   const baby = useBaby();
   const toast = useToast();
+  const [kidsOpen, setKidsOpen] = useState(false);
   return /*#__PURE__*/React.createElement("header", {
     className: "sticky top-0 z-30 bg-white/90 dark:bg-slate-800/90 backdrop-blur border-b border-slate-100 dark:border-slate-700"
   }, /*#__PURE__*/React.createElement("div", {
     className: "px-4 h-14 flex items-center justify-between"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "flex items-center gap-2 min-w-0"
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: () => setKidsOpen(true),
+    className: "kids-switch flex items-center gap-2 min-w-0 min-h-[44px] text-left",
+    "aria-label": `${baby.name} — 아이 바꾸기`
   }, /*#__PURE__*/React.createElement("span", {
     className: "text-2xl",
     "aria-hidden": "true"
-  }, "\uD83C\uDF7C"), /*#__PURE__*/React.createElement("div", {
+  }, "\uD83C\uDF7C"), /*#__PURE__*/React.createElement("span", {
     className: "min-w-0"
-  }, /*#__PURE__*/React.createElement("p", {
-    className: "font-bold text-slate-800 dark:text-white leading-tight truncate"
-  }, baby.name), /*#__PURE__*/React.createElement("p", {
-    className: "text-[12px] text-slate-400 leading-tight"
-  }, "\uC544\uAE30\uC218\uCCA9"))), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "block font-bold text-slate-800 dark:text-white leading-tight truncate"
+  }, baby.name, " ", /*#__PURE__*/React.createElement("span", {
+    className: "text-slate-400 text-xs",
+    "aria-hidden": "true"
+  }, "\u25BE")), /*#__PURE__*/React.createElement("span", {
+    className: "block text-[12px] text-slate-400 leading-tight"
+  }, "\uC544\uAE30\uC218\uCCA9"))), /*#__PURE__*/React.createElement(KidsModal, {
+    open: kidsOpen,
+    onClose: () => setKidsOpen(false)
+  }), /*#__PURE__*/React.createElement("div", {
     className: "flex items-center gap-1"
   }, /*#__PURE__*/React.createElement("button", {
     onClick: () => setDark(!dark),
@@ -12547,6 +12863,8 @@ const Settings = ({
   }, "\uD83D\uDD04 \uCD5C\uC2E0\uC73C\uB85C \uC0C8\uB85C\uACE0\uCE68")), isAdmin && show("family") && users && /*#__PURE__*/React.createElement(AccessOverview, {
     users: users.filter(u => u.approved !== false && !u.disabled),
     onOpen: setStatusUser
+  }), isAdmin && show("family") && /*#__PURE__*/React.createElement(FamilyOthersCard, {
+    owner: owner
   }), isAdmin && show("family") && /*#__PURE__*/React.createElement(Card, {
     className: "p-4 space-y-3"
   }, /*#__PURE__*/React.createElement("div", {
@@ -12953,6 +13271,11 @@ const MORE_ITEMS = [{
   icon: "🔔",
   label: "알림",
   desc: "새 사진·댓글·편지 알림"
+}, {
+  id: "kids",
+  icon: "👶",
+  label: "아이 추가·전환",
+  desc: "초대코드로 다른 아이도 보기"
 }, {
   id: "widget",
   icon: "📱",
@@ -13817,7 +14140,11 @@ const MoreDetail = ({
     className: "p-4"
   }, /*#__PURE__*/React.createElement(MyMedals, null)), section === "push" && /*#__PURE__*/React.createElement("div", {
     className: "p-4"
-  }, /*#__PURE__*/React.createElement(PushCard, null)), (section === "family" || section === "baby" || section === "widget" || section === "backup" || section === "dbfix" || section === "settings" || section === "storage") && /*#__PURE__*/React.createElement(Settings, {
+  }, /*#__PURE__*/React.createElement(PushCard, null)), section === "kids" && /*#__PURE__*/React.createElement("div", {
+    className: "p-4"
+  }, /*#__PURE__*/React.createElement(Card, {
+    className: "p-4"
+  }, /*#__PURE__*/React.createElement(KidsPanel, null))), (section === "family" || section === "baby" || section === "widget" || section === "backup" || section === "dbfix" || section === "settings" || section === "storage") && /*#__PURE__*/React.createElement(Settings, {
     focus: section,
     dark: dark,
     setDark: setDark
@@ -13860,7 +14187,7 @@ const MainApp = () => {
       className: "text-slate-700 dark:text-white font-bold"
     }, "\uBE44\uD65C\uC131\uD654\uB41C \uACC4\uC815\uC785\uB2C8\uB2E4."), /*#__PURE__*/React.createElement("p", {
       className: "text-sm text-slate-400 mt-1"
-    }, "\uAD00\uB9AC\uC790\uC5D0\uAC8C \uBB38\uC758\uD558\uC138\uC694."), /*#__PURE__*/React.createElement(Btn, {
+    }, "\uAD00\uB9AC\uC790\uC5D0\uAC8C \uBB38\uC758\uD558\uC138\uC694."), /*#__PURE__*/React.createElement(OtherKids, null), /*#__PURE__*/React.createElement(Btn, {
       variant: "ghost",
       className: "mt-5",
       onClick: () => signOutApp()
@@ -13879,7 +14206,7 @@ const MainApp = () => {
       className: "text-sm text-slate-400 mt-2 leading-relaxed"
     }, "\uAD00\uB9AC\uC790(\uC5C4\uB9C8\xB7\uC544\uBE60)\uAC00 \uC2B9\uC778\uD558\uBA74", /*#__PURE__*/React.createElement("br", null), "\uBC14\uB85C \uC0AC\uC6A9\uD560 \uC218 \uC788\uC5B4\uC694.", /*#__PURE__*/React.createElement("br", null), "\uC2B9\uC778 \uD6C4 \uB2E4\uC2DC \uB4E4\uC5B4\uC624\uBA74 \uB429\uB2C8\uB2E4."), /*#__PURE__*/React.createElement("p", {
       className: "text-xs text-slate-400 mt-3"
-    }, profile.name, " \xB7 ", profile.email), /*#__PURE__*/React.createElement(Btn, {
+    }, profile.name, " \xB7 ", profile.email), /*#__PURE__*/React.createElement(OtherKids, null), /*#__PURE__*/React.createElement(Btn, {
       variant: "ghost",
       className: "mt-5",
       onClick: () => signOutApp()

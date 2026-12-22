@@ -120,6 +120,45 @@ drop trigger if exists media_path_guard_trg on public.media;
 create trigger media_path_guard_trg
   before insert or update on public.media
   for each row execute function public.media_path_guard();
+create table if not exists public.family_members (
+  user_id    uuid not null references public.profiles (id) on delete cascade,
+  family_id  uuid not null references public.families (id) on delete cascade,
+  role       text not null default 'gallery_only',
+  approved   boolean not null default false,
+  disabled   boolean not null default false,
+  joined_at  timestamptz not null default now(),
+  primary key (user_id, family_id)
+);
+create index if not exists family_members_family_idx on public.family_members (family_id);
+alter table public.family_members enable row level security;
+revoke all on public.family_members from public;
+do $fmr$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then execute 'revoke all on public.family_members from anon'; end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then execute 'revoke all on public.family_members from authenticated'; end if;
+end $fmr$;
+insert into public.family_members (user_id, family_id, role, approved, disabled)
+select p.id, p.family_id, coalesce(p.role, 'gallery_only'), coalesce(p.approved, false), coalesce(p.disabled, false)
+  from public.profiles p
+ where p.family_id is not null and exists (select 1 from public.families f where f.id = p.family_id)
+on conflict (user_id, family_id) do update
+  set role = excluded.role, approved = excluded.approved, disabled = excluded.disabled;
+create or replace function public.profile_member_sync()
+returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.family_id is null or not exists (select 1 from public.families f where f.id = new.family_id) then return new; end if;
+  insert into public.family_members (user_id, family_id, role, approved, disabled)
+  values (new.id, new.family_id, coalesce(new.role, 'gallery_only'), coalesce(new.approved, false), coalesce(new.disabled, false))
+  on conflict (user_id, family_id) do update
+    set role = excluded.role, approved = excluded.approved, disabled = excluded.disabled;
+  return new;
+end;
+$$;
+drop trigger if exists profile_delete_guard_trg on public.profiles;
+drop trigger if exists profile_member_sync_trg on public.profiles;
+create trigger profile_member_sync_trg
+  after insert or update of family_id, role, approved, disabled on public.profiles
+  for each row execute function public.profile_member_sync();
 create or replace function public.is_approved()
 returns boolean
 language sql stable security definer set search_path = public as $$
@@ -167,6 +206,9 @@ begin
   if auth.uid() is null then
     return new;
   end if;
+  if coalesce(current_setting('toto.switching', true), '') = 'on' and new.id = auth.uid() then
+    return new;
+  end if;
   if new.role is not distinct from old.role
      and new.approved is not distinct from old.approved
      and new.family_id is not distinct from old.family_id
@@ -192,9 +234,9 @@ begin
      and old.role = 'admin'
      and (new.role <> 'admin' or new.approved = false or coalesce(new.disabled, false)) then
     select count(*) into admin_count
-      from public.profiles
+      from public.family_members
      where family_id = old.family_id and role = 'admin' and approved
-       and not coalesce(disabled, false);
+       and not disabled;
     if admin_count <= 1 then
       raise exception '마지막 관리자는 권한을 낮출 수 없습니다. 다른 관리자를 먼저 지정하세요.';
     end if;
@@ -875,13 +917,13 @@ create or replace function public.push_can_see(p_target uuid, p_fam uuid, p_vis 
 returns boolean
 language sql stable security definer set search_path = public as $$
   select coalesce((
-    select p.approved and not coalesce(p.disabled, false) and p.family_id = p_fam
+    select m.approved and not m.disabled
        and case coalesce(p_vis, 'public')
-             when 'parents' then p.role in ('admin', 'parent')
-             when 'private' then p.id = p_owner or p.role = 'admin'
-             when 'pending' then p.id = p_owner or p.role = 'admin'
+             when 'parents' then m.role in ('admin', 'parent')
+             when 'private' then m.user_id = p_owner or m.role = 'admin'
+             when 'pending' then m.user_id = p_owner or m.role = 'admin'
              else true end
-      from public.profiles p where p.id = p_target), false);
+      from public.family_members m where m.user_id = p_target and m.family_id = p_fam), false);
 $$;
 /* 글을 올린 사람이 부른다 → {title, body, url, tag, targets:[{endpoint,p256dh,auth}]}
    알리지 않을 때는 {skip: 이유}. 같은 글은 한 번만 (부르는 순간 기록된다). */
@@ -905,12 +947,12 @@ begin
       from public.profiles p
      where p.id = v_uid and p_ref = v_uid and not coalesce(p.approved, false) and not coalesce(p.disabled, false);
     if v_uid is null or v_fam is null then return jsonb_build_object('skip', 'auth'); end if;
-    insert into public.push_log (kind, ref, user_id) values ('signup', md5('signup:' || v_uid::text)::uuid, v_uid) on conflict do nothing;
+    insert into public.push_log (kind, ref, user_id) values ('signup', md5('signup:' || v_uid::text || ':' || v_fam::text)::uuid, v_uid) on conflict do nothing;
     if not found then return jsonb_build_object('skip', 'dup'); end if;
     select coalesce(jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]'::jsonb)
       into v_targets
-      from public.push_subs s join public.profiles a on a.id = s.user_id
-     where s.family_id = v_fam and a.family_id = v_fam and a.role = 'admin' and a.approved and not coalesce(a.disabled, false)
+      from public.push_subs s join public.family_members a on a.user_id = s.user_id and a.family_id = v_fam
+     where a.role = 'admin' and a.approved and not a.disabled
        and coalesce(s.prefs ->> 'signup', 'true') <> 'false';
     return jsonb_build_object('title', '🙋 가입 승인 요청', 'body', v_name || '님이 가족으로 들어오고 싶어해요. 승인해 주세요',
                               'url', '#/more/family', 'tag', 'signup', 'targets', v_targets);
@@ -1002,13 +1044,13 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]'::jsonb)
     into v_targets
     from public.push_subs s
-   where s.family_id = v_fam
+   where exists (select 1 from public.family_members fm where fm.user_id = s.user_id and fm.family_id = v_fam)
      and coalesce(s.prefs ->> p_kind, 'true') <> 'false'
      and public.push_can_see(s.user_id, v_fam, v_vis, v_owner)
      and case
            when v_only is not null then s.user_id = v_only            -- 답장: 편지 쓴 사람만 (본인이어도)
            when v_owner_only then s.user_id <> v_uid                  -- 댓글·좋아요: 관리자와 사진 올린 사람
-             and (s.user_id = v_owner or exists (select 1 from public.profiles p where p.id = s.user_id and p.role = 'admin'))
+             and (s.user_id = v_owner or exists (select 1 from public.family_members p where p.user_id = s.user_id and p.family_id = v_fam and p.role = 'admin'))
            else s.user_id <> v_uid end;
   return jsonb_build_object('title', v_title, 'body', v_body, 'url', v_url, 'tag', v_tag, 'targets', v_targets);
 end;
@@ -1022,7 +1064,8 @@ $$;
 create or replace function public.push_gone(p_endpoint text)
 returns void
 language sql volatile security definer set search_path = public as $$
-  delete from public.push_subs where endpoint = p_endpoint and family_id = public.my_family_id() and public.can_view();
+  delete from public.push_subs s where s.endpoint = p_endpoint and public.can_view()
+     and exists (select 1 from public.family_members m where m.user_id = s.user_id and m.family_id = public.my_family_id());
 $$;
 revoke execute on function public.push_subscribe(text, text, text, jsonb) from public;
 revoke execute on function public.push_unsubscribe(text) from public;
@@ -1154,6 +1197,153 @@ begin
     execute 'grant execute on function public.media_flag_resolve(uuid, text) to authenticated';
   end if;
 end $mfg$;
+create or replace function public.my_families()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id', f.id, 'name', f.name,
+           'baby', coalesce(nullif(f.baby ->> 'name', ''), f.name),
+           'birthDate', f.baby ->> 'birthDate',
+           'role', m.role, 'approved', m.approved, 'disabled', m.disabled,
+           'current', f.id = p.family_id)
+         order by (f.id = p.family_id) desc, m.joined_at), '[]'::jsonb)
+    from public.family_members m
+    join public.families f on f.id = m.family_id
+    join public.profiles p on p.id = m.user_id
+   where m.user_id = auth.uid();
+$$;
+create or replace function public.switch_family(p_family uuid)
+returns boolean
+language plpgsql volatile security definer set search_path = public as $$
+declare m public.family_members%rowtype;
+begin
+  if auth.uid() is null then return false; end if;
+  select * into m from public.family_members where user_id = auth.uid() and family_id = p_family;
+  if not found then
+    raise exception '그 아이 가족에 속해 있지 않아요.' using errcode = 'insufficient_privilege';
+  end if;
+  perform set_config('toto.switching', 'on', true);
+  update public.profiles
+     set family_id = m.family_id, role = m.role, approved = m.approved, disabled = m.disabled
+   where id = auth.uid();
+  perform set_config('toto.switching', 'off', true);
+  return true;
+end;
+$$;
+create or replace function public.join_family(p_code text)
+returns uuid
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_code text := upper(btrim(coalesce(p_code, '')));
+  v_fam uuid;
+  v_n int;
+begin
+  if auth.uid() is null or not exists (select 1 from public.profiles where id = auth.uid()) then
+    raise exception '로그인이 필요해요.' using errcode = 'insufficient_privilege';
+  end if;
+  if v_code !~ '^[A-Z0-9]{4,12}$' then
+    raise exception '초대코드 모양이 아니에요.' using errcode = 'check_violation';
+  end if;
+  select id into v_fam from public.families
+   where invite_code = v_code and (invite_expires_at is null or invite_expires_at > now());
+  if v_fam is null then
+    raise exception '초대코드를 찾을 수 없거나 만료됐어요.' using errcode = 'check_violation';
+  end if;
+  if not exists (select 1 from public.family_members where user_id = auth.uid() and family_id = v_fam) then
+    select count(*) into v_n from public.family_members where user_id = auth.uid();
+    if v_n >= 10 then
+      raise exception '아이는 10명까지 볼 수 있어요.' using errcode = 'check_violation';
+    end if;
+    insert into public.family_members (user_id, family_id, role, approved, disabled)
+    values (auth.uid(), v_fam, 'gallery_only', false, false);
+  end if;
+  perform public.switch_family(v_fam);     -- 그 집 승인 대기 화면으로 (관리자에게 알림)
+  return v_fam;
+end;
+$$;
+create or replace function public.family_others()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'uid', p.id, 'name', coalesce(nullif(p.display_name, ''), split_part(p.email, '@', 1)),
+           'email', p.email, 'role', m.role, 'approved', m.approved, 'disabled', m.disabled)
+         order by m.approved, m.joined_at), '[]'::jsonb)
+    from public.family_members m join public.profiles p on p.id = m.user_id
+   where public.is_admin() and m.family_id = public.my_family_id()
+     and p.family_id is distinct from m.family_id;
+$$;
+create or replace function public.member_set(p_user uuid, p_role text, p_approved boolean, p_disabled boolean)
+returns boolean
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_fam uuid := public.my_family_id();
+  m public.family_members%rowtype;
+begin
+  if not public.is_admin() then
+    raise exception '관리자만 할 수 있어요.' using errcode = 'insufficient_privilege';
+  end if;
+  if p_role not in ('admin', 'parent', 'family', 'gallery_only') then
+    raise exception '알 수 없는 역할이에요.' using errcode = 'check_violation';
+  end if;
+  select * into m from public.family_members where user_id = p_user and family_id = v_fam;
+  if not found or p_user = auth.uid() then return false; end if;
+  if exists (select 1 from public.profiles where id = p_user and family_id = v_fam) then
+    return false;                         -- 지금 이 아이를 보고 있으면 원래 화면(profiles)에서
+  end if;
+  if not public.is_family_owner() then
+    if m.role in ('admin', 'parent') and m.approved then
+      raise exception '관리자·부모 계정은 총관리자만 바꿀 수 있어요.' using errcode = 'insufficient_privilege';
+    end if;
+    if p_role not in ('family', 'gallery_only') then
+      raise exception '관람전용·가족으로만 승인할 수 있어요. 관리자·부모 지정은 총관리자만 해요.' using errcode = 'insufficient_privilege';
+    end if;
+  end if;
+  update public.family_members
+     set role = p_role, approved = coalesce(p_approved, false), disabled = coalesce(p_disabled, false)
+   where user_id = p_user and family_id = v_fam;
+  return true;
+end;
+$$;
+create or replace function public.member_remove(p_user uuid)
+returns boolean
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_fam uuid := public.my_family_id();
+  m public.family_members%rowtype;
+begin
+  if not public.is_admin() then
+    raise exception '관리자만 할 수 있어요.' using errcode = 'insufficient_privilege';
+  end if;
+  select * into m from public.family_members where user_id = p_user and family_id = v_fam;
+  if not found or p_user = auth.uid() then return false; end if;
+  if exists (select 1 from public.profiles where id = p_user and family_id = v_fam) then return false; end if;
+  if not public.is_family_owner() and m.role in ('admin', 'parent') and m.approved then
+    raise exception '관리자·부모 계정은 총관리자만 뺄 수 있어요.' using errcode = 'insufficient_privilege';
+  end if;
+  delete from public.family_members where user_id = p_user and family_id = v_fam;
+  return true;
+end;
+$$;
+revoke execute on function public.my_families() from public;
+revoke execute on function public.switch_family(uuid) from public;
+revoke execute on function public.join_family(text) from public;
+revoke execute on function public.family_others() from public;
+revoke execute on function public.member_set(uuid, text, boolean, boolean) from public;
+revoke execute on function public.member_remove(uuid) from public;
+revoke execute on function public.profile_member_sync() from public;
+do $famxvi$
+declare f text;
+begin
+  foreach f in array array['public.my_families()', 'public.switch_family(uuid)', 'public.join_family(text)',
+                           'public.family_others()', 'public.member_set(uuid, text, boolean, boolean)', 'public.member_remove(uuid)'] loop
+    if exists (select 1 from pg_roles where rolname = 'anon') then execute 'revoke execute on function ' || f || ' from anon'; end if;
+    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute 'grant execute on function ' || f || ' to authenticated'; end if;
+  end loop;
+  foreach f in array array['public.profile_member_sync()'] loop
+    if exists (select 1 from pg_roles where rolname = 'anon') then execute 'revoke execute on function ' || f || ' from anon'; end if;
+    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute 'revoke execute on function ' || f || ' from authenticated'; end if;
+  end loop;
+end $famxvi$;
 create or replace function public.album_features()
 returns jsonb
 language sql immutable set search_path = public as $$

@@ -1,101 +1,97 @@
--- 또또 006 앨범 · 8/14 조각
+-- 또또 006 앨범 · 8/18 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
 
-create or replace function public.toto_reply_take()
-returns int
-language plpgsql volatile security definer set search_path = public as $$
-declare
-  v_uid uuid := auth.uid();
-  v_n   int;
+create policy media_delete_pending on public.media
+  for delete using (
+    family_id = public.my_family_id() and uploaded_by = auth.uid()
+    and vis = 'pending' and public.can_submit()
+  );
+
+create or replace function public.media_pending_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
 begin
-  if v_uid is null then return -1; end if;
-  perform pg_advisory_xact_lock(hashtext('toto_reply:' || v_uid::text));
-  select count(*) into v_n from public.toto_reply_log
-   where user_id = v_uid
-     and at >= (date_trunc('day', now() at time zone 'Asia/Seoul') at time zone 'Asia/Seoul');
-  if v_n >= 5 then return -1; end if;
-  insert into public.toto_reply_log (user_id) values (v_uid);
-  delete from public.toto_reply_log where user_id = v_uid and at < now() - interval '31 days';
-  return 4 - v_n;
+  if auth.uid() is null then
+    return new;                 -- 대시보드·백업 복원
+  end if;
+  if tg_op = 'INSERT' then
+    if not public.can_upload() then
+      new.vis := 'pending';     -- 관람자 사진은 앱이 뭘 보내든 승인 대기
+      new.album_id := null;     -- 앨범은 부모가 정한다
+    elsif new.vis = 'pending' then
+      raise exception '승인 대기는 관람자가 올린 사진에만 씁니다.' using errcode = 'insufficient_privilege';
+    end if;
+    return new;
+  end if;
+  if new.vis is distinct from old.vis then
+    if old.vis = 'pending' and not public.is_admin() then
+      raise exception '관람자 사진 승인은 관리자만 할 수 있습니다.' using errcode = 'insufficient_privilege';
+    end if;
+    if new.vis = 'pending' then
+      raise exception '승인 대기로 되돌릴 수 없습니다.' using errcode = 'insufficient_privilege';
+    end if;
+  end if;
+  return new;
 end;
 $$;
 
-revoke execute on function public.toto_reply_left() from public;
+drop trigger if exists media_pending_guard_trg on public.media;
 
-revoke execute on function public.toto_reply_take() from public;
+create trigger media_pending_guard_trg
+  before insert or update on public.media
+  for each row execute function public.media_pending_guard();
 
-do $trg$
-begin
-  if exists (select 1 from pg_roles where rolname = 'anon') then   -- Supabase 기본 권한을 닫는다
-    execute 'revoke execute on function public.toto_reply_left() from anon';
-    execute 'revoke execute on function public.toto_reply_take() from anon';
-  end if;
-  if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'grant execute on function public.toto_reply_left() to authenticated';
-    execute 'grant execute on function public.toto_reply_take() to authenticated';
-  end if;
-end $trg$;
+drop policy if exists family_media_insert on storage.objects;
 
-create table if not exists public.media_views (
-  media_id uuid not null references public.media (id) on delete cascade,
-  user_id  uuid not null,
-  n        int  not null default 1,
-  first_at timestamptz not null default now(),
-  last_at  timestamptz not null default now(),
-  primary key (media_id, user_id)
-);
+create policy family_media_insert on storage.objects
+  for insert with check (
+    bucket_id = 'family-media'
+    and (public.can_upload() or public.can_submit())
+    and (storage.foldername(name))[1] = public.my_family_id()::text
+  );
 
-alter table public.media_views enable row level security;
-
-revoke all on public.media_views from public;
-
-do $mvr$
-begin
-  if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'revoke all on public.media_views from anon';
-  end if;
-  if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'revoke all on public.media_views from authenticated';
-  end if;
-end $mvr$;
-
-create or replace function public.media_view(p_media uuid)
-returns void
-language plpgsql volatile security definer set search_path = public as $$
-begin
-  if auth.uid() is null or not public.can_view() then return; end if;
-  if not exists (select 1 from public.media m
-                  where m.id = p_media
-                    and m.family_id = public.my_family_id()
-                    and public.can_see_media_vis(m.vis, m.uploaded_by)) then
-    return;
-  end if;
-  insert into public.media_views as v (media_id, user_id) values (p_media, auth.uid())
-  on conflict (media_id, user_id) do update
-    set n = v.n + case when v.last_at < now() - interval '10 minutes' then 1 else 0 end,
-        last_at = now();
-end;
-$$;
-
-create or replace function public.media_view_stats(p_media uuid)
+create or replace function public.pending_info()
 returns jsonb
 language sql stable security definer set search_path = public as $$
-  select case when not public.is_admin()
-              or not exists (select 1 from public.media m where m.id = p_media and m.family_id = public.my_family_id())
-         then null
-         else jsonb_build_object(
-           'total', coalesce((select sum(v.n) from public.media_views v where v.media_id = p_media), 0),
-           'people', coalesce((
-             select jsonb_agg(jsonb_build_object('name', coalesce(p.display_name, '이름없음'), 'n', v.n, 'last_at', v.last_at)
-                              order by v.n desc, v.last_at desc)
-               from public.media_views v
-               left join public.profiles p on p.id = v.user_id
-              where v.media_id = p_media), '[]'::jsonb))
-         end;
+  select jsonb_build_object('count',
+    case when public.is_admin()
+         then (select count(*) from public.media where family_id = public.my_family_id() and vis = 'pending')
+         else 0 end);
 $$;
 
-revoke execute on function public.media_view(uuid) from public;
+create table if not exists public.toto_reply_log (
+  id      bigserial primary key,
+  user_id uuid not null,
+  at      timestamptz not null default now()
+);
 
-revoke execute on function public.media_view_stats(uuid) from public;
+create index if not exists toto_reply_log_user_at on public.toto_reply_log (user_id, at);
+
+alter table public.toto_reply_log enable row level security;
+
+revoke all on public.toto_reply_log from public;
+
+do $trl$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on public.toto_reply_log from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke all on public.toto_reply_log from authenticated';
+  end if;
+end $trl$;
+
+create or replace function public.toto_reply_left()
+returns int
+language sql stable security definer set search_path = public as $$
+  select case when auth.uid() is null then 0 else greatest(0, 5 - (
+    select count(*) from public.toto_reply_log
+    where user_id = auth.uid()
+      and at >= (date_trunc('day', now() at time zone 'Asia/Seoul') at time zone 'Asia/Seoul')
+  ))::int end;
+$$;

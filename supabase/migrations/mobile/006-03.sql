@@ -1,7 +1,56 @@
--- 또또 006 앨범 · 3/14 조각
+-- 또또 006 앨범 · 3/18 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
+
+create or replace function public.profile_member_sync()
+returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.family_id is null or not exists (select 1 from public.families f where f.id = new.family_id) then return new; end if;
+  insert into public.family_members (user_id, family_id, role, approved, disabled)
+  values (new.id, new.family_id, coalesce(new.role, 'gallery_only'), coalesce(new.approved, false), coalesce(new.disabled, false))
+  on conflict (user_id, family_id) do update
+    set role = excluded.role, approved = excluded.approved, disabled = excluded.disabled;
+  return new;
+end;
+$$;
+
+drop trigger if exists profile_delete_guard_trg on public.profiles;
+
+drop trigger if exists profile_member_sync_trg on public.profiles;
+
+create trigger profile_member_sync_trg
+  after insert or update of family_id, role, approved, disabled on public.profiles
+  for each row execute function public.profile_member_sync();
+
+create or replace function public.is_approved()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select approved and not coalesce(disabled, false)
+                     from public.profiles where id = auth.uid()), false);
+$$;
+
+create or replace function public.can_view()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select approved and not coalesce(disabled, false)
+                     from public.profiles where id = auth.uid()), false);
+$$;
+
+create or replace function public.can_upload()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select approved and not coalesce(disabled, false) and role in ('admin','parent')
+                     from public.profiles where id = auth.uid()), false);
+$$;
+
+create or replace function public.is_admin()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select approved and not coalesce(disabled, false) and role = 'admin'
+                     from public.profiles where id = auth.uid()), false);
+$$;
 
 create or replace function public.is_family_owner()
 returns boolean
@@ -16,84 +65,3 @@ returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object('owner', public.is_family_owner());
 $$;
-
-create or replace function public.guard_profile_escalation()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare admin_count int;
-begin
-  if auth.uid() is null then
-    return new;
-  end if;
-  if new.role is not distinct from old.role
-     and new.approved is not distinct from old.approved
-     and new.family_id is not distinct from old.family_id
-     and new.disabled is not distinct from old.disabled then
-    return new;
-  end if;
-  if not public.is_admin() then
-    raise exception '권한은 관리자만 변경할 수 있습니다.';
-  end if;
-  if new.family_id is distinct from old.family_id then
-    raise exception '소속 가족은 여기서 변경할 수 없습니다.';
-  end if;
-  if new.id <> auth.uid() and not public.is_family_owner() then
-    if old.role in ('admin', 'parent') and coalesce(old.approved, false) then
-      raise exception '관리자·부모 계정은 총관리자만 바꿀 수 있어요.';
-    end if;
-    if (new.role is distinct from old.role or (coalesce(new.approved, false) and not coalesce(old.approved, false)))
-       and new.role not in ('family', 'gallery_only') then
-      raise exception '관람전용·가족으로만 승인할 수 있어요. 관리자·부모 지정은 총관리자만 해요.';
-    end if;
-  end if;
-  if new.id = auth.uid()
-     and old.role = 'admin'
-     and (new.role <> 'admin' or new.approved = false or coalesce(new.disabled, false)) then
-    select count(*) into admin_count
-      from public.profiles
-     where family_id = old.family_id and role = 'admin' and approved
-       and not coalesce(disabled, false);
-    if admin_count <= 1 then
-      raise exception '마지막 관리자는 권한을 낮출 수 없습니다. 다른 관리자를 먼저 지정하세요.';
-    end if;
-  end if;
-  return new;
-end;
-$$;
-
-create or replace function public.can_see_media_vis(p_vis text, p_uploaded_by uuid)
-returns boolean
-language sql stable set search_path = public as $$
-  select public.can_view()
-     and case coalesce(p_vis, 'public')
-           when 'parents' then public.can_upload()
-           when 'private' then coalesce(p_uploaded_by = auth.uid(), false) or public.is_admin()
-           when 'pending' then coalesce(p_uploaded_by = auth.uid(), false) or public.is_admin()
-           else true
-         end;
-$$;
-
-drop policy if exists media_select       on public.media;
-
-drop policy if exists media_update_owner on public.media;
-
-drop policy if exists media_delete_owner on public.media;
-
-create policy media_select on public.media
-  for select using (
-    family_id = public.my_family_id()
-    and public.can_see_media_vis(vis, uploaded_by)
-  );
-
-create policy media_update_owner on public.media
-  for update using (
-    family_id = public.my_family_id() and public.can_upload()
-    and (coalesce(vis, 'public') <> 'private' or uploaded_by = auth.uid() or public.is_admin())
-  )
-  with check (
-    family_id = public.my_family_id() and public.can_upload()
-    and (coalesce(vis, 'public') <> 'private' or uploaded_by = auth.uid() or public.is_admin())
-  );

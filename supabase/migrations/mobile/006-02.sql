@@ -1,4 +1,4 @@
--- 또또 006 앨범 · 2/14 조각
+-- 또또 006 앨범 · 2/18 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
@@ -66,30 +66,30 @@ create trigger media_path_guard_trg
   before insert or update on public.media
   for each row execute function public.media_path_guard();
 
-create or replace function public.is_approved()
-returns boolean
-language sql stable security definer set search_path = public as $$
-  select coalesce((select approved and not coalesce(disabled, false)
-                     from public.profiles where id = auth.uid()), false);
-$$;
+create table if not exists public.family_members (
+  user_id    uuid not null references public.profiles (id) on delete cascade,
+  family_id  uuid not null references public.families (id) on delete cascade,
+  role       text not null default 'gallery_only',
+  approved   boolean not null default false,
+  disabled   boolean not null default false,
+  joined_at  timestamptz not null default now(),
+  primary key (user_id, family_id)
+);
 
-create or replace function public.can_view()
-returns boolean
-language sql stable security definer set search_path = public as $$
-  select coalesce((select approved and not coalesce(disabled, false)
-                     from public.profiles where id = auth.uid()), false);
-$$;
+create index if not exists family_members_family_idx on public.family_members (family_id);
 
-create or replace function public.can_upload()
-returns boolean
-language sql stable security definer set search_path = public as $$
-  select coalesce((select approved and not coalesce(disabled, false) and role in ('admin','parent')
-                     from public.profiles where id = auth.uid()), false);
-$$;
+alter table public.family_members enable row level security;
 
-create or replace function public.is_admin()
-returns boolean
-language sql stable security definer set search_path = public as $$
-  select coalesce((select approved and not coalesce(disabled, false) and role = 'admin'
-                     from public.profiles where id = auth.uid()), false);
-$$;
+revoke all on public.family_members from public;
+
+do $fmr$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then execute 'revoke all on public.family_members from anon'; end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then execute 'revoke all on public.family_members from authenticated'; end if;
+end $fmr$;
+
+insert into public.family_members (user_id, family_id, role, approved, disabled)
+select p.id, p.family_id, coalesce(p.role, 'gallery_only'), coalesce(p.approved, false), coalesce(p.disabled, false)
+  from public.profiles p
+ where p.family_id is not null and exists (select 1 from public.families f where f.id = p.family_id)
+on conflict (user_id, family_id) do update
+  set role = excluded.role, approved = excluded.approved, disabled = excluded.disabled;

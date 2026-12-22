@@ -567,6 +567,48 @@ run -d "$DB" -c "update public.families set created_by = null where id = '$FA'" 
 expect "만든 사람이 비어 있으면 예전처럼 관리자 모두 총관리자" "$(askq "$A_PARENT" "$(prof $A_PENDING "approved = true, role = 'parent'")")" 1
 run -d "$DB" -c "update public.profiles set role = 'parent' where id = '$A_PARENT'" >/dev/null
 
+echo "▶ 006 · 👶 여러 아이 (v9.0)"
+FA2=11111111-1111-1111-1111-111111111111; FB2=22222222-2222-2222-2222-222222222222
+run -d "$DB" -c "update public.families set invite_code = 'AAAAAA', invite_expires_at = null where id = '$FA2'; update public.families set invite_code = 'BBBBBB', invite_expires_at = null where id = '$FB2'" >/dev/null
+fams() { askq "$1" "select jsonb_array_length(public.my_families())"; }
+cur()  { run -At -d "$DB" -c "select family_id || '|' || role || '|' || approved || '|' || disabled from public.profiles where id = '$1'"; }
+G0=$(cur "$A_GRAND")
+expect "처음엔 다들 아이 하나"                          "$(fams "$A_GRAND")" 1
+expect "소속 목록은 지금 값과 같다"                     "$(run -At -d "$DB" -c "select count(*) from public.family_members m join public.profiles p on p.id = m.user_id and p.family_id = m.family_id where m.role = p.role and m.approved = p.approved")" "$(run -At -d "$DB" -c "select count(*) from public.profiles where family_id is not null")"
+expect "표를 직접 읽지 못한다"                          "$(askq "$A_GRAND" "select count(*) from public.family_members")" ERR:42501
+expect "이상한 코드는 거절"                             "$(askq "$A_GRAND" "select public.join_family('ZZZZZZ')" authenticated commit)" ERR:23514
+expect "할머니가 다른집 코드로 들어간다 → 그 집으로 전환"  "$(askq "$A_GRAND" "select public.join_family('bbbbbb')" authenticated commit)" $FB2
+expect "→ 다른집에선 승인 대기 (관람)"                  "$(cur "$A_GRAND")" "$FB2|gallery_only|false|false"
+expect "→ 승인 전이라 아무것도 못 본다"                 "$(askq "$A_GRAND" "select public.can_view()")" false
+expect "→ 또또네 사진도 이제 안 보인다"                 "$(askq "$A_GRAND" "select count(*) from public.media where family_id = '$FA2'")" 0
+expect "아이 목록은 둘"                                 "$(fams "$A_GRAND")" 2
+expect "다른집 관리자에게 가입 알림이 간다"             "$(claim "$A_GRAND" signup $A_GRAND)" 1
+expect "또또네 관리자 화면: 다른 아이 보는 사람 1명"     "$(askq "$A_ADMIN" "select jsonb_array_length(public.family_others())")" 1
+expect "다른집 관리자에겐 그런 사람 없음"               "$(askq "$B_ADMIN" "select jsonb_array_length(public.family_others())")" 0
+expect "다른집 관리자가 평소처럼 승인한다"              "$(askq "$B_ADMIN" "$(prof $A_GRAND "approved = true, role = 'family'")" authenticated commit)" 1
+expect "→ 이제 다른집 사진을 본다"                      "$(askq "$A_GRAND" "select public.can_view()")" true
+expect "또또네로 다시 전환 → 원래 역할 그대로"          "$(askq "$A_GRAND" "select public.switch_family('$FA2')" authenticated commit >/dev/null; cur "$A_GRAND")" "$G0"
+expect "다른집에선 가족, 또또네에선 원래대로 (따로)"    "$(askq "$A_GRAND" "select string_agg(role || ':' || approved, ',' order by baby) from jsonb_to_recordset(public.my_families()) as x(baby text, role text, approved boolean)")" "$(echo "$G0" | cut -d'|' -f2):true,family:true"
+expect "안 속한 가족으로는 전환 못 한다"                "$(askq "$A_FAMILY" "select public.switch_family('$FB2')" authenticated commit)" ERR:42501
+expect "가족을 직접 바꾸는 건 여전히 막힌다"            "$(askq "$A_GRAND" "$(prof $A_GRAND "family_id = '$FB2'")")" ERR:P0001
+expect "역할을 직접 올리는 것도 막힌다"                 "$(askq "$A_GRAND" "$(prof $A_GRAND "role = 'admin'")")" ERR:P0001
+expect "다른집 새 소식 알림은 또또네를 보는 중에도 온다" "$(run -At -d "$DB" -c "select public.push_can_see('$A_GRAND', '$FB2', 'public', null)")" t
+expect "다른집 부모만 사진 알림은 안 온다 (가족 역할)"   "$(run -At -d "$DB" -c "select public.push_can_see('$A_GRAND', '$FB2', 'parents', null)")" f
+expect "다른집 관리자: 또또네 보는 할머니를 차단"       "$(askq "$B_ADMIN" "select public.member_set('$A_GRAND', 'family', true, true)" authenticated commit)" true
+expect "→ 다른집으로 가면 못 본다"                      "$(askq "$A_GRAND" "select public.switch_family('$FB2')" authenticated commit >/dev/null; askq "$A_GRAND" "select public.can_view()")" false
+expect "→ 또또네로 오면 본다 (가족마다 따로)"           "$(askq "$A_GRAND" "select public.switch_family('$FA2')" authenticated commit >/dev/null; askq "$A_GRAND" "select public.can_view()")" true
+expect "지금 그 집을 보는 사람은 member_set 으로 못 바꾼다" "$(askq "$A_ADMIN" "select public.member_set('$A_FAMILY', 'admin', true, false)" authenticated commit)" false
+expect "엄마(총관리자 아님)는 관리자로 못 올린다"       "$(askq "$B_ADMIN" "select public.switch_family('$FB2')" authenticated commit >/dev/null; run -d "$DB" -c "update public.family_members set role = 'parent', approved = true where user_id = '$A_PARENT' and family_id = '$FA2'" >/dev/null; askq "$A_GRAND" "select public.switch_family('$FB2')" authenticated commit >/dev/null; askq "$A_PARENT" "select public.member_set('$A_GRAND', 'admin', true, false)" authenticated commit)" ERR:42501
+expect "관리자 아닌 사람은 member_set 못 한다"          "$(askq "$A_FAMILY" "select public.member_set('$A_GRAND', 'family', true, false)" authenticated commit)" ERR:42501
+expect "또또네에서 할머니 빼기 (다른집 보는 중)"        "$(askq "$A_ADMIN" "select public.member_remove('$A_GRAND')" authenticated commit)" true
+expect "→ 이제 또또네로 전환 못 한다"                   "$(askq "$A_GRAND" "select public.switch_family('$FA2')" authenticated commit)" ERR:42501
+expect "다시 초대코드로 들어오면 또또네 승인 대기"      "$(askq "$A_GRAND" "select public.join_family('AAAAAA')" authenticated commit >/dev/null; cur "$A_GRAND" | cut -d'|' -f2-)" "gallery_only|false|false"
+expect "또또네 관리자가 승인 (원래 등급으로 되돌림)"    "$(askq "$A_ADMIN" "$(prof $A_GRAND "approved = true, role = '$(echo "$G0" | cut -d'|' -f2)'")" authenticated commit)" 1
+expect "또또네로 돌아오면 원래 값 그대로"                "$(askq "$A_GRAND" "select public.switch_family('$FA2')" authenticated commit >/dev/null; cur "$A_GRAND")" "$G0"
+expect "다른집은 차단된 채 남아 있다"                   "$(run -At -d "$DB" -c "select disabled from public.family_members where user_id = '$A_GRAND' and family_id = '$FB2'")" t
+expect "로그인 전(anon)은 못 부른다"                    "$(askq "" "select public.my_families()" anon)" ERR:42501
+expect "로그인 전(anon)은 들어가기 못 한다"             "$(askq "" "select public.join_family('AAAAAA')" anon)" ERR:42501
+
 echo "▶ 006 · 휴대폰용 짧은 SQL 도 같은 결과인지 (006-compact · 조각을 차례로 다시 실행)"
 runf supabase/migrations/006-compact.sql
 for f in supabase/migrations/mobile/006-*.sql; do runf "$f"; done

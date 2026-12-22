@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=8.9"></script>
+  <script src="vendor/toto-core.js?v=9.0"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=8.9"></script>
+  <script src="vendor/toto-sql.js?v=9.0"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=8.9" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.0" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -520,7 +520,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v8.9";
+  const APP_VERSION = "v9.0";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1204,9 +1204,12 @@
     const baby = useBaby();
     const cfg = (baby && baby.desk) || {};
     const trustedOrigin = useDeskTrusted();
-    const trusted = isTrustedDesk(cfg.url, trustedOrigin);
+    const { isAdmin } = useAuth();
     // 초대 가족(family·gallery_only)은 원본·백업을 못 받는다(서버가 403) — 아예 부르지 않는다
     const parent = useIsParent();
+    /* 주소(baby.desk)는 관리자만 바꿀 수 있다(DB 006 guard_family_update). 그래서 확인 질문은
+       관리자에게만 하고, 관리자 아닌 부모는 관리자가 정한 주소를 그대로 쓴다 (v9.0) */
+    const trusted = isTrustedDesk(cfg.url, trustedOrigin) || (parent && !isAdmin && !!deskOrigin(cfg.url));
     const client = useMemo(() => (trusted && parent ? deskClientFor(cfg.url) : null), [cfg.url, trusted, parent]);
     return { url: cfg.url || "", enabled: !!(cfg.enabled && client), client, trusted, untrusted: !!(cfg.url && deskOrigin(cfg.url) && !trusted) };
   };
@@ -1216,8 +1219,8 @@
     const baby = useBaby();
     const url = (baby && baby.desk && baby.desk.url) || "";
     const trustedOrigin = useDeskTrusted();
-    const parent = useIsParent();
-    const need = parent && !!deskOrigin(url) && !isTrustedDesk(url, trustedOrigin) && !deskTrust.declined(url);
+    const { isAdmin } = useAuth();
+    const need = isAdmin && !!deskOrigin(url) && !isTrustedDesk(url, trustedOrigin) && !deskTrust.declined(url);
     return (
       <Modal open={need} onClose={() => deskTrust.decline(url)} title="💾 데스크탑 저장소 확인">
         <div className="space-y-4">
@@ -1580,20 +1583,179 @@
     );
   };
 
+  /* ========================================================================
+     👶 여러 아이 (v9.0) — 한 계정이 여러 아이(가족)를 본다.
+     소속·역할은 DB 소속 목록(006 16장)에 있고, 전환은 switch_family 함수만 한다.
+     앱은 역할을 직접 정하지 않는다. 전환하면 새로 불러온다(모든 구독을 그 아이로).
+     ======================================================================== */
+  const KID_ROLE = { admin: "관리자", parent: "부모", family: "가족", gallery_only: "관람" };
+  const useMyFamilies = (tick = 0) => {
+    const [st, setSt] = useState({ list: null, off: false });
+    useEffect(() => {
+      let alive = true;
+      if (!sb) { setSt({ list: [], off: true }); return; }
+      sb.rpc("my_families").then(({ data, error }) => {
+        if (!alive) return;
+        if (error) setSt({ list: [], off: true });
+        else setSt({ list: Array.isArray(data) ? data : [], off: false });
+      }, () => alive && setSt({ list: [], off: true }));
+      return () => { alive = false; };
+    }, [tick]);
+    return st;
+  };
+  const switchFamily = async (id) => {
+    const { error } = await sb.rpc("switch_family", { p_family: id });
+    if (error) throw error;
+    try { sessionStorage.clear(); } catch (e) {}
+    history.replaceState(null, "", location.pathname + location.search + "#/dashboard");
+    location.reload();
+  };
+  const KidsPanel = ({ showJoin = true }) => {
+    const toast = useToast();
+    const [tick, setTick] = useState(0);
+    const { list, off } = useMyFamilies(tick);
+    const [code, setCode] = useState("");
+    const [busy, setBusy] = useState(false);
+    const go = async (f) => {
+      if (busy || f.current) return;
+      setBusy(true);
+      try { await switchFamily(f.id); } catch (e) { toast(errMsg(e), "error"); setBusy(false); }
+    };
+    const join = async () => {
+      const c = code.trim().toUpperCase();
+      if (!/^[A-Z0-9]{4,12}$/.test(c)) { toast("초대코드는 영문·숫자 4~12자예요.", "error"); return; }
+      setBusy(true);
+      try {
+        const { error } = await sb.rpc("join_family", { p_code: c });
+        if (error) throw error;
+        try { sessionStorage.clear(); } catch (e) {}
+        history.replaceState(null, "", location.pathname + location.search + "#/dashboard");
+        location.reload();
+      } catch (e) { toast(errMsg(e), "error"); setBusy(false); setTick((n) => n + 1); }
+    };
+    if (off) return <p className="kids-off text-sm text-slate-500 dark:text-slate-400">여러 아이 보기는 관리자가 DB 를 업데이트하면 쓸 수 있어요 (006 SQL 16장).</p>;
+    return (
+      <div className="kids-panel space-y-3">
+        {!list ? <p className="text-sm text-slate-400">불러오는 중…</p> : (
+          <ul className="space-y-2" aria-label="내 아이 목록">
+            {list.map((f) => (
+              <li key={f.id}>
+                <button onClick={() => go(f)} disabled={busy} aria-current={f.current ? "true" : undefined}
+                  className={`kid-item w-full min-h-[52px] flex items-center gap-3 rounded-xl px-3 py-2 text-left border ${f.current ? "border-teal-400 bg-teal-50 dark:bg-teal-900/30" : "border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800"}`}>
+                  <span className="text-2xl" aria-hidden="true">👶</span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block font-bold text-slate-800 dark:text-white truncate">{f.baby}</span>
+                    <span className="block text-[12px] text-slate-500 dark:text-slate-400">
+                      {KID_ROLE[f.role] || f.role}{f.disabled ? " · 🚫 차단됨" : !f.approved ? " · ⏳ 승인 대기" : ""}{f.birthDate ? ` · ${f.birthDate}` : ""}
+                    </span>
+                  </span>
+                  {f.current ? <span className="text-teal-600 dark:text-teal-300 text-sm font-bold">지금 보는 중</span> : <span className="text-slate-400 text-sm">전환 ›</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {showJoin && (
+          <div className="kids-join rounded-xl bg-slate-50 dark:bg-slate-900 p-3 space-y-2">
+            <p className="text-sm font-bold text-slate-700 dark:text-slate-200">➕ 다른 아이 추가</p>
+            <p className="text-[12px] text-slate-500 dark:text-slate-400">그 집 관리자에게 받은 초대코드를 넣으면, 그 집 승인 대기로 들어가요. 승인되면 여기서 골라 볼 수 있어요.</p>
+            <div className="flex gap-2">
+              <input className={inputCls} value={code} onChange={(e) => setCode(e.target.value)} maxLength={12} autoCapitalize="characters"
+                placeholder="초대코드" aria-label="아이 초대코드" onKeyDown={(e) => { if (e.key === "Enter") join(); }} />
+              <Btn className="shrink-0 text-sm" disabled={busy || !code.trim()} onClick={join}>추가</Btn>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+  // 왼쪽 위 아기 이름 → 아이 목록
+  const KidsModal = ({ open, onClose }) => (
+    <Modal open={open} onClose={onClose} title="👶 아이 바꾸기">
+      {open && <KidsPanel />}
+    </Modal>
+  );
+
+  /* 관리자: 우리 가족 소속인데 지금 다른 아이를 보고 있는 사람 — 계정 목록엔 안 보이므로 여기서.
+     승인·역할·차단·빼기는 member_set / member_remove 함수가 규칙대로 한다 (총관리자 아니면 가족·관람만) */
+  const FamilyOthersCard = ({ owner }) => {
+    const toast = useToast();
+    const confirm = useConfirm();
+    const [list, setList] = useState(null);
+    const [tick, setTick] = useState(0);
+    useEffect(() => {
+      let alive = true;
+      sb.rpc("family_others").then(({ data, error }) => { if (alive) setList(error ? [] : (data || [])); }, () => alive && setList([]));
+      return () => { alive = false; };
+    }, [tick]);
+    if (!list || list.length === 0) return null;
+    const set = async (u, patch, msg) => {
+      try {
+        const v = { role: u.role, approved: u.approved, disabled: u.disabled, ...patch };
+        const { data, error } = await sb.rpc("member_set", { p_user: u.uid, p_role: v.role, p_approved: v.approved, p_disabled: v.disabled });
+        if (error) throw error;
+        if (data !== true) throw new Error("지금은 바꿀 수 없어요. 새로고침 후 다시 해 주세요.");
+        toast(msg, "success"); setTick((n) => n + 1);
+      } catch (e) { toast(errMsg(e), "error"); }
+    };
+    const remove = async (u) => {
+      if (!(await confirm(`${u.name}님을 우리 가족에서 뺄까요? 그분의 다른 아이 정보는 그대로예요.`, { ok: "빼기" }))) return;
+      try {
+        const { error } = await sb.rpc("member_remove", { p_user: u.uid });
+        if (error) throw error;
+        toast("우리 가족에서 뺐어요.", "success"); setTick((n) => n + 1);
+      } catch (e) { toast(errMsg(e), "error"); }
+    };
+    return (
+      <Card className="family-others p-4 space-y-3">
+        <h3 className="font-bold text-slate-800 dark:text-white">👶 다른 아이를 보고 있는 가족</h3>
+        <p className="text-[12px] text-slate-500 dark:text-slate-400">우리 가족이지만 지금은 다른 아이 화면에 있는 분들이에요. 위 계정 목록엔 안 보여서 여기서 관리해요.</p>
+        <ul className="space-y-2">
+          {list.map((u) => {
+            const locked = !owner && u.approved && (u.role === "admin" || u.role === "parent");
+            return (
+              <li key={u.uid} className="other-member rounded-xl border border-slate-200 dark:border-slate-600 p-3 space-y-2">
+                <p className="text-sm text-slate-700 dark:text-slate-200"><b>{u.name}</b> · {KID_ROLE[u.role] || u.role}{u.disabled ? " · 🚫 차단" : !u.approved ? " · ⏳ 승인 대기" : ""}</p>
+                {!locked && (
+                  <div className="flex flex-wrap gap-2">
+                    {!u.approved && <Btn className="text-sm py-2" onClick={() => set(u, { approved: true, role: "family" }, `${u.name}님을 가족으로 승인했어요.`)}>가족으로 승인</Btn>}
+                    {!u.approved && <Btn variant="ghost" className="text-sm py-2" onClick={() => set(u, { approved: true, role: "gallery_only" }, `${u.name}님을 관람으로 승인했어요.`)}>관람으로 승인</Btn>}
+                    {owner && u.approved && u.role !== "parent" && <Btn variant="ghost" className="text-sm py-2" onClick={() => set(u, { role: "parent" }, "부모로 바꿨어요.")}>부모로</Btn>}
+                    {u.approved && <Btn variant="ghost" className="text-sm py-2" onClick={() => set(u, { disabled: !u.disabled }, u.disabled ? "차단을 풀었어요." : "차단했어요.")}>{u.disabled ? "차단 해제" : "차단"}</Btn>}
+                    <Btn variant="danger" className="text-sm py-2" onClick={() => remove(u)}>빼기</Btn>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+    );
+  };
+
+  // 승인 대기·차단 화면에서 — 다른 아이가 있으면 그쪽으로 돌아갈 수 있게
+  const OtherKids = () => {
+    const { list } = useMyFamilies();
+    if (!list || list.length < 2) return null;
+    return <div className="other-kids mt-5 w-full max-w-sm text-left"><p className="text-sm text-slate-500 dark:text-slate-400 mb-2">다른 아이 보기</p><KidsPanel showJoin={false} /></div>;
+  };
+
   const Header = ({ dark, setDark }) => {
     const { profile } = useAuth();
     const baby = useBaby();
     const toast = useToast();
+    const [kidsOpen, setKidsOpen] = useState(false);
     return (
       <header className="sticky top-0 z-30 bg-white/90 dark:bg-slate-800/90 backdrop-blur border-b border-slate-100 dark:border-slate-700">
         <div className="px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-2 min-w-0">
+          <button onClick={() => setKidsOpen(true)} className="kids-switch flex items-center gap-2 min-w-0 min-h-[44px] text-left" aria-label={`${baby.name} — 아이 바꾸기`}>
             <span className="text-2xl" aria-hidden="true">🍼</span>
-            <div className="min-w-0">
-              <p className="font-bold text-slate-800 dark:text-white leading-tight truncate">{baby.name}</p>
-              <p className="text-[12px] text-slate-400 leading-tight">아기수첩</p>
-            </div>
-          </div>
+            <span className="min-w-0">
+              <span className="block font-bold text-slate-800 dark:text-white leading-tight truncate">{baby.name} <span className="text-slate-400 text-xs" aria-hidden="true">▾</span></span>
+              <span className="block text-[12px] text-slate-400 leading-tight">아기수첩</span>
+            </span>
+          </button>
+          <KidsModal open={kidsOpen} onClose={() => setKidsOpen(false)} />
           <div className="flex items-center gap-1">
             <button onClick={() => setDark(!dark)} aria-label={dark ? "라이트 모드로 전환" : "다크 모드로 전환"}
               className="w-11 h-11 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 text-xl">{dark ? "☀️" : "🌙"}</button>
@@ -8284,6 +8446,9 @@
           <AccessOverview users={users.filter((u) => u.approved !== false && !u.disabled)} onOpen={setStatusUser} />
         )}
 
+        {/* 관리자: 👶 우리 가족인데 지금 다른 아이를 보고 있는 사람 (v9.0) */}
+        {isAdmin && show("family") && <FamilyOthersCard owner={owner} />}
+
         {/* 관리자: 계정 관리 */}
         {isAdmin && show("family") && (
           <Card className="p-4 space-y-3">
@@ -8552,6 +8717,7 @@
     { id: "family",   icon: "👥", label: "가족 관리",   desc: "승인 · 권한 · 초대", adminOnly: true },
     { id: "baby",     icon: "👶", label: "아기 정보",   desc: "이름 · 출산예정일" },
     { id: "push",     icon: "🔔", label: "알림",        desc: "새 사진·댓글·편지 알림" },
+    { id: "kids",     icon: "👶", label: "아이 추가·전환", desc: "초대코드로 다른 아이도 보기" },
     { id: "widget",   icon: "📱", label: "D-day 위젯",  desc: "홈화면에 띄우기" },
     { id: "backup",   icon: "💾", label: "데이터 백업", desc: "내보내기 · 가져오기", adminOnly: true },
     { id: "storage",  icon: "📦", label: "저장 공간",   desc: "용량 · 데스크탑 하드에 원본", adminOnly: true },
@@ -9290,6 +9456,7 @@ Script.complete();
         {section === "saved" && <Saved />}
         {section === "medals" && <div className="p-4"><MyMedals /></div>}
         {section === "push" && <div className="p-4"><PushCard /></div>}
+        {section === "kids" && <div className="p-4"><Card className="p-4"><KidsPanel /></Card></div>}
         {(section === "family" || section === "baby" || section === "widget"
           || section === "backup" || section === "dbfix" || section === "settings" || section === "storage") && (
           <Settings focus={section} dark={dark} setDark={setDark} />
@@ -9321,6 +9488,7 @@ Script.complete();
           <div className="text-5xl mb-3">🚫</div>
           <p className="text-slate-700 dark:text-white font-bold">비활성화된 계정입니다.</p>
           <p className="text-sm text-slate-400 mt-1">관리자에게 문의하세요.</p>
+          <OtherKids />
           <Btn variant="ghost" className="mt-5" onClick={() => signOutApp()}>로그아웃</Btn>
         </div>
       );
@@ -9335,6 +9503,7 @@ Script.complete();
           <p className="text-slate-700 dark:text-white font-bold">승인 대기 중이에요</p>
           <p className="text-sm text-slate-400 mt-2 leading-relaxed">관리자(엄마·아빠)가 승인하면<br />바로 사용할 수 있어요.<br />승인 후 다시 들어오면 됩니다.</p>
           <p className="text-xs text-slate-400 mt-3">{profile.name} · {profile.email}</p>
+          <OtherKids />
           <Btn variant="ghost" className="mt-5" onClick={() => signOutApp()}>로그아웃</Btn>
         </div>
       );
@@ -9474,7 +9643,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=8.9"></script>
+  <script src="vendor/app-compiled.js?v=9.0"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
