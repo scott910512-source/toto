@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.0"></script>
+  <script src="vendor/toto-core.js?v=9.1"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.0"></script>
+  <script src="vendor/toto-sql.js?v=9.1"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.0" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.1" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -162,7 +162,9 @@
     button { touch-action: manipulation; }
     /* 모바일 퍼스트: 앱 최대 폭 430px */
     /* 앱 셸: 화면 높이에 맞춰 세로 플렉스 → 본문(.app-main)만 내부 스크롤, 하단 메뉴바는 항상 고정 */
-    .app-shell { max-width: 430px; margin: 0 auto; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+    .app-shell { max-width: 430px; margin: 0 auto; height: 100vh; height: 100dvh; height: var(--app-h, 100dvh); display: flex; flex-direction: column; }
+    /* 셸이 화면 높이와 딱 맞으니 바깥(문서)은 튕기지 않게 — 스크롤은 .app-main 만 */
+    html, body { overscroll-behavior-y: none; }
     .quick-heading {display:flex;align-items:center;justify-content:space-between;gap:12px}
     .quick-camera {min-height:44px;padding:0 14px;border-radius:14px;background:#0f766e;color:white;font-weight:650;font-size:14px}
     .tablet-shell .gallery-add {right:max(16px,calc((100% - 430px)/2 + 16px));transform:none}
@@ -180,7 +182,7 @@
       .photo-upload-fields > * {margin-top:0!important}
       [role=dialog]:has(.photo-upload-fields) {max-width:760px}
     }
-    .app-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+    .app-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
     /* 스크롤바 숨김 (가로 필터 등) */
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
@@ -520,7 +522,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.0";
+  const APP_VERSION = "v9.1";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -661,6 +663,29 @@
      읽자마자 조각을 지워 토큰이 주소창·방문기록에 남지 않게 한다.
      (대시보드의 Site URL / Redirect URLs 에 앱 주소가 있어야 여기로 온다 —
       없으면 localhost 로 보낸다. supabase/README.md 참고) */
+  /* 📱 앱 높이 (v9.1) — 아이폰 홈 화면 앱에서 100dvh 가 실제 화면보다 작게 잡혀
+     하단 메뉴 밑이 비고 본문이 안 내려가는 일이 있다(키보드를 닫은 뒤·앱을 다시 열 때).
+     실제 창 높이(innerHeight)를 --app-h 로 넣고, 바뀔 만한 때마다 다시 잰다. */
+  (() => {
+    const set = () => {
+      const h = Math.round(window.innerHeight || 0);
+      if (h > 200) document.documentElement.style.setProperty("--app-h", h + "px");
+    };
+    const later = () => { set(); setTimeout(set, 120); setTimeout(set, 500); };
+    set();
+    window.addEventListener("resize", set);
+    window.addEventListener("orientationchange", later);
+    window.addEventListener("pageshow", later);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) later(); });
+    // 키보드를 닫으면 아이폰이 문서를 밀어 올린 채로 두는 일이 있어 제자리로
+    document.addEventListener("focusout", () => setTimeout(() => {
+      const el = document.activeElement;
+      if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+      if (window.scrollY) window.scrollTo(0, 0);
+      set();
+    }, 150));
+  })();
+
   const recoveryFromUrl = (() => {
     try {
       const raw = (location.hash || "").replace(/^#\/?/, "");
@@ -832,7 +857,8 @@
       const id = Date.now() + Math.random();
       const ms = opts.ms || (opts.undo ? 8000 : 3200);
       const drop = () => setToasts((t) => t.filter((x) => x.id !== id));
-      setToasts((t) => [...t, { id, msg, type, undo: opts.undo, drop }]);
+      // 같은 글이 이미 떠 있으면 쌓지 않고 바꿔 단다 (여러 번 눌러도 한 줄) · 한 번에 3개까지
+      setToasts((t) => [...t.filter((x) => !(x.msg === msg && x.type === type && !x.undo)), { id, msg, type, undo: opts.undo, drop }].slice(-3));
       setTimeout(drop, ms);
     }, []);
     return (
@@ -4153,20 +4179,66 @@
   const fetchOriginalBlob = async (p, desk) => {
     if (isDeskPath(p.storagePath)) {
       const client = (desk && desk.client) || null;
+      let why = "";
       if (client) {
-        try { const res = await client.get(deskKey(p.storagePath)); return { blob: await res.blob(), original: true }; }
-        catch (e) { /* 꺼져 있거나 못 찾음 → 미리보기 */ }
-      }
+        try {
+          // 데스크탑이 느리거나 꺼져 있으면 20초 기다리고 미리보기로
+          const res = await Promise.race([client.get(deskKey(p.storagePath)),
+            new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 20000))]);
+          return { blob: await res.blob(), original: true };
+        }
+        catch (e) { why = e && e.message === "timeout" ? "응답 없음" : String((e && e.message) || "오류").slice(0, 60); }
+      } else why = "이 기기에서 데스크탑 연결 전";
       if (!p.url) throw new Error("데스크탑이 꺼져 있어 원본을 받을 수 없어요.");
       const r = await fetch(p.url);
       if (!r.ok) throw new Error("사진을 불러오지 못했어요.");
-      return { blob: await r.blob(), original: false };
+      return { blob: await r.blob(), original: false, why };
     }
     if (p.storagePath) { const res = await fetchSigned(p.storagePath); return { blob: await res.blob(), original: true }; }
     if (!p.url) throw new Error("원본을 찾을 수 없어요.");
     const r = await fetch(p.url);
     if (!r.ok) throw new Error("사진을 불러오지 못했어요.");
     return { blob: await r.blob(), original: false };
+  };
+
+  /* 💾 사진 저장 (v9.1) — 아이폰·안드로이드는 공유 창의 '이미지 저장' 으로 사진첩에,
+     컴퓨터는 파일로. 아이폰은 사진을 받는 동안 '누른 직후' 가 지나 공유 창을 막으므로,
+     받은 뒤 "저장하기" 버튼을 한 번 더 누르게 한다 (SaveSheet). 주소는 바로 지우지 않는다
+     — 사파리는 클릭 직후 지우면 아무 일도 안 일어난다. */
+  const saveSheet = { file: null, subs: new Set(), set(f) { this.file = f; this.subs.forEach((x) => x()); } };
+  const isTouchPhone = () => /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "")
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const canShareFile = (file) => { try { return !!(navigator.share && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { return false; } };
+  const saveAsFile = (blob, name) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name; a.rel = "noopener";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  };
+  const saveBlob = (blob, name) => {
+    const file = new File([blob], name, { type: blob.type || "image/jpeg" });
+    if (isTouchPhone() && canShareFile(file)) { saveSheet.set(file); return "sheet"; }
+    saveAsFile(file, name);
+    return "file";
+  };
+  const SaveSheet = () => {
+    const [, bump] = useState(0);
+    useEffect(() => { const f = () => bump((n) => n + 1); saveSheet.subs.add(f); return () => { saveSheet.subs.delete(f); }; }, []);
+    const file = saveSheet.file;
+    const close = () => saveSheet.set(null);
+    const share = async () => {
+      try { await navigator.share({ files: [file] }); close(); }
+      catch (e) { if (e && e.name === "AbortError") return; saveAsFile(file, file.name); close(); }
+    };
+    return (
+      <Modal open={!!file} onClose={close} title="📲 사진 저장">
+        <div className="save-sheet space-y-3">
+          <p className="text-sm text-slate-600 dark:text-slate-300">사진을 받았어요. 아래 버튼을 누르고 <b>'이미지 저장'</b>을 고르면 사진첩에 들어가요.</p>
+          <Btn className="w-full" onClick={share}>📲 저장하기</Btn>
+          <button className="w-full min-h-[44px] text-sm text-slate-500 underline" onClick={() => { saveAsFile(file, file.name); close(); }}>파일로 받기</button>
+        </div>
+      </Modal>
+    );
   };
 
   /* base64 dataURL → File (백업 가져오기에서 사용) */
@@ -5891,12 +5963,8 @@
         try {
           // 원본 (데스크탑에 있으면 거기서, 꺼져 있으면 미리보기)
           const { blob, original } = await fetchOriginalBlob(cur, desk);
-          if (!original && isDeskPath(cur.storagePath)) toast("데스크탑이 꺼져 있어 미리보기로 저장했어요.", "error");
-          const a = document.createElement("a");
-          a.href = URL.createObjectURL(blob); a.download = name;
-          document.body.appendChild(a); a.click(); a.remove();
-          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-          toast("원본을 저장했어요 ⬇️", "success");
+          if (!original && isDeskPath(cur.storagePath)) toast("데스크탑에서 원본을 못 받아 미리보기로 저장했어요.", "error");
+          if (saveBlob(blob, name) === "file") toast("원본을 저장했어요 ⬇️", "success");
         } catch (e) {
           if (!cur.url) throw e;
           window.open(cur.url, "_blank");
@@ -6369,14 +6437,20 @@
       finally { setVisBusy(false); }
     };
 
+    const [dlBusy, setDlBusy] = useState(false);
     const download = async () => {
+      if (dlBusy) return;
+      setDlBusy(true);
       try {
         // 원본을 받는다 (데스크탑에 있으면 거기서). 꺼져 있으면 미리보기로 대신하고 알려준다.
-        const { blob, original } = await fetchOriginalBlob(p, desk);
-        const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-        a.download = `baby_${p.id}.${isVid ? (((p.storagePath || "").split(".").pop() || "mp4").slice(0, 5)) : "jpg"}`; a.click(); URL.revokeObjectURL(a.href);
-        if (!original && onDesk) toast(`데스크탑이 꺼져 있어 미리보기(${PREVIEW_PX}px)로 저장했어요.`, "error");
-      } catch (e) { if (p.url) window.open(p.url, "_blank"); else toast(errMsg(e), "error"); }
+        const { blob, original, why } = await fetchOriginalBlob(p, desk);
+        // 원본을 못 받으면 미리보기(첫 장면 jpg)라 확장자도 jpg
+        const ext = isVid && original ? (((p.storagePath || "").split(".").pop() || "mp4").split("?")[0].slice(0, 5)) : "jpg";
+        const how = saveBlob(blob, `toto_${photoDay(p) || "photo"}_${String(p.id).slice(0, 6)}.${ext}`);
+        if (!original && onDesk) toast(`데스크탑에서 원본을 못 받아 미리보기(${PREVIEW_PX}px)로 저장했어요${why ? ` (${why})` : ""}.`, "error", { ms: 6000 });
+        else if (how === "file") toast("저장했어요 ⬇️", "success");
+      } catch (e) { toast(errMsg(e), "error"); }
+      finally { setDlBusy(false); }
     };
     /* 날짜 도장 — "2026.12.09 · 생후 1일 · 또또" 를 오른쪽 아래에 찍어 저장.
        쑥쑥찰칵의 핵심 기능. 원본은 그대로 두고 내려받는 사본에만 찍는다.
@@ -6403,10 +6477,8 @@
         ctx.fillText(text, c.width - fs, c.height - fs);
         const out = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
         if (!out) throw new Error("사진을 만들 수 없어요");
-        const a = document.createElement("a"); a.href = URL.createObjectURL(out);
-        a.download = `toto_${photoDay(p) || "photo"}${age ? "_" + age.replace(/\s+/g, "") : ""}.jpg`; a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-        toast("날짜 도장을 찍어 저장했어요 🏷️", "success");
+        const how = saveBlob(out, `toto_${photoDay(p) || "photo"}${age ? "_" + age.replace(/\s+/g, "") : ""}.jpg`);
+        if (how === "file") toast("날짜 도장을 찍어 저장했어요 🏷️", "success");
       } catch (e) { toast(errMsg(e), "error"); } finally { setStamping(false); }
     };
     const remove = async () => {
@@ -6548,7 +6620,7 @@
           )}
           {(canOriginal || canEdit) && (
           <div className="flex gap-2">
-            {canOriginal && <Btn variant="ghost" onClick={download} className="flex-1 text-sm py-2.5">⬇️ 다운로드</Btn>}
+            {canOriginal && <Btn variant="ghost" onClick={download} disabled={dlBusy} aria-label="⬇️ 다운로드" className="flex-1 text-sm py-2.5">{dlBusy ? "받는 중…" : "⬇️ 다운로드"}</Btn>}
             {canOriginal && !isVid && <Btn variant="ghost" onClick={downloadStamped} disabled={stamping} className="flex-1 text-sm py-2.5" aria-label="날짜 도장 찍어 저장">{stamping ? "만드는 중…" : "🏷️ 날짜 도장"}</Btn>}
             {canEdit && <Btn variant="lavender" onClick={() => setEditOpen(true)} className="flex-1 text-sm py-2.5">✏️ 수정</Btn>}
             {canEdit && <Btn variant="danger" onClick={remove} className="flex-1 text-sm py-2.5">🗑️ 삭제</Btn>}
@@ -9630,6 +9702,7 @@ Script.complete();
           <ConfirmProvider>
             <AuthProvider>
               <UpdateBanner />
+              <SaveSheet />
               <AdminMismatchBanner />
               <Root />
             </AuthProvider>
@@ -9643,7 +9716,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.0"></script>
+  <script src="vendor/app-compiled.js?v=9.1"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

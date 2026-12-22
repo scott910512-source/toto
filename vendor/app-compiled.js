@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v9.0";
+const APP_VERSION = "v9.1";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -438,6 +438,34 @@ const auth = {
    읽자마자 조각을 지워 토큰이 주소창·방문기록에 남지 않게 한다.
    (대시보드의 Site URL / Redirect URLs 에 앱 주소가 있어야 여기로 온다 —
     없으면 localhost 로 보낸다. supabase/README.md 참고) */
+/* 📱 앱 높이 (v9.1) — 아이폰 홈 화면 앱에서 100dvh 가 실제 화면보다 작게 잡혀
+   하단 메뉴 밑이 비고 본문이 안 내려가는 일이 있다(키보드를 닫은 뒤·앱을 다시 열 때).
+   실제 창 높이(innerHeight)를 --app-h 로 넣고, 바뀔 만한 때마다 다시 잰다. */
+(() => {
+  const set = () => {
+    const h = Math.round(window.innerHeight || 0);
+    if (h > 200) document.documentElement.style.setProperty("--app-h", h + "px");
+  };
+  const later = () => {
+    set();
+    setTimeout(set, 120);
+    setTimeout(set, 500);
+  };
+  set();
+  window.addEventListener("resize", set);
+  window.addEventListener("orientationchange", later);
+  window.addEventListener("pageshow", later);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) later();
+  });
+  // 키보드를 닫으면 아이폰이 문서를 밀어 올린 채로 두는 일이 있어 제자리로
+  document.addEventListener("focusout", () => setTimeout(() => {
+    const el = document.activeElement;
+    if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+    if (window.scrollY) window.scrollTo(0, 0);
+    set();
+  }, 150));
+})();
 const recoveryFromUrl = (() => {
   try {
     const raw = (location.hash || "").replace(/^#\/?/, "");
@@ -677,13 +705,14 @@ const ToastProvider = ({
     const id = Date.now() + Math.random();
     const ms = opts.ms || (opts.undo ? 8000 : 3200);
     const drop = () => setToasts(t => t.filter(x => x.id !== id));
-    setToasts(t => [...t, {
+    // 같은 글이 이미 떠 있으면 쌓지 않고 바꿔 단다 (여러 번 눌러도 한 줄) · 한 번에 3개까지
+    setToasts(t => [...t.filter(x => !(x.msg === msg && x.type === type && !x.undo)), {
       id,
       msg,
       type,
       undo: opts.undo,
       drop
-    }]);
+    }].slice(-3));
     setTimeout(drop, ms);
   }, []);
   return /*#__PURE__*/React.createElement(ToastCtx.Provider, {
@@ -6379,21 +6408,26 @@ const uploadPhotoFile = async (file, onStep, desk = null) => {
 const fetchOriginalBlob = async (p, desk) => {
   if (isDeskPath(p.storagePath)) {
     const client = desk && desk.client || null;
+    let why = "";
     if (client) {
       try {
-        const res = await client.get(deskKey(p.storagePath));
+        // 데스크탑이 느리거나 꺼져 있으면 20초 기다리고 미리보기로
+        const res = await Promise.race([client.get(deskKey(p.storagePath)), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 20000))]);
         return {
           blob: await res.blob(),
           original: true
         };
-      } catch (e) {/* 꺼져 있거나 못 찾음 → 미리보기 */}
-    }
+      } catch (e) {
+        why = e && e.message === "timeout" ? "응답 없음" : String(e && e.message || "오류").slice(0, 60);
+      }
+    } else why = "이 기기에서 데스크탑 연결 전";
     if (!p.url) throw new Error("데스크탑이 꺼져 있어 원본을 받을 수 없어요.");
     const r = await fetch(p.url);
     if (!r.ok) throw new Error("사진을 불러오지 못했어요.");
     return {
       blob: await r.blob(),
-      original: false
+      original: false,
+      why
     };
   }
   if (p.storagePath) {
@@ -6410,6 +6444,92 @@ const fetchOriginalBlob = async (p, desk) => {
     blob: await r.blob(),
     original: false
   };
+};
+
+/* 💾 사진 저장 (v9.1) — 아이폰·안드로이드는 공유 창의 '이미지 저장' 으로 사진첩에,
+   컴퓨터는 파일로. 아이폰은 사진을 받는 동안 '누른 직후' 가 지나 공유 창을 막으므로,
+   받은 뒤 "저장하기" 버튼을 한 번 더 누르게 한다 (SaveSheet). 주소는 바로 지우지 않는다
+   — 사파리는 클릭 직후 지우면 아무 일도 안 일어난다. */
+const saveSheet = {
+  file: null,
+  subs: new Set(),
+  set(f) {
+    this.file = f;
+    this.subs.forEach(x => x());
+  }
+};
+const isTouchPhone = () => /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "") || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+const canShareFile = file => {
+  try {
+    return !!(navigator.share && navigator.canShare && navigator.canShare({
+      files: [file]
+    }));
+  } catch (e) {
+    return false;
+  }
+};
+const saveAsFile = (blob, name) => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+};
+const saveBlob = (blob, name) => {
+  const file = new File([blob], name, {
+    type: blob.type || "image/jpeg"
+  });
+  if (isTouchPhone() && canShareFile(file)) {
+    saveSheet.set(file);
+    return "sheet";
+  }
+  saveAsFile(file, name);
+  return "file";
+};
+const SaveSheet = () => {
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const f = () => bump(n => n + 1);
+    saveSheet.subs.add(f);
+    return () => {
+      saveSheet.subs.delete(f);
+    };
+  }, []);
+  const file = saveSheet.file;
+  const close = () => saveSheet.set(null);
+  const share = async () => {
+    try {
+      await navigator.share({
+        files: [file]
+      });
+      close();
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+      saveAsFile(file, file.name);
+      close();
+    }
+  };
+  return /*#__PURE__*/React.createElement(Modal, {
+    open: !!file,
+    onClose: close,
+    title: "\uD83D\uDCF2 \uC0AC\uC9C4 \uC800\uC7A5"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "save-sheet space-y-3"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-600 dark:text-slate-300"
+  }, "\uC0AC\uC9C4\uC744 \uBC1B\uC558\uC5B4\uC694. \uC544\uB798 \uBC84\uD2BC\uC744 \uB204\uB974\uACE0 ", /*#__PURE__*/React.createElement("b", null, "'\uC774\uBBF8\uC9C0 \uC800\uC7A5'"), "\uC744 \uACE0\uB974\uBA74 \uC0AC\uC9C4\uCCA9\uC5D0 \uB4E4\uC5B4\uAC00\uC694."), /*#__PURE__*/React.createElement(Btn, {
+    className: "w-full",
+    onClick: share
+  }, "\uD83D\uDCF2 \uC800\uC7A5\uD558\uAE30"), /*#__PURE__*/React.createElement("button", {
+    className: "w-full min-h-[44px] text-sm text-slate-500 underline",
+    onClick: () => {
+      saveAsFile(file, file.name);
+      close();
+    }
+  }, "\uD30C\uC77C\uB85C \uBC1B\uAE30")));
 };
 
 /* base64 dataURL → File (백업 가져오기에서 사용) */
@@ -8961,15 +9081,8 @@ const Slideshow = ({
           blob,
           original
         } = await fetchOriginalBlob(cur, desk);
-        if (!original && isDeskPath(cur.storagePath)) toast("데스크탑이 꺼져 있어 미리보기로 저장했어요.", "error");
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-        toast("원본을 저장했어요 ⬇️", "success");
+        if (!original && isDeskPath(cur.storagePath)) toast("데스크탑에서 원본을 못 받아 미리보기로 저장했어요.", "error");
+        if (saveBlob(blob, name) === "file") toast("원본을 저장했어요 ⬇️", "success");
       } catch (e) {
         if (!cur.url) throw e;
         window.open(cur.url, "_blank");
@@ -9726,21 +9839,27 @@ const PhotoDetail = ({
       setVisBusy(false);
     }
   };
+  const [dlBusy, setDlBusy] = useState(false);
   const download = async () => {
+    if (dlBusy) return;
+    setDlBusy(true);
     try {
       // 원본을 받는다 (데스크탑에 있으면 거기서). 꺼져 있으면 미리보기로 대신하고 알려준다.
       const {
         blob,
-        original
+        original,
+        why
       } = await fetchOriginalBlob(p, desk);
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `baby_${p.id}.${isVid ? ((p.storagePath || "").split(".").pop() || "mp4").slice(0, 5) : "jpg"}`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-      if (!original && onDesk) toast(`데스크탑이 꺼져 있어 미리보기(${PREVIEW_PX}px)로 저장했어요.`, "error");
+      // 원본을 못 받으면 미리보기(첫 장면 jpg)라 확장자도 jpg
+      const ext = isVid && original ? ((p.storagePath || "").split(".").pop() || "mp4").split("?")[0].slice(0, 5) : "jpg";
+      const how = saveBlob(blob, `toto_${photoDay(p) || "photo"}_${String(p.id).slice(0, 6)}.${ext}`);
+      if (!original && onDesk) toast(`데스크탑에서 원본을 못 받아 미리보기(${PREVIEW_PX}px)로 저장했어요${why ? ` (${why})` : ""}.`, "error", {
+        ms: 6000
+      });else if (how === "file") toast("저장했어요 ⬇️", "success");
     } catch (e) {
-      if (p.url) window.open(p.url, "_blank");else toast(errMsg(e), "error");
+      toast(errMsg(e), "error");
+    } finally {
+      setDlBusy(false);
     }
   };
   /* 날짜 도장 — "2026.12.09 · 생후 1일 · 또또" 를 오른쪽 아래에 찍어 저장.
@@ -9778,12 +9897,8 @@ const PhotoDetail = ({
       ctx.fillText(text, c.width - fs, c.height - fs);
       const out = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
       if (!out) throw new Error("사진을 만들 수 없어요");
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(out);
-      a.download = `toto_${photoDay(p) || "photo"}${age ? "_" + age.replace(/\s+/g, "") : ""}.jpg`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      toast("날짜 도장을 찍어 저장했어요 🏷️", "success");
+      const how = saveBlob(out, `toto_${photoDay(p) || "photo"}${age ? "_" + age.replace(/\s+/g, "") : ""}.jpg`);
+      if (how === "file") toast("날짜 도장을 찍어 저장했어요 🏷️", "success");
     } catch (e) {
       toast(errMsg(e), "error");
     } finally {
@@ -10033,8 +10148,10 @@ const PhotoDetail = ({
   }, canOriginal && /*#__PURE__*/React.createElement(Btn, {
     variant: "ghost",
     onClick: download,
+    disabled: dlBusy,
+    "aria-label": "\u2B07\uFE0F \uB2E4\uC6B4\uB85C\uB4DC",
     className: "flex-1 text-sm py-2.5"
-  }, "\u2B07\uFE0F \uB2E4\uC6B4\uB85C\uB4DC"), canOriginal && !isVid && /*#__PURE__*/React.createElement(Btn, {
+  }, dlBusy ? "받는 중…" : "⬇️ 다운로드"), canOriginal && !isVid && /*#__PURE__*/React.createElement(Btn, {
     variant: "ghost",
     onClick: downloadStamped,
     disabled: stamping,
@@ -14368,7 +14485,7 @@ const AdminMismatchBanner = () => {
 };
 const App = () => {
   if (!sbReady) return /*#__PURE__*/React.createElement(ToastProvider, null, /*#__PURE__*/React.createElement(ConfigNeeded, null));
-  return /*#__PURE__*/React.createElement(ErrorBoundary, null, /*#__PURE__*/React.createElement(ToastProvider, null, /*#__PURE__*/React.createElement(ConfirmProvider, null, /*#__PURE__*/React.createElement(AuthProvider, null, /*#__PURE__*/React.createElement(UpdateBanner, null), /*#__PURE__*/React.createElement(AdminMismatchBanner, null), /*#__PURE__*/React.createElement(Root, null)))));
+  return /*#__PURE__*/React.createElement(ErrorBoundary, null, /*#__PURE__*/React.createElement(ToastProvider, null, /*#__PURE__*/React.createElement(ConfirmProvider, null, /*#__PURE__*/React.createElement(AuthProvider, null, /*#__PURE__*/React.createElement(UpdateBanner, null), /*#__PURE__*/React.createElement(SaveSheet, null), /*#__PURE__*/React.createElement(AdminMismatchBanner, null), /*#__PURE__*/React.createElement(Root, null)))));
 };
 ReactDOM.createRoot(document.getElementById("root")).render(/*#__PURE__*/React.createElement(App, null));
 ;window.__TOTO_PRECOMPILED = true;
