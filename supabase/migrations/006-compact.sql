@@ -795,6 +795,179 @@ begin
     execute 'grant execute on function public.usage_info() to authenticated';
   end if;
 end $umg$;
+create table if not exists public.push_subs (
+  endpoint    text primary key check (endpoint ~ '^https://' and length(endpoint) <= 1000),
+  user_id     uuid not null references public.profiles (id) on delete cascade,
+  family_id   uuid not null,
+  p256dh      text not null check (length(p256dh) between 40 and 200),
+  auth        text not null check (length(auth) between 10 and 100),
+  prefs       jsonb not null default '{}'::jsonb,
+  created_at  timestamptz not null default now(),
+  last_ok     timestamptz
+);
+create index if not exists push_subs_family_idx on public.push_subs (family_id);
+create table if not exists public.push_log (
+  kind     text not null,
+  ref      uuid not null,
+  user_id  uuid,
+  at       timestamptz not null default now(),
+  primary key (kind, ref)
+);
+create index if not exists push_log_user_idx on public.push_log (user_id, kind, at desc);
+alter table public.push_subs enable row level security;
+alter table public.push_log  enable row level security;
+revoke all on public.push_subs from public;
+revoke all on public.push_log  from public;
+do $psr$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on public.push_subs from anon';
+    execute 'revoke all on public.push_log from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke all on public.push_subs from authenticated';
+    execute 'revoke all on public.push_log from authenticated';
+  end if;
+end $psr$;
+create or replace function public.push_subscribe(p_endpoint text, p_p256dh text, p_auth text, p_prefs jsonb default '{}'::jsonb)
+returns boolean
+language plpgsql volatile security definer set search_path = public as $$
+declare v_fam uuid := public.my_family_id();
+begin
+  if auth.uid() is null or v_fam is null or not public.can_view() then return false; end if;
+  insert into public.push_subs as s (endpoint, user_id, family_id, p256dh, auth, prefs)
+  values (p_endpoint, auth.uid(), v_fam, p_p256dh, p_auth, coalesce(p_prefs, '{}'::jsonb))
+  on conflict (endpoint) do update
+    set user_id = excluded.user_id, family_id = excluded.family_id,
+        p256dh = excluded.p256dh, auth = excluded.auth, prefs = excluded.prefs;
+  delete from public.push_subs d
+   where d.user_id = auth.uid()
+     and d.endpoint not in (select x.endpoint from public.push_subs x where x.user_id = auth.uid()
+                             order by x.created_at desc limit 10);
+  return true;
+end;
+$$;
+create or replace function public.push_unsubscribe(p_endpoint text)
+returns void
+language sql volatile security definer set search_path = public as $$
+  delete from public.push_subs where endpoint = p_endpoint and user_id = auth.uid();
+$$;
+create or replace function public.push_mine(p_endpoint text)
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select s.prefs from public.push_subs s where s.endpoint = p_endpoint and s.user_id = auth.uid();
+$$;
+create or replace function public.push_can_see(p_target uuid, p_fam uuid, p_vis text, p_owner uuid)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((
+    select p.approved and not coalesce(p.disabled, false) and p.family_id = p_fam
+       and case coalesce(p_vis, 'public')
+             when 'parents' then p.role in ('admin', 'parent')
+             when 'private' then p.id = p_owner or p.role = 'admin'
+             when 'pending' then p.id = p_owner or p.role = 'admin'
+             else true end
+      from public.profiles p where p.id = p_target), false);
+$$;
+/* 글을 올린 사람이 부른다 → {title, body, url, tag, targets:[{endpoint,p256dh,auth}]}
+   알리지 않을 때는 {skip: 이유}. 같은 글은 한 번만 (부르는 순간 기록된다). */
+create or replace function public.push_claim(p_kind text, p_ref uuid, p_n int default 1)
+returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid();
+  v_fam uuid := public.my_family_id();
+  v_name text;
+  v_vis text; v_owner uuid; v_title text; v_body text; v_url text; v_tag text;
+  v_n int := greatest(1, least(coalesce(p_n, 1), 500));
+  v_ok boolean;
+  v_targets jsonb;
+begin
+  if v_uid is null or v_fam is null or not public.can_view() then return jsonb_build_object('skip', 'auth'); end if;
+  select coalesce(nullif(display_name, ''), '가족') into v_name from public.profiles where id = v_uid;
+  if p_kind = 'media' then
+    select m.vis, m.uploaded_by, (m.type = 'video') into v_vis, v_owner, v_ok
+      from public.media m
+     where m.id = p_ref and m.family_id = v_fam and m.uploaded_by = v_uid
+       and m.uploaded_at > now() - interval '30 minutes';
+    if v_owner is null then return jsonb_build_object('skip', 'not_found'); end if;
+    if exists (select 1 from public.push_log l where l.kind = 'media' and l.ref = p_ref) then
+      return jsonb_build_object('skip', 'dup');
+    end if;
+    if exists (select 1 from public.push_log l where l.user_id = v_uid and l.kind = 'media' and l.at > now() - interval '2 minutes') then
+      return jsonb_build_object('skip', 'cooldown');
+    end if;
+    if v_vis = 'pending' then
+      v_title := '⏳ 승인할 사진이 있어요';
+      v_body := v_name || '님이 ' || case when v_n > 1 then v_n || '장을' else '사진을' end || ' 올렸어요';
+    else
+      v_title := case when v_ok then '🎬 새 영상' else '📸 새 사진' end;
+      v_body := v_name || '님이 ' || case when v_ok then '영상' else '사진' end
+                || case when v_n > 1 then ' ' || v_n || '개를' else '을' end || ' 올렸어요';
+      if not v_ok and v_n > 1 then v_body := v_name || '님이 사진 ' || v_n || '장을 올렸어요'; end if;
+    end if;
+    v_url := '#/gallery'; v_tag := 'media';
+  elsif p_kind = 'comment' then
+    select m.vis, m.uploaded_by, left(c.body, 80) into v_vis, v_owner, v_body
+      from public.media_comments c join public.media m on m.id = c.media_id
+     where c.id = p_ref and c.family_id = v_fam and c.user_id = v_uid
+       and c.created_at > now() - interval '30 minutes';
+    if v_body is null then return jsonb_build_object('skip', 'not_found'); end if;
+    v_title := '💬 ' || v_name || '님의 댓글';
+    v_url := '#/gallery'; v_tag := 'comment';
+  elsif p_kind = 'letter' then
+    select coalesce(r.data ->> 'vis', 'public'), r.created_by into v_vis, v_owner
+      from public.records r
+     where r.id = p_ref and r.family_id = v_fam and r.type = 'letter' and r.created_by = v_uid
+       and r.created_at > now() - interval '30 minutes';
+    if v_owner is null then return jsonb_build_object('skip', 'not_found'); end if;
+    v_title := '💌 새 편지';
+    v_body := v_name || '님이 아기에게 편지를 썼어요';
+    v_url := '#/letters'; v_tag := 'letter';
+  else
+    return jsonb_build_object('skip', 'kind');
+  end if;
+  insert into public.push_log (kind, ref, user_id) values (p_kind, p_ref, v_uid) on conflict do nothing;
+  if not found then return jsonb_build_object('skip', 'dup'); end if;
+  delete from public.push_log where at < now() - interval '7 days';
+  select coalesce(jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]'::jsonb)
+    into v_targets
+    from public.push_subs s
+   where s.family_id = v_fam and s.user_id <> v_uid
+     and coalesce(s.prefs ->> p_kind, 'true') <> 'false'
+     and public.push_can_see(s.user_id, v_fam, v_vis, v_owner);
+  return jsonb_build_object('title', v_title, 'body', v_body, 'url', v_url, 'tag', v_tag, 'targets', v_targets);
+end;
+$$;
+create or replace function public.push_self()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]'::jsonb)
+    from public.push_subs s where s.user_id = auth.uid() and public.can_view();
+$$;
+create or replace function public.push_gone(p_endpoint text)
+returns void
+language sql volatile security definer set search_path = public as $$
+  delete from public.push_subs where endpoint = p_endpoint and family_id = public.my_family_id() and public.can_view();
+$$;
+revoke execute on function public.push_subscribe(text, text, text, jsonb) from public;
+revoke execute on function public.push_unsubscribe(text) from public;
+revoke execute on function public.push_mine(text) from public;
+revoke execute on function public.push_can_see(uuid, uuid, text, uuid) from public;
+revoke execute on function public.push_claim(text, uuid, int) from public;
+revoke execute on function public.push_self() from public;
+revoke execute on function public.push_gone(text) from public;
+do $psg$
+begin
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'grant execute on function public.push_subscribe(text, text, text, jsonb) to authenticated';
+    execute 'grant execute on function public.push_unsubscribe(text) to authenticated';
+    execute 'grant execute on function public.push_mine(text) to authenticated';
+    execute 'grant execute on function public.push_claim(text, uuid, int) to authenticated';
+    execute 'grant execute on function public.push_self() to authenticated';
+    execute 'grant execute on function public.push_gone(text) to authenticated';
+  end if;
+end $psg$;
 create or replace function public.album_features()
 returns jsonb
 language sql immutable set search_path = public as $$

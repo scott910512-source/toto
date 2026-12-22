@@ -12,7 +12,7 @@
    ⚠️ 정적 파일 요청에 앱 화면(app.html)을 돌려주지 않는다.
       예전에는 .js 가 실패하면 HTML 이 돌아와서 앱이 이상하게 깨졌다.
    배포할 때 CACHE 버전을 올리면 이전 캐시가 정리된다. */
-const CACHE = "toto-v82";
+const CACHE = "toto-v83";
 
 /* app.html 이 vendor/*.js?v=NN 으로 부르므로, 미리 담을 때도 같은 주소를
    써야 한다. 주소가 다르면 오프라인에서 못 찾는다.
@@ -132,6 +132,37 @@ self.addEventListener("activate", (e) => {
 /* 앱이 "지금 바꿔줘" 하고 보내는 신호 */
 self.addEventListener("message", (e) => {
   if (e.data && e.data.type === "SKIP_WAITING") self.skipWaiting();
+});
+
+/* 📣 새 소식 알림 — toto-push 함수가 보낸 내용(암호화는 브라우저가 풀어 준다) */
+self.addEventListener("push", (e) => {
+  let m = {};
+  try { m = e.data ? e.data.json() : {}; } catch (err) { m = { body: e.data ? e.data.text() : "" }; }
+  const title = String(m.title || "또또 소식").slice(0, 80);
+  e.waitUntil(self.registration.showNotification(title, {
+    body: String(m.body || "").slice(0, 200),
+    icon: "icon-192.png",
+    badge: "icon-192.png",
+    tag: String(m.tag || "toto"),
+    renotify: true,
+    data: { url: typeof m.url === "string" && m.url.startsWith("#/") ? m.url : "#/" },
+  }));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const hash = (e.notification.data && e.notification.data.url) || "#/";
+  const target = new URL("app.html" + hash, self.registration.scope).href;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const w of wins) {
+      if (w.url.startsWith(self.registration.scope)) {
+        await w.focus();
+        try { await w.navigate(target); } catch (err) { w.postMessage({ type: "toto-nav", hash }); }
+        return;
+      }
+    }
+    await self.clients.openWindow(target);
+  })());
 });
 
 /* 정상 응답만 캐시에 넣는다 (404·500 을 캐시하면 앱이 계속 깨진 걸 본다) */

@@ -1,4 +1,4 @@
--- 또또 006 앨범 · 10/10 조각
+-- 또또 006 앨범 · 10/13 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
@@ -56,24 +56,45 @@ begin
   end if;
 end $umg$;
 
-create or replace function public.album_features()
-returns jsonb
-language sql immutable set search_path = public as $$
-  select '{"version": 7}'::jsonb;
-$$;
+create table if not exists public.push_subs (
+  endpoint    text primary key check (endpoint ~ '^https://' and length(endpoint) <= 1000),
+  user_id     uuid not null references public.profiles (id) on delete cascade,
+  family_id   uuid not null,
+  p256dh      text not null check (length(p256dh) between 40 and 200),
+  auth        text not null check (length(auth) between 10 and 100),
+  prefs       jsonb not null default '{}'::jsonb,
+  created_at  timestamptz not null default now(),
+  last_ok     timestamptz
+);
 
-do $grants$
+create index if not exists push_subs_family_idx on public.push_subs (family_id);
+
+create table if not exists public.push_log (
+  kind     text not null,
+  ref      uuid not null,
+  user_id  uuid,
+  at       timestamptz not null default now(),
+  primary key (kind, ref)
+);
+
+create index if not exists push_log_user_idx on public.push_log (user_id, kind, at desc);
+
+alter table public.push_subs enable row level security;
+
+alter table public.push_log  enable row level security;
+
+revoke all on public.push_subs from public;
+
+revoke all on public.push_log  from public;
+
+do $psr$
 begin
   if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'grant execute on function public.album_features() to anon';
-    execute 'grant execute on function public.invite_code_exists(text) to anon';
+    execute 'revoke all on public.push_subs from anon';
+    execute 'revoke all on public.push_log from anon';
   end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'grant execute on function public.album_features() to authenticated';
-    execute 'grant execute on function public.family_role_info() to authenticated';
-    execute 'grant execute on function public.pending_info() to authenticated';
-    execute 'grant execute on function public.invite_info() to authenticated';
-    execute 'grant execute on function public.revoke_invite() to authenticated';
-    execute 'grant execute on function public.reset_invite_code(int) to authenticated';
+    execute 'revoke all on public.push_subs from authenticated';
+    execute 'revoke all on public.push_log from authenticated';
   end if;
-end $grants$;
+end $psr$;

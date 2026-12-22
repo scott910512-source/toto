@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v82";
+const APP_VERSION = "v83";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -304,6 +304,8 @@ const egressMeter = (() => {
     if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", ev => {
       const d = ev.data;
       if (d && d.type === "toto-egress") add(Number(d.bytes) || 0);
+      // 📣 알림을 눌렀는데 창을 옮기지 못했을 때 — 서비스워커가 갈 곳을 알려 준다
+      if (d && d.type === "toto-nav" && typeof d.hash === "string" && d.hash.startsWith("#/")) location.hash = d.hash;
     });
     try {
       new PerformanceObserver(list => {
@@ -7012,6 +7014,7 @@ const AlbumUploadModal = ({
     let ok = 0,
       fail = 0,
       fellBack = null;
+    const doneIds = [];
     await runPool(todo, 3, async it => {
       patch(it.id, {
         status: "up",
@@ -7026,6 +7029,7 @@ const AlbumUploadModal = ({
           pct: 100
         });
         ok++;
+        doneIds.push(it.id);
       } catch (e) {
         patch(it.id, {
           status: "fail",
@@ -7036,6 +7040,8 @@ const AlbumUploadModal = ({
     });
     locked.current = false;
     setBusy(false);
+    // 📣 가족에게 알림 — 이번에 올라간 것 중 첫 장으로 한 번만 (받을 사람·문구는 DB 가 정한다)
+    if (doneIds.length) notifyPush("media", doneIds[0], doneIds.length);
     if (fellBack) toast(`데스크탑에 못 올려 Supabase 에 원본을 저장했어요 (${fellBack})`, "error");
     if (!fail) {
       toast(`${ok}개 올렸어요!` + (asViewer ? " 관리자가 승인하면 가족에게 보여요." : "") + (skipped ? ` (같은 사진 ${skipped}장은 건너뜀)` : ""), "success");
@@ -8909,12 +8915,14 @@ const PhotoComments = ({
     setBusy(true);
     try {
       const {
+        data: made,
         error
       } = await sb.from("media_comments").insert({
         media_id: mediaId,
         body
       }).select("id").single();
       if (error) throw error;
+      if (made && made.id) notifyPush("comment", made.id);
       setText("");
       await load(mediaId);
     } catch (e) {
@@ -10000,6 +10008,7 @@ const LetterEditor = ({
           vis,
           at: TS()
         }, user, profile);
+        if (ref && ref.id) notifyPush("letter", ref.id); // 📣 가족에게 (나만보기면 관리자에게만)
         // 🍼 또또 자동 답장 — 기다리지 않는다. 함수가 없거나 실패해도 편지는 이미 저장됐다
         if (ref && ref.id && !(baby && baby.autoReply === false)) {
           askTotoReply(ref.id, false).then(r => {
@@ -10530,7 +10539,7 @@ const DbFixCard = () => {
       }
     };
     (async () => {
-      const [s004, s005, s006a, s006b, s006c, s006d, s006e] = await Promise.all([probe("invite_code_exists", {
+      const [s004, s005, s006a, s006b, s006c, s006d, s006e, s006f] = await Promise.all([probe("invite_code_exists", {
         p_code: ""
       }), probe("can_read_media_path", {
         p: ""
@@ -10546,6 +10555,8 @@ const DbFixCard = () => {
       // 11장 사진 조회수
       probe("usage_info", undefined),
       // 13장 전송량 추정
+      probe("push_self", undefined),
+      // 14장 새 소식 알림
       (async () => {
         // 12장 사진 댓글 (표)
         try {
@@ -10558,7 +10569,7 @@ const DbFixCard = () => {
           return "unknown";
         }
       })()]);
-      const parts = [s006a, s006b, s006c, s006d, s006e];
+      const parts = [s006a, s006b, s006c, s006d, s006e, s006f];
       const s006 = parts.every(v => v === true) ? true : parts.some(v => v === false) ? false : "unknown";
       // 006 이 막 적용됐으면 앱 전체가 새 기능을 쓰도록 다시 묻는다
       if (s006 === true) albumFeat.probe(true);
@@ -10692,7 +10703,7 @@ const DbFixCard = () => {
   }, "\uD83D\uDCF8 ", albumPack ? albumPack.label : "006 앨범"), /*#__PURE__*/React.createElement("p", {
     className: "dbfix-006-status text-[12px] leading-relaxed text-slate-500 dark:text-slate-300",
     role: "status"
-  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정을 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정이 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
+  }, applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…" : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정 · 🔔 새 소식 알림을 쓸 수 있어요." : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정 · 🔔 새 소식 알림이 켜져요." : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."), albumPack && applied.s006 !== true && /*#__PURE__*/React.createElement(React.Fragment, null, !bothApplied && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-amber-700 dark:text-amber-300"
   }, "\uC704\uC758 004\xB7005 \uB97C \uBA3C\uC800 \uC801\uC6A9\uD55C \uB4A4\uC5D0 \uD558\uC138\uC694."), /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-5 gap-1.5"
@@ -10870,6 +10881,362 @@ const DeskBackupCard = ({
 };
 
 /* 📦 저장 용량 카드 — 더보기 '저장 공간' 과 사진 탭 버튼이 같이 쓴다 */
+/* ========================================================================
+   📣 새 소식 알림 (웹 푸시) — 006 14장 + Edge Function "toto-push"
+   · 기기마다 켠다 (홈 화면에 설치한 앱 · 아이폰은 iOS 16.4+ 에서 홈 화면 앱만)
+   · 받을 사람은 DB 가 정한다. 앱은 "새 글을 올렸다"고 함수에 알리기만 한다.
+   ======================================================================== */
+const PUSH_KINDS = [{
+  k: "media",
+  l: "📸 새 사진·영상"
+}, {
+  k: "comment",
+  l: "💬 사진 댓글"
+}, {
+  k: "letter",
+  l: "💌 새 편지"
+}];
+const pushSupported = () => typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const b64uToBytes = s => {
+  const t = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(t + "===".slice((t.length + 3) % 4));
+  return Uint8Array.from(bin, c => c.charCodeAt(0));
+};
+const bytesToB64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+// 함수 오류를 사람 말로
+const pushErr = async (error, data) => {
+  let j = data || null;
+  try {
+    if (!j && error && error.context && typeof error.context.json === "function") j = await error.context.json();
+  } catch (e) {}
+  const code = j && j.error;
+  if (code === "no_key") return {
+    code,
+    msg: "관리자가 아직 알림 키를 넣지 않았어요."
+  };
+  if (code === "no_sql") return {
+    code,
+    msg: "006 SQL(14장 알림)을 다시 적용해 주세요."
+  };
+  if (/not found|404|Failed to send/i.test(String(error && error.message || ""))) return {
+    code: "no_fn",
+    msg: "알림 함수(toto-push)가 아직 없어요. docs/또또-알림.md 를 보고 올려 주세요."
+  };
+  return {
+    code: code || "err",
+    msg: j && (j.message || j.error) || error && error.message || "알림 요청이 실패했어요"
+  };
+};
+// 새 글을 올린 뒤 부른다 — 실패해도 조용히 (함수가 없으면 이번 세션은 더 부르지 않는다)
+let pushOff = false;
+const notifyPush = (kind, ref, n = 1) => {
+  if (pushOff || !sb || !ref) return;
+  sb.functions.invoke("toto-push", {
+    body: {
+      op: "send",
+      kind,
+      ref: String(ref),
+      n
+    }
+  }).then(async ({
+    error,
+    data
+  }) => {
+    if (!error) return;
+    const e = await pushErr(error, data);
+    if (e.code === "no_fn" || e.code === "no_key" || e.code === "no_sql") pushOff = true;
+  }, () => {});
+};
+// 이 기기의 서비스워커 (테스트·막힌 환경에선 4초 안에 안 오면 null)
+const swReg = () => Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(null), 4000))]);
+const usePushState = () => {
+  const [st, setSt] = useState({
+    loading: true
+  }); // {supported, perm, on, prefs, endpoint}
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      if (!pushSupported()) {
+        alive && setSt({
+          supported: false
+        });
+        return;
+      }
+      const reg = await swReg();
+      if (!reg || !reg.pushManager) {
+        alive && setSt({
+          supported: false,
+          noSw: true
+        });
+        return;
+      }
+      const sub = await reg.pushManager.getSubscription().catch(() => null);
+      let prefs = null;
+      if (sub && sb) {
+        const {
+          data,
+          error
+        } = await sb.rpc("push_mine", {
+          p_endpoint: sub.endpoint
+        });
+        prefs = error ? null : data;
+      }
+      if (alive) setSt({
+        supported: true,
+        perm: Notification.permission,
+        on: !!(sub && prefs),
+        prefs: prefs || {},
+        endpoint: sub && sub.endpoint
+      });
+    })().catch(() => alive && setSt({
+      supported: false
+    }));
+    return () => {
+      alive = false;
+    };
+  }, [tick]);
+  return [st, () => setTick(t => t + 1)];
+};
+const turnPushOn = async (prefs = {}) => {
+  const perm = await Notification.requestPermission(); // 누른 직후에 먼저 묻는다 (아이폰)
+  if (perm !== "granted") throw new Error(perm === "denied" ? "알림이 차단돼 있어요. 휴대폰 설정 → 알림에서 또또를 허용해 주세요." : "알림을 허용해야 받을 수 있어요.");
+  const {
+    data,
+    error
+  } = await sb.functions.invoke("toto-push", {
+    body: {
+      op: "key"
+    }
+  });
+  if (error || !data || !data.key) throw new Error((await pushErr(error, data)).msg);
+  const reg = await swReg();
+  if (!reg) throw new Error("앱을 홈 화면에 설치한 뒤 거기서 열어 주세요.");
+  let sub = await reg.pushManager.getSubscription();
+  const want = data.key;
+  if (sub && sub.options && sub.options.applicationServerKey && bytesToB64u(sub.options.applicationServerKey) !== want) {
+    await sub.unsubscribe().catch(() => {});
+    sub = null;
+  }
+  if (!sub) sub = await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: b64uToBytes(want)
+  });
+  const j = sub.toJSON();
+  const r = await sb.rpc("push_subscribe", {
+    p_endpoint: j.endpoint,
+    p_p256dh: j.keys.p256dh,
+    p_auth: j.keys.auth,
+    p_prefs: prefs
+  });
+  if (r.error) throw new Error(/PGRST202|Could not find/.test(r.error.message || "") ? "006 SQL(14장 알림)을 다시 적용해 주세요." : errMsg(r.error));
+  if (r.data !== true) throw new Error("승인된 가족만 알림을 받을 수 있어요.");
+};
+
+// 🔑 관리자: VAPID 키 만들기 — 브라우저에서 만들고 화면에만 보여 준다 (어디에도 저장하지 않는다)
+const VapidMaker = () => {
+  const toast = useToast();
+  const [keys, setKeys] = useState(null);
+  const make = async () => {
+    const k = await crypto.subtle.generateKey({
+      name: "ECDSA",
+      namedCurve: "P-256"
+    }, true, ["sign", "verify"]);
+    const pub = bytesToB64u(await crypto.subtle.exportKey("raw", k.publicKey));
+    const jwk = await crypto.subtle.exportKey("jwk", k.privateKey);
+    setKeys({
+      pub,
+      priv: jwk.d
+    });
+  };
+  const copy = t => navigator.clipboard.writeText(t).then(() => toast("복사했어요", "success"), () => toast("복사가 안 돼요. 길게 눌러 복사해 주세요.", "error"));
+  if (!keys) return /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "w-full text-sm",
+    onClick: make
+  }, "\uD83D\uDD11 \uC54C\uB9BC \uD0A4 \uB9CC\uB4E4\uAE30 (\uCC98\uC74C \uD55C \uBC88)");
+  return /*#__PURE__*/React.createElement("div", {
+    className: "vapid-keys space-y-2 bg-amber-50 dark:bg-slate-900 rounded-xl p-3"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-amber-700 dark:text-amber-300"
+  }, "Supabase \u2192 Edge Functions \u2192 Secrets \uC5D0 \uC544\uB798 \uB450 \uC904\uC744 \uB123\uC5B4 \uC8FC\uC138\uC694. \uBE44\uBC00 \uD0A4\uB294 \uC774 \uD654\uBA74\uC5D0\uB9CC \uBCF4\uC774\uACE0 \uC5B4\uB514\uC5D0\uB3C4 \uC800\uC7A5\uB418\uC9C0 \uC54A\uC544\uC694. \uB2E8\uD1A1\uBC29 \uB4F1\uC5D0 \uC62C\uB9AC\uC9C0 \uB9C8\uC138\uC694."), [["VAPID_PUBLIC_KEY", keys.pub], ["VAPID_PRIVATE_KEY", keys.priv]].map(([n, v]) => /*#__PURE__*/React.createElement("div", {
+    key: n,
+    className: "space-y-1"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] font-bold text-slate-600 dark:text-slate-300"
+  }, n), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2 items-center"
+  }, /*#__PURE__*/React.createElement("code", {
+    className: "flex-1 min-w-0 text-[12px] break-all bg-white dark:bg-slate-800 rounded-lg p-2 select-all"
+  }, v), /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "text-sm shrink-0",
+    onClick: () => copy(v),
+    "aria-label": `${n} 복사`
+  }, "\uBCF5\uC0AC")))));
+};
+const PushCard = () => {
+  const toast = useToast();
+  const {
+    isAdmin
+  } = useAuth();
+  const [st, refresh] = usePushState();
+  const [busy, setBusy] = useState(false);
+  const [lastErr, setLastErr] = useState(null);
+  const run = async fn => {
+    setBusy(true);
+    setLastErr(null);
+    try {
+      await fn();
+    } catch (e) {
+      const m = e && e.message || "실패했어요";
+      setLastErr(m);
+      toast(m, "error");
+    }
+    setBusy(false);
+    refresh();
+  };
+  const on = () => run(async () => {
+    await turnPushOn({});
+    toast("이 기기로 알림이 와요 🔔", "success");
+  });
+  const off = () => run(async () => {
+    if (st.endpoint) await sb.rpc("push_unsubscribe", {
+      p_endpoint: st.endpoint
+    });
+    const reg = await swReg();
+    const sub = reg && (await reg.pushManager.getSubscription());
+    if (sub) await sub.unsubscribe().catch(() => {});
+    toast("이 기기 알림을 껐어요", "info");
+  });
+  const setPref = (k, v) => run(async () => {
+    await turnPushOn({
+      ...(st.prefs || {}),
+      [k]: v
+    });
+  });
+  const test = () => run(async () => {
+    const {
+      data,
+      error
+    } = await sb.functions.invoke("toto-push", {
+      body: {
+        op: "test"
+      }
+    });
+    if (error) throw new Error((await pushErr(error, data)).msg);
+    toast(data && data.sent ? "시험 알림을 보냈어요. 곧 와요!" : "보낼 기기가 없어요. 알림을 다시 켜 주세요.", data && data.sent ? "success" : "error");
+  });
+  return /*#__PURE__*/React.createElement(Card, {
+    className: "push-card p-4 space-y-3"
+  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("h3", {
+    className: "text-base font-bold text-slate-800 dark:text-white"
+  }, "\uD83D\uDD14 \uC0C8 \uC18C\uC2DD \uC54C\uB9BC"), /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-slate-500 dark:text-slate-400 mt-0.5"
+  }, "\uC0C8 \uC0AC\uC9C4\xB7\uB313\uAE00\xB7\uD3B8\uC9C0\uAC00 \uC62C\uB77C\uC624\uBA74 \uC774 \uAE30\uAE30\uB85C \uC54C\uB824 \uB4DC\uB824\uC694. \uAE30\uAE30\uB9C8\uB2E4 \uB530\uB85C \uCF1C\uC694.")), st.loading ? /*#__PURE__*/React.createElement(Spinner, null) : !st.supported ? /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-500"
+  }, st.noSw ? "앱을 홈 화면에 설치한 뒤, 홈 화면의 또또 아이콘으로 열어서 켜 주세요." : "이 브라우저는 알림을 지원하지 않아요. 아이폰은 iOS 16.4 이상에서 홈 화면에 추가한 앱으로 열어 주세요.") : st.on ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("p", {
+    className: "push-status text-sm font-bold text-teal-600 dark:text-teal-400"
+  }, "\u2705 \uC774 \uAE30\uAE30\uB85C \uC54C\uB9BC\uC774 \uC640\uC694"), /*#__PURE__*/React.createElement("div", {
+    className: "space-y-1"
+  }, PUSH_KINDS.map(({
+    k,
+    l
+  }) => {
+    const checked = (st.prefs || {})[k] !== false;
+    return /*#__PURE__*/React.createElement("label", {
+      key: k,
+      className: "flex items-center gap-3 min-h-[44px] text-sm text-slate-700 dark:text-slate-200"
+    }, /*#__PURE__*/React.createElement("input", {
+      type: "checkbox",
+      className: "w-5 h-5 accent-teal-600",
+      checked: checked,
+      disabled: busy,
+      onChange: e => setPref(k, e.target.checked)
+    }), l);
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "flex gap-2"
+  }, /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "flex-1 text-sm",
+    onClick: test,
+    disabled: busy
+  }, "\uD83D\uDD14 \uC2DC\uD5D8 \uC54C\uB9BC"), /*#__PURE__*/React.createElement(Btn, {
+    variant: "ghost",
+    className: "flex-1 text-sm",
+    onClick: off,
+    disabled: busy
+  }, "\uB044\uAE30"))) : /*#__PURE__*/React.createElement(React.Fragment, null, st.perm === "denied" && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-rose-500"
+  }, "\uC54C\uB9BC\uC774 \uCC28\uB2E8\uB3FC \uC788\uC5B4\uC694. \uD734\uB300\uD3F0 \uC124\uC815 \u2192 \uC54C\uB9BC \u2192 \uB610\uB610\uC5D0\uC11C \uD5C8\uC6A9\uD55C \uB4A4 \uB2E4\uC2DC \uB20C\uB7EC \uC8FC\uC138\uC694."), /*#__PURE__*/React.createElement(Btn, {
+    className: "w-full",
+    onClick: on,
+    disabled: busy
+  }, busy ? "켜는 중…" : "🔔 이 기기로 알림 받기")), lastErr && /*#__PURE__*/React.createElement("p", {
+    className: "push-error text-[12px] text-rose-500"
+  }, lastErr), isAdmin && (lastErr || "").includes("알림 키") && /*#__PURE__*/React.createElement(VapidMaker, null), isAdmin && !(lastErr || "").includes("알림 키") && /*#__PURE__*/React.createElement("details", {
+    className: "text-[12px] text-slate-500"
+  }, /*#__PURE__*/React.createElement("summary", {
+    className: "cursor-pointer min-h-[32px]"
+  }, "\uAD00\uB9AC\uC790: \uC54C\uB9BC \uC124\uC815 \uBC29\uBC95"), /*#__PURE__*/React.createElement("p", {
+    className: "mt-1"
+  }, "\u2460 \uC544\uB798\uC5D0\uC11C \uD0A4\uB97C \uB9CC\uB4E4\uC5B4 Supabase \uBE44\uBC00\uAC12\uC5D0 \uB123\uACE0 \u2461 toto-push \uD568\uC218\uB97C \uC62C\uB9AC\uACE0 \u2462 006 SQL \uC744 \uB2E4\uC2DC \uC801\uC6A9\uD558\uBA74 \uB3FC\uC694. \uC790\uC138\uD55C \uAC74 docs/\uB610\uB610-\uC54C\uB9BC.md."), /*#__PURE__*/React.createElement("div", {
+    className: "mt-2"
+  }, /*#__PURE__*/React.createElement(VapidMaker, null))));
+};
+
+// 처음 한 번 권하는 띠 — 알림을 아직 안 켠 기기에서, '나중에' 누르면 2주 동안 안 보인다
+const PushPrompt = () => {
+  const {
+    user
+  } = useAuth();
+  const key = "toto-push-later";
+  const [later, setLater] = useState(() => {
+    try {
+      return Number(localStorage.getItem(key) || 0) > Date.now();
+    } catch (e) {
+      return false;
+    }
+  });
+  const [st, refresh] = usePushState();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  if (!user || later || st.loading || !st.supported || st.on || st.perm === "denied") return null;
+  const dismiss = () => {
+    try {
+      localStorage.setItem(key, String(Date.now() + 14 * 86400000));
+    } catch (e) {}
+    setLater(true);
+  };
+  const on = async () => {
+    setBusy(true);
+    try {
+      await turnPushOn({});
+      toast("이 기기로 알림이 와요 🔔", "success");
+    } catch (e) {
+      toast(e && e.message || "실패했어요", "error");
+      dismiss();
+    }
+    setBusy(false);
+    refresh();
+  };
+  return /*#__PURE__*/React.createElement("div", {
+    className: "push-prompt mx-4 mt-3 flex items-center gap-2 bg-teal-50 dark:bg-slate-800 rounded-2xl p-3"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "text-xl",
+    "aria-hidden": "true"
+  }, "\uD83D\uDD14"), /*#__PURE__*/React.createElement("p", {
+    className: "flex-1 min-w-0 text-sm text-slate-700 dark:text-slate-200"
+  }, "\uC0C8 \uC0AC\uC9C4\xB7\uD3B8\uC9C0\uAC00 \uC624\uBA74 \uC54C\uB824 \uB4DC\uB9B4\uAE4C\uC694?"), /*#__PURE__*/React.createElement(Btn, {
+    className: "text-sm shrink-0",
+    onClick: on,
+    disabled: busy
+  }, "\uCF1C\uAE30"), /*#__PURE__*/React.createElement("button", {
+    onClick: dismiss,
+    className: "text-sm text-slate-400 min-h-[44px] px-2 shrink-0"
+  }, "\uB098\uC911\uC5D0"));
+};
+
 /* 📊 전송량 — 로그인하면 세기 시작 */
 const EgressStarter = () => {
   const {
@@ -12253,6 +12620,11 @@ const MORE_ITEMS = [{
   label: "아기 정보",
   desc: "이름 · 출산예정일"
 }, {
+  id: "push",
+  icon: "🔔",
+  label: "알림",
+  desc: "새 사진·댓글·편지 알림"
+}, {
   id: "widget",
   icon: "📱",
   label: "D-day 위젯",
@@ -12391,7 +12763,7 @@ const ViewerApp = ({
   }, /*#__PURE__*/React.createElement(Header, {
     dark: dark,
     setDark: setDark
-  }), /*#__PURE__*/React.createElement(MedalWatcher, null), /*#__PURE__*/React.createElement(EgressStarter, null), /*#__PURE__*/React.createElement(DbHealthBanner, null), /*#__PURE__*/React.createElement("main", {
+  }), /*#__PURE__*/React.createElement(MedalWatcher, null), /*#__PURE__*/React.createElement(EgressStarter, null), /*#__PURE__*/React.createElement(PushPrompt, null), /*#__PURE__*/React.createElement(DbHealthBanner, null), /*#__PURE__*/React.createElement("main", {
     className: "app-main"
   }, /*#__PURE__*/React.createElement("div", {
     className: "px-4 pt-3"
@@ -12407,8 +12779,8 @@ const ViewerApp = ({
     onClose: () => setUpOpen(false),
     asViewer: true
   }), tab === "letters" && /*#__PURE__*/React.createElement(Letters, null), tab === "medals" && /*#__PURE__*/React.createElement("div", {
-    className: "p-4 pb-safe"
-  }, /*#__PURE__*/React.createElement(MyMedals, null))), /*#__PURE__*/React.createElement("nav", {
+    className: "p-4 pb-safe space-y-4"
+  }, /*#__PURE__*/React.createElement(MyMedals, null), /*#__PURE__*/React.createElement(PushCard, null))), /*#__PURE__*/React.createElement("nav", {
     className: "shrink-0 bg-white/95 dark:bg-slate-800/95 backdrop-blur border-t border-slate-100 dark:border-slate-700 nav-safe",
     "aria-label": "\uC8FC\uC694 \uBA54\uB274"
   }, /*#__PURE__*/React.createElement("div", {
@@ -13106,7 +13478,9 @@ const MoreDetail = ({
     className: "text-lg font-bold text-slate-800 dark:text-white"
   }, title)), section === "saved" && /*#__PURE__*/React.createElement(Saved, null), section === "medals" && /*#__PURE__*/React.createElement("div", {
     className: "p-4"
-  }, /*#__PURE__*/React.createElement(MyMedals, null)), (section === "family" || section === "baby" || section === "widget" || section === "backup" || section === "dbfix" || section === "settings" || section === "storage") && /*#__PURE__*/React.createElement(Settings, {
+  }, /*#__PURE__*/React.createElement(MyMedals, null)), section === "push" && /*#__PURE__*/React.createElement("div", {
+    className: "p-4"
+  }, /*#__PURE__*/React.createElement(PushCard, null)), (section === "family" || section === "baby" || section === "widget" || section === "backup" || section === "dbfix" || section === "settings" || section === "storage") && /*#__PURE__*/React.createElement(Settings, {
     focus: section,
     dark: dark,
     setDark: setDark
@@ -13186,7 +13560,7 @@ const MainApp = () => {
   }, /*#__PURE__*/React.createElement(Header, {
     dark: dark,
     setDark: setDark
-  }), /*#__PURE__*/React.createElement(MedalWatcher, null), /*#__PURE__*/React.createElement(EgressStarter, null), /*#__PURE__*/React.createElement(InstallBanner, null), /*#__PURE__*/React.createElement(DbHealthBanner, null), /*#__PURE__*/React.createElement(DeskTrustPrompt, null), /*#__PURE__*/React.createElement("main", {
+  }), /*#__PURE__*/React.createElement(MedalWatcher, null), /*#__PURE__*/React.createElement(EgressStarter, null), /*#__PURE__*/React.createElement(PushPrompt, null), /*#__PURE__*/React.createElement(InstallBanner, null), /*#__PURE__*/React.createElement(DbHealthBanner, null), /*#__PURE__*/React.createElement(DeskTrustPrompt, null), /*#__PURE__*/React.createElement("main", {
     className: "app-main"
   }, tab === "dashboard" && /*#__PURE__*/React.createElement(Dashboard, {
     go: go,

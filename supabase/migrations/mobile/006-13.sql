@@ -1,0 +1,38 @@
+-- 또또 006 앨범 · 13/13 조각
+-- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
+-- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
+-- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
+
+do $psg$
+begin
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'grant execute on function public.push_subscribe(text, text, text, jsonb) to authenticated';
+    execute 'grant execute on function public.push_unsubscribe(text) to authenticated';
+    execute 'grant execute on function public.push_mine(text) to authenticated';
+    execute 'grant execute on function public.push_claim(text, uuid, int) to authenticated';
+    execute 'grant execute on function public.push_self() to authenticated';
+    execute 'grant execute on function public.push_gone(text) to authenticated';
+  end if;
+end $psg$;
+
+create or replace function public.album_features()
+returns jsonb
+language sql immutable set search_path = public as $$
+  select '{"version": 7}'::jsonb;
+$$;
+
+do $grants$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'grant execute on function public.album_features() to anon';
+    execute 'grant execute on function public.invite_code_exists(text) to anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'grant execute on function public.album_features() to authenticated';
+    execute 'grant execute on function public.family_role_info() to authenticated';
+    execute 'grant execute on function public.pending_info() to authenticated';
+    execute 'grant execute on function public.invite_info() to authenticated';
+    execute 'grant execute on function public.revoke_invite() to authenticated';
+    execute 'grant execute on function public.reset_invite_code(int) to authenticated';
+  end if;
+end $grants$;

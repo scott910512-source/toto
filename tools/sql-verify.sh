@@ -386,6 +386,55 @@ expect "표를 직접 읽을 수 없다"                        "$(askq "$A_ADMI
 expect "주기 시작일은 청구일(기본 20일)"               "$(askq "$A_ADMIN"  "select extract(day from (public.usage_info() ->> 'cycle_start')::date)")" 20
 expect "로그인 전(anon)은 부를 수 없다"                "$(askq "" "select public.usage_add(1)" anon)" ERR:42501
 
+echo "▶ 006 · 📣 새 소식 알림"
+EP=https://push.example.com/send
+KEY_P=$(printf 'B%.0s' $(seq 1 87)); KEY_A=$(printf 'a%.0s' $(seq 1 22))
+psub() { askq "$1" "select public.push_subscribe('$EP/$2', '$KEY_P', '$KEY_A', ${3:-jsonb_build_object()})" authenticated commit; }
+expect "아빠 폰 알림 켜기"                             "$(psub "$A_ADMIN"  admin)" true
+expect "엄마 폰 알림 켜기"                             "$(psub "$A_PARENT" parent)" true
+expect "친척 폰 (댓글 알림은 끔)"                      "$(psub "$A_FAMILY" family "jsonb_build_object('comment', false)")" true
+expect "할머니 폰"                                     "$(psub "$A_GRAND"  grand)" true
+expect "다른집 관리자 폰"                              "$(psub "$B_ADMIN"  other)" true
+expect "차단된 친척은 못 켠다"                         "$(psub "$A_BLOCKED" blocked)" false
+expect "http 주소는 안 된다"                           "$(askq "$A_GRAND" "select public.push_subscribe('http://x/y', '$KEY_P', '$KEY_A')" authenticated commit)" ERR:23514
+expect "구독 표를 직접 읽을 수 없다"                   "$(askq "$A_ADMIN" "select count(*) from public.push_subs")" ERR:42501
+expect "내 기기 설정 보기"                             "$(askq "$A_FAMILY" "select public.push_mine('$EP/family') ->> 'comment'")" false
+expect "남의 기기 설정은 안 보인다"                    "$(askq "$A_GRAND" "select coalesce(public.push_mine('$EP/family')::text, 'null')")" null
+newm() { # newm <id> <올린 사람> <vis> <type>
+  run -At -d "$DB" -c "insert into public.media (id, storage_path, type, vis, uploaded_by, family_id) values ('$1', '$FA/2026/12/$1_o.jpg', '${4:-image}', '$3', '$2', '$FA')" >/dev/null
+}
+claim() { askq "$1" "with c as (select public.push_claim('$2', '$3', ${4:-1}) j) select coalesce(j ->> 'skip', jsonb_array_length(j -> 'targets')::text) from c" authenticated commit; }
+claimj() { askq "$1" "select public.push_claim('$2', '$3', ${4:-1}) ->> '$5'" authenticated commit; }
+M1=c1000000-0000-0000-0000-000000000001; M2=c1000000-0000-0000-0000-000000000002
+M3=c1000000-0000-0000-0000-000000000003; M4=c1000000-0000-0000-0000-000000000004
+newm $M1 "$A_PARENT" public; newm $M2 "$A_PARENT" public; newm $M3 "$A_ADMIN" parents; newm $M4 "$A_GRAND" pending
+expect "엄마가 공개 사진 3장 → 문구"                   "$(claimj "$A_PARENT" media $M1 3 body)" "$(run -At -d "$DB" -c "select display_name from public.profiles where id = '$A_PARENT'")님이 사진 3장을 올렸어요"
+expect "같은 사진은 두 번 안 알린다"                   "$(claim "$A_PARENT" media $M1)" dup
+expect "2분 안에 또 올리면 알림 하나로 (cooldown)"     "$(claim "$A_PARENT" media $M2)" cooldown
+run -At -d "$DB" -c "update public.push_log set at = now() - interval '5 minutes'" >/dev/null
+expect "공개 사진 → 아빠·친척·할머니 3명 (나·다른집 빼고)" "$(claim "$A_PARENT" media $M2)" 3
+expect "남이 올린 사진으로는 못 알린다"                "$(claim "$A_ADMIN" media $M1)" not_found
+expect "부모만 사진 → 엄마 1명"                        "$(claim "$A_ADMIN" media $M3)" 1
+expect "승인 대기 사진 → 관리자(아빠) 1명"             "$(claim "$A_GRAND" media $M4)" 1
+expect "승인 대기 문구"                                "$(run -At -d "$DB" -c "delete from public.push_log where ref = '$M4'" >/dev/null; claimj "$A_GRAND" media $M4 1 title)" "⏳ 승인할 사진이 있어요"
+run -At -d "$DB" -c "update public.media set uploaded_at = now() - interval '2 hours' where id = '$M2'; delete from public.push_log where ref = '$M2'" >/dev/null
+expect "30분 지난 사진은 안 알린다"                    "$(claim "$A_PARENT" media $M2)" not_found
+CM=$(run -At -d "$DB" -c "insert into public.media_comments (media_id, family_id, user_id, author_name, body) values ('$M1', '$FA', '$A_GRAND', '할머니', '예쁘다') returning id")
+expect "할머니 댓글 → 아빠·엄마 (친척은 댓글 알림 끔)" "$(claim "$A_GRAND" comment "$CM")" 2
+LP=$(run -At -d "$DB" -c "insert into public.records (type, family_id, created_by, data) values ('letter', '$FA', '$A_GRAND', jsonb_build_object('vis', 'private')) returning id")
+LO=$(run -At -d "$DB" -c "insert into public.records (type, family_id, created_by, data) values ('letter', '$FA', '$A_FAMILY', jsonb_build_object('vis', 'public')) returning id")
+expect "나만보기 편지 → 관리자만"                      "$(claim "$A_GRAND" letter "$LP")" 1
+expect "공개 편지 → 아빠·엄마·할머니"                  "$(claim "$A_FAMILY" letter "$LO")" 3
+expect "편지가 아닌 기록으로는 못 알린다"              "$(claim "$A_ADMIN" letter "$REC")" not_found
+expect "모르는 종류"                                   "$(claim "$A_ADMIN" hack "$M1")" kind
+expect "다른집은 우리 사진으로 못 알린다"              "$(claim "$B_ADMIN" media $M3)" not_found
+expect "시험 알림은 내 기기로만"                       "$(askq "$A_ADMIN" "select jsonb_array_length(public.push_self())")" 1
+expect "다른집은 우리 구독을 못 지운다"                "$(askq "$B_ADMIN" "select public.push_gone('$EP/grand'); select count(*) from public.push_subs" authenticated commit)" ERR:42501
+expect "할머니 구독 그대로"                            "$(askq "$A_GRAND" "select coalesce(public.push_mine('$EP/grand')::text, 'null')")" "{}"
+expect "없는 구독은 같은 가족이 지운다"                "$(askq "$A_ADMIN" "select public.push_gone('$EP/grand'); select coalesce(public.push_mine('$EP/grand')::text, 'null')" authenticated commit)" null
+expect "알림 끄기"                                     "$(askq "$A_FAMILY" "select public.push_unsubscribe('$EP/family'); select coalesce(public.push_mine('$EP/family')::text, 'null')" authenticated commit)" null
+expect "로그인 전(anon)은 못 부른다"                   "$(askq "" "select public.push_claim('media', '$M1', 1)" anon)" ERR:42501
+
 echo "▶ 006 · 🍼 또또 답장 하루 5번 (아이디당)"
 take() { askq "$1" "select public.toto_reply_take()" authenticated commit; }
 expect "처음엔 5번 남음"                              "$(askq "$A_FAMILY" "select public.toto_reply_left()")" 5

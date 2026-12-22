@@ -16,7 +16,7 @@ async function boot(page: Page, seed: Seed = {}) {
   await expect(page.getByText("사랑하는 또또에게")).toBeVisible();
 }
 const invokes = (page: Page) => page.evaluate(() =>
-  (window as any).__E2E.calls.filter((c: any) => c.op === "invoke").map((c: any) => ({ fn: c.fn, ...c.args })));
+  (window as any).__E2E.calls.filter((c: any) => c.op === "invoke" && c.fn === "toto-reply").map((c: any) => ({ fn: c.fn, ...c.args })));
 const dialog = (page: Page) => page.getByRole("dialog");
 
 async function writeLetter(page: Page, body: string) {

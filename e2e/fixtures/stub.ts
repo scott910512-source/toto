@@ -62,6 +62,8 @@ export type Seed = {
   comments?: boolean;
   /** 006 13장 전송량 추정 — { bytes, cycle_start }. false 면 함수가 없다. 기본 0 바이트, 이번 달 20일 */
   egress?: { bytes: number; cycle_start?: string } | false;
+  /** 📣 toto-push 함수 — "ok" 면 키를 주고 보낸 척, "nokey" 면 비밀값 없음, 기본 "none"(함수 없음) */
+  push?: "ok" | "nokey" | "none";
   /** 미리 있는 댓글 */
   mediaComments?: Array<Record<string, unknown>>;
   /** 로그인한 사람의 접속 날짜(login_days)·마지막 접속 */
@@ -83,7 +85,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], loginDays: [], lastLogin: "", egress: { bytes: 0 },
+    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], loginDays: [], lastLogin: "", egress: { bytes: 0 }, push: "none",
     ...seed,
   };
 
@@ -342,6 +344,15 @@ export function stubScript(seed: Seed = {}): string {
         var cs = eg.cycle_start || (function () { var d = new Date(Date.now() + 9 * 3600000); var y = d.getUTCFullYear(), m = d.getUTCMonth(); if (d.getUTCDate() < 20) { m -= 1; if (m < 0) { m = 11; y -= 1; } } return y + "-" + String(m + 1).padStart(2, "0") + "-20"; })();
         return Promise.resolve({ data: { cycle_start: cs, bytes: DB.egress, limit: 5368709120 }, error: null });
       }
+      /* 006 14장 — 알림 구독 (기기 하나) */
+      if (fn.indexOf("push_") === 0) {
+        if (!SEED.albumReady) return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn } });
+        DB.pushSubs = DB.pushSubs || {};
+        if (fn === "push_subscribe") { DB.pushSubs[args.p_endpoint] = args.p_prefs || {}; window.__E2E.pushSubs = DB.pushSubs; return Promise.resolve({ data: true, error: null }); }
+        if (fn === "push_unsubscribe") { delete DB.pushSubs[args.p_endpoint]; return Promise.resolve({ data: null, error: null }); }
+        if (fn === "push_mine") return Promise.resolve({ data: DB.pushSubs[args.p_endpoint] || null, error: null });
+        return Promise.resolve({ data: null, error: null });
+      }
       if (fn === "toto_reply_left") {
         if (!SEED.albumReady || SEED.albumVersion < 7 || SEED.replyLimit === false) {
           return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public.toto_reply_left without parameters in the schema cache" } });
@@ -381,6 +392,13 @@ export function stubScript(seed: Seed = {}): string {
     functions: { invoke: function (name, opt) {
       var body = (opt && opt.body) || {};
       window.__E2E.calls.push({ op: "invoke", fn: name, args: body });
+      if (name === "toto-push") {
+        if (SEED.push === "nokey") return Promise.resolve({ data: null, error: { message: "Edge Function returned a non-2xx status code",
+          context: { json: function () { return Promise.resolve({ error: "no_key", message: "VAPID 비밀값이 없어요" }); } } } });
+        if (SEED.push !== "ok") return Promise.resolve({ data: null, error: { message: "Failed to send a request to the Edge Function" } });
+        if (body.op === "key") return Promise.resolve({ data: { key: "BPx8Ck0Hfb0yzlXEd-0aWTH1kjOFYP9bFUSzAhJOnFJ4oB3Zuo8YRS1G9Pq14l0hDRXm5n0sGjJ3hpQqNd8dGM8" }, error: null });
+        return Promise.resolve({ data: { sent: 1, failed: 0, gone: 0, total: 1 }, error: null });
+      }
       var fb = (DB.families[0] && DB.families[0].baby) || {};
       if (SEED.totoReply === "off" || (fb.autoReply === false && !body.force)) return Promise.resolve({ data: { skipped: "off" }, error: null });
       if (SEED.totoReply === "limit") return Promise.resolve({ data: null, error: { message: "Edge Function returned a non-2xx status code",

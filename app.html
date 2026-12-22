@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=82"></script>
+  <script src="vendor/toto-core.js?v=83"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=82"></script>
+  <script src="vendor/toto-sql.js?v=83"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=82" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=83" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -520,7 +520,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v82";
+  const APP_VERSION = "v83";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -577,6 +577,8 @@
       if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", (ev) => {
         const d = ev.data;
         if (d && d.type === "toto-egress") add(Number(d.bytes) || 0);
+        // 📣 알림을 눌렀는데 창을 옮기지 못했을 때 — 서비스워커가 갈 곳을 알려 준다
+        if (d && d.type === "toto-nav" && typeof d.hash === "string" && d.hash.startsWith("#/")) location.hash = d.hash;
       });
       try {
         new PerformanceObserver((list) => {
@@ -4582,17 +4584,20 @@
       if (locked.current) return;
       locked.current = true; setBusy(true);
       let ok = 0, fail = 0, fellBack = null;
+      const doneIds = [];
       await runPool(todo, 3, async (it) => {
         patch(it.id, { status: "up", pct: 5, failMsg: null });
         try {
           const fb = await uploadOne(it);
           if (fb) fellBack = fb;
-          patch(it.id, { status: "done", pct: 100 }); ok++;
+          patch(it.id, { status: "done", pct: 100 }); ok++; doneIds.push(it.id);
         } catch (e) {
           patch(it.id, { status: "fail", failMsg: errMsg(e) }); fail++;
         }
       });
       locked.current = false; setBusy(false);
+      // 📣 가족에게 알림 — 이번에 올라간 것 중 첫 장으로 한 번만 (받을 사람·문구는 DB 가 정한다)
+      if (doneIds.length) notifyPush("media", doneIds[0], doneIds.length);
       if (fellBack) toast(`데스크탑에 못 올려 Supabase 에 원본을 저장했어요 (${fellBack})`, "error");
       if (!fail) { toast(`${ok}개 올렸어요!` + (asViewer ? " 관리자가 승인하면 가족에게 보여요." : "") + (skipped ? ` (같은 사진 ${skipped}장은 건너뜀)` : ""), "success"); onClose(); }
       else toast(`${ok}개 저장 · ${fail}개 실패 — 실패한 것만 다시 올릴 수 있어요`, "error", { ms: 6000 });
@@ -5876,8 +5881,9 @@
       if (body.length > 500) { toast("댓글은 500자까지 쓸 수 있어요.", "error"); return; }
       setBusy(true);
       try {
-        const { error } = await sb.from("media_comments").insert({ media_id: mediaId, body }).select("id").single();
+        const { data: made, error } = await sb.from("media_comments").insert({ media_id: mediaId, body }).select("id").single();
         if (error) throw error;
+        if (made && made.id) notifyPush("comment", made.id);
         setText("");
         await load(mediaId);
       } catch (e) { toast(errMsg(e), "error"); } finally { setBusy(false); }
@@ -6559,6 +6565,7 @@
           toast("편지를 수정했어요.", "success");
         } else {
           const ref = await addRecord("letter", { title, body, image: image || null, vis, at: TS() }, user, profile);
+          if (ref && ref.id) notifyPush("letter", ref.id);   // 📣 가족에게 (나만보기면 관리자에게만)
           // 🍼 또또 자동 답장 — 기다리지 않는다. 함수가 없거나 실패해도 편지는 이미 저장됐다
           if (ref && ref.id && !(baby && baby.autoReply === false)) {
             askTotoReply(ref.id, false)
@@ -6933,7 +6940,7 @@
         }
       };
       (async () => {
-        const [s004, s005, s006a, s006b, s006c, s006d, s006e] = await Promise.all([
+        const [s004, s005, s006a, s006b, s006c, s006d, s006e, s006f] = await Promise.all([
           probe("invite_code_exists", { p_code: "" }),
           probe("can_read_media_path", { p: "" }),
           // 006 에 나중에 더한 함수들로 묻는다 — 예전 006 만 적용했으면 다시 실행하라고 보인다
@@ -6941,6 +6948,7 @@
           probe("toto_reply_left", undefined),     // 10장 또또 답장 하루 5번
           probe("media_view_stats", { p_media: null }), // 11장 사진 조회수
           probe("usage_info", undefined),          // 13장 전송량 추정
+          probe("push_self", undefined),           // 14장 새 소식 알림
           (async () => {                            // 12장 사진 댓글 (표)
             try {
               const { error } = await sb.from("media_comments").select("id").limit(1);
@@ -6949,7 +6957,7 @@
             } catch (e) { return "unknown"; }
           })(),
         ]);
-        const parts = [s006a, s006b, s006c, s006d, s006e];
+        const parts = [s006a, s006b, s006c, s006d, s006e, s006f];
         const s006 = parts.every((v) => v === true) ? true : parts.some((v) => v === false) ? false : "unknown";
         // 006 이 막 적용됐으면 앱 전체가 새 기능을 쓰도록 다시 묻는다
         if (s006 === true) albumFeat.probe(true);
@@ -7088,8 +7096,8 @@
           <h4 className="text-sm font-bold text-slate-700 dark:text-slate-200">📸 {albumPack ? albumPack.label : "006 앨범"}</h4>
           <p className="dbfix-006-status text-[12px] leading-relaxed text-slate-500 dark:text-slate-300" role="status">
             {applied.s006 === null ? "006 앨범: 적용됐는지 확인하는 중…"
-              : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정을 쓸 수 있어요."
-              : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정이 켜져요."
+              : applied.s006 === true ? "✅ 006 앨범이 적용돼 있어요 · 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정 · 🔔 새 소식 알림을 쓸 수 있어요."
+              : applied.s006 === false ? "006 앨범: 아직 DB 에 없거나 예전 판이에요. 붙여넣으면(다시 실행해도 안전) 영상 · 👪 부모만 공개 · 태그 · 초대 만료 · ⏳ 관람자 사진 승인 · 🍼 또또 답장(하루 5번) · 👀 사진 조회수 · 💬 사진 댓글 · 📊 전송량 추정 · 🔔 새 소식 알림이 켜져요."
               : "006 앨범: 적용됐는지 확인하지 못했어요 (연결 문제일 수 있어요)."}
           </p>
           {albumPack && applied.s006 !== true && (
@@ -7284,6 +7292,214 @@
   };
 
   /* 📦 저장 용량 카드 — 더보기 '저장 공간' 과 사진 탭 버튼이 같이 쓴다 */
+  /* ========================================================================
+     📣 새 소식 알림 (웹 푸시) — 006 14장 + Edge Function "toto-push"
+     · 기기마다 켠다 (홈 화면에 설치한 앱 · 아이폰은 iOS 16.4+ 에서 홈 화면 앱만)
+     · 받을 사람은 DB 가 정한다. 앱은 "새 글을 올렸다"고 함수에 알리기만 한다.
+     ======================================================================== */
+  const PUSH_KINDS = [
+    { k: "media", l: "📸 새 사진·영상" },
+    { k: "comment", l: "💬 사진 댓글" },
+    { k: "letter", l: "💌 새 편지" },
+  ];
+  const pushSupported = () => typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const b64uToBytes = (s) => {
+    const t = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+    const bin = atob(t + "===".slice((t.length + 3) % 4));
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  };
+  const bytesToB64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  // 함수 오류를 사람 말로
+  const pushErr = async (error, data) => {
+    let j = data || null;
+    try { if (!j && error && error.context && typeof error.context.json === "function") j = await error.context.json(); } catch (e) {}
+    const code = j && j.error;
+    if (code === "no_key") return { code, msg: "관리자가 아직 알림 키를 넣지 않았어요." };
+    if (code === "no_sql") return { code, msg: "006 SQL(14장 알림)을 다시 적용해 주세요." };
+    if (/not found|404|Failed to send/i.test(String((error && error.message) || ""))) return { code: "no_fn", msg: "알림 함수(toto-push)가 아직 없어요. docs/또또-알림.md 를 보고 올려 주세요." };
+    return { code: code || "err", msg: (j && (j.message || j.error)) || (error && error.message) || "알림 요청이 실패했어요" };
+  };
+  // 새 글을 올린 뒤 부른다 — 실패해도 조용히 (함수가 없으면 이번 세션은 더 부르지 않는다)
+  let pushOff = false;
+  const notifyPush = (kind, ref, n = 1) => {
+    if (pushOff || !sb || !ref) return;
+    sb.functions.invoke("toto-push", { body: { op: "send", kind, ref: String(ref), n } })
+      .then(async ({ error, data }) => {
+        if (!error) return;
+        const e = await pushErr(error, data);
+        if (e.code === "no_fn" || e.code === "no_key" || e.code === "no_sql") pushOff = true;
+      }, () => {});
+  };
+  // 이 기기의 서비스워커 (테스트·막힌 환경에선 4초 안에 안 오면 null)
+  const swReg = () => Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 4000))]);
+
+  const usePushState = () => {
+    const [st, setSt] = useState({ loading: true });   // {supported, perm, on, prefs, endpoint}
+    const [tick, setTick] = useState(0);
+    useEffect(() => {
+      let alive = true;
+      (async () => {
+        if (!pushSupported()) { alive && setSt({ supported: false }); return; }
+        const reg = await swReg();
+        if (!reg || !reg.pushManager) { alive && setSt({ supported: false, noSw: true }); return; }
+        const sub = await reg.pushManager.getSubscription().catch(() => null);
+        let prefs = null;
+        if (sub && sb) {
+          const { data, error } = await sb.rpc("push_mine", { p_endpoint: sub.endpoint });
+          prefs = error ? null : data;
+        }
+        if (alive) setSt({ supported: true, perm: Notification.permission, on: !!(sub && prefs), prefs: prefs || {}, endpoint: sub && sub.endpoint });
+      })().catch(() => alive && setSt({ supported: false }));
+      return () => { alive = false; };
+    }, [tick]);
+    return [st, () => setTick((t) => t + 1)];
+  };
+
+  const turnPushOn = async (prefs = {}) => {
+    const perm = await Notification.requestPermission();   // 누른 직후에 먼저 묻는다 (아이폰)
+    if (perm !== "granted") throw new Error(perm === "denied" ? "알림이 차단돼 있어요. 휴대폰 설정 → 알림에서 또또를 허용해 주세요." : "알림을 허용해야 받을 수 있어요.");
+    const { data, error } = await sb.functions.invoke("toto-push", { body: { op: "key" } });
+    if (error || !data || !data.key) throw new Error((await pushErr(error, data)).msg);
+    const reg = await swReg();
+    if (!reg) throw new Error("앱을 홈 화면에 설치한 뒤 거기서 열어 주세요.");
+    let sub = await reg.pushManager.getSubscription();
+    const want = data.key;
+    if (sub && sub.options && sub.options.applicationServerKey && bytesToB64u(sub.options.applicationServerKey) !== want) {
+      await sub.unsubscribe().catch(() => {});
+      sub = null;
+    }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(want) });
+    const j = sub.toJSON();
+    const r = await sb.rpc("push_subscribe", { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_prefs: prefs });
+    if (r.error) throw new Error(/PGRST202|Could not find/.test(r.error.message || "") ? "006 SQL(14장 알림)을 다시 적용해 주세요." : errMsg(r.error));
+    if (r.data !== true) throw new Error("승인된 가족만 알림을 받을 수 있어요.");
+  };
+
+  // 🔑 관리자: VAPID 키 만들기 — 브라우저에서 만들고 화면에만 보여 준다 (어디에도 저장하지 않는다)
+  const VapidMaker = () => {
+    const toast = useToast();
+    const [keys, setKeys] = useState(null);
+    const make = async () => {
+      const k = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+      const pub = bytesToB64u(await crypto.subtle.exportKey("raw", k.publicKey));
+      const jwk = await crypto.subtle.exportKey("jwk", k.privateKey);
+      setKeys({ pub, priv: jwk.d });
+    };
+    const copy = (t) => navigator.clipboard.writeText(t).then(() => toast("복사했어요", "success"), () => toast("복사가 안 돼요. 길게 눌러 복사해 주세요.", "error"));
+    if (!keys) return <Btn variant="ghost" className="w-full text-sm" onClick={make}>🔑 알림 키 만들기 (처음 한 번)</Btn>;
+    return (
+      <div className="vapid-keys space-y-2 bg-amber-50 dark:bg-slate-900 rounded-xl p-3">
+        <p className="text-[12px] text-amber-700 dark:text-amber-300">Supabase → Edge Functions → Secrets 에 아래 두 줄을 넣어 주세요. 비밀 키는 이 화면에만 보이고 어디에도 저장되지 않아요. 단톡방 등에 올리지 마세요.</p>
+        {[["VAPID_PUBLIC_KEY", keys.pub], ["VAPID_PRIVATE_KEY", keys.priv]].map(([n, v]) => (
+          <div key={n} className="space-y-1">
+            <p className="text-[12px] font-bold text-slate-600 dark:text-slate-300">{n}</p>
+            <div className="flex gap-2 items-center">
+              <code className="flex-1 min-w-0 text-[12px] break-all bg-white dark:bg-slate-800 rounded-lg p-2 select-all">{v}</code>
+              <Btn variant="ghost" className="text-sm shrink-0" onClick={() => copy(v)} aria-label={`${n} 복사`}>복사</Btn>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  const PushCard = () => {
+    const toast = useToast();
+    const { isAdmin } = useAuth();
+    const [st, refresh] = usePushState();
+    const [busy, setBusy] = useState(false);
+    const [lastErr, setLastErr] = useState(null);
+    const run = async (fn) => {
+      setBusy(true); setLastErr(null);
+      try { await fn(); } catch (e) { const m = (e && e.message) || "실패했어요"; setLastErr(m); toast(m, "error"); }
+      setBusy(false); refresh();
+    };
+    const on = () => run(async () => { await turnPushOn({}); toast("이 기기로 알림이 와요 🔔", "success"); });
+    const off = () => run(async () => {
+      if (st.endpoint) await sb.rpc("push_unsubscribe", { p_endpoint: st.endpoint });
+      const reg = await swReg();
+      const sub = reg && await reg.pushManager.getSubscription();
+      if (sub) await sub.unsubscribe().catch(() => {});
+      toast("이 기기 알림을 껐어요", "info");
+    });
+    const setPref = (k, v) => run(async () => { await turnPushOn({ ...(st.prefs || {}), [k]: v }); });
+    const test = () => run(async () => {
+      const { data, error } = await sb.functions.invoke("toto-push", { body: { op: "test" } });
+      if (error) throw new Error((await pushErr(error, data)).msg);
+      toast(data && data.sent ? "시험 알림을 보냈어요. 곧 와요!" : "보낼 기기가 없어요. 알림을 다시 켜 주세요.", data && data.sent ? "success" : "error");
+    });
+    return (
+      <Card className="push-card p-4 space-y-3">
+        <div>
+          <h3 className="text-base font-bold text-slate-800 dark:text-white">🔔 새 소식 알림</h3>
+          <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">새 사진·댓글·편지가 올라오면 이 기기로 알려 드려요. 기기마다 따로 켜요.</p>
+        </div>
+        {st.loading ? <Spinner /> : !st.supported ? (
+          <p className="text-sm text-slate-500">{st.noSw ? "앱을 홈 화면에 설치한 뒤, 홈 화면의 또또 아이콘으로 열어서 켜 주세요." : "이 브라우저는 알림을 지원하지 않아요. 아이폰은 iOS 16.4 이상에서 홈 화면에 추가한 앱으로 열어 주세요."}</p>
+        ) : st.on ? (
+          <>
+            <p className="push-status text-sm font-bold text-teal-600 dark:text-teal-400">✅ 이 기기로 알림이 와요</p>
+            <div className="space-y-1">
+              {PUSH_KINDS.map(({ k, l }) => {
+                const checked = (st.prefs || {})[k] !== false;
+                return (
+                  <label key={k} className="flex items-center gap-3 min-h-[44px] text-sm text-slate-700 dark:text-slate-200">
+                    <input type="checkbox" className="w-5 h-5 accent-teal-600" checked={checked} disabled={busy} onChange={(e) => setPref(k, e.target.checked)} />
+                    {l}
+                  </label>
+                );
+              })}
+            </div>
+            <div className="flex gap-2">
+              <Btn variant="ghost" className="flex-1 text-sm" onClick={test} disabled={busy}>🔔 시험 알림</Btn>
+              <Btn variant="ghost" className="flex-1 text-sm" onClick={off} disabled={busy}>끄기</Btn>
+            </div>
+          </>
+        ) : (
+          <>
+            {st.perm === "denied" && <p className="text-[12px] text-rose-500">알림이 차단돼 있어요. 휴대폰 설정 → 알림 → 또또에서 허용한 뒤 다시 눌러 주세요.</p>}
+            <Btn className="w-full" onClick={on} disabled={busy}>{busy ? "켜는 중…" : "🔔 이 기기로 알림 받기"}</Btn>
+          </>
+        )}
+        {lastErr && <p className="push-error text-[12px] text-rose-500">{lastErr}</p>}
+        {isAdmin && (lastErr || "").includes("알림 키") && <VapidMaker />}
+        {isAdmin && !(lastErr || "").includes("알림 키") && (
+          <details className="text-[12px] text-slate-500">
+            <summary className="cursor-pointer min-h-[32px]">관리자: 알림 설정 방법</summary>
+            <p className="mt-1">① 아래에서 키를 만들어 Supabase 비밀값에 넣고 ② toto-push 함수를 올리고 ③ 006 SQL 을 다시 적용하면 돼요. 자세한 건 docs/또또-알림.md.</p>
+            <div className="mt-2"><VapidMaker /></div>
+          </details>
+        )}
+      </Card>
+    );
+  };
+
+  // 처음 한 번 권하는 띠 — 알림을 아직 안 켠 기기에서, '나중에' 누르면 2주 동안 안 보인다
+  const PushPrompt = () => {
+    const { user } = useAuth();
+    const key = "toto-push-later";
+    const [later, setLater] = useState(() => { try { return Number(localStorage.getItem(key) || 0) > Date.now(); } catch (e) { return false; } });
+    const [st, refresh] = usePushState();
+    const toast = useToast();
+    const [busy, setBusy] = useState(false);
+    if (!user || later || st.loading || !st.supported || st.on || st.perm === "denied") return null;
+    const dismiss = () => { try { localStorage.setItem(key, String(Date.now() + 14 * 86400000)); } catch (e) {} setLater(true); };
+    const on = async () => {
+      setBusy(true);
+      try { await turnPushOn({}); toast("이 기기로 알림이 와요 🔔", "success"); }
+      catch (e) { toast((e && e.message) || "실패했어요", "error"); dismiss(); }
+      setBusy(false); refresh();
+    };
+    return (
+      <div className="push-prompt mx-4 mt-3 flex items-center gap-2 bg-teal-50 dark:bg-slate-800 rounded-2xl p-3">
+        <span className="text-xl" aria-hidden="true">🔔</span>
+        <p className="flex-1 min-w-0 text-sm text-slate-700 dark:text-slate-200">새 사진·편지가 오면 알려 드릴까요?</p>
+        <Btn className="text-sm shrink-0" onClick={on} disabled={busy}>켜기</Btn>
+        <button onClick={dismiss} className="text-sm text-slate-400 min-h-[44px] px-2 shrink-0">나중에</button>
+      </div>
+    );
+  };
+
   /* 📊 전송량 — 로그인하면 세기 시작 */
   const EgressStarter = () => {
     const { user } = useAuth();
@@ -8135,6 +8351,7 @@
     { id: "medals",   icon: "🏅", label: "메달",        desc: "접속·편지 기록" },
     { id: "family",   icon: "👥", label: "가족 관리",   desc: "승인 · 권한 · 초대", adminOnly: true },
     { id: "baby",     icon: "👶", label: "아기 정보",   desc: "이름 · 출산예정일" },
+    { id: "push",     icon: "🔔", label: "알림",        desc: "새 사진·댓글·편지 알림" },
     { id: "widget",   icon: "📱", label: "D-day 위젯",  desc: "홈화면에 띄우기" },
     { id: "backup",   icon: "💾", label: "데이터 백업", desc: "내보내기 · 가져오기", adminOnly: true },
     { id: "storage",  icon: "📦", label: "저장 공간",   desc: "용량 · 데스크탑 하드에 원본", adminOnly: true },
@@ -8211,6 +8428,7 @@
         <Header dark={dark} setDark={setDark} />
         <MedalWatcher />
         <EgressStarter />
+        <PushPrompt />
         <DbHealthBanner />
         <main className="app-main">
           <div className="px-4 pt-3">
@@ -8220,7 +8438,7 @@
           {tab === "gallery" && <Gallery canUpload={pendingReady} openUpload={() => setUpOpen(true)} />}
           {pendingReady && <UploadModal open={upOpen} onClose={() => setUpOpen(false)} asViewer />}
           {tab === "letters" && <Letters />}
-          {tab === "medals" && <div className="p-4 pb-safe"><MyMedals /></div>}
+          {tab === "medals" && <div className="p-4 pb-safe space-y-4"><MyMedals /><PushCard /></div>}
         </main>
         <nav className="shrink-0 bg-white/95 dark:bg-slate-800/95 backdrop-blur border-t border-slate-100 dark:border-slate-700 nav-safe" aria-label="주요 메뉴">
           <div className="max-w-[430px] mx-auto flex">
@@ -8865,6 +9083,7 @@ Script.complete();
         </div>
         {section === "saved" && <Saved />}
         {section === "medals" && <div className="p-4"><MyMedals /></div>}
+        {section === "push" && <div className="p-4"><PushCard /></div>}
         {(section === "family" || section === "baby" || section === "widget"
           || section === "backup" || section === "dbfix" || section === "settings" || section === "storage") && (
           <Settings focus={section} dark={dark} setDark={setDark} />
@@ -8923,6 +9142,7 @@ Script.complete();
         <Header dark={dark} setDark={setDark} />
         <MedalWatcher />
         <EgressStarter />
+        <PushPrompt />
         <InstallBanner />
         <DbHealthBanner />
         <DeskTrustPrompt />
@@ -9047,7 +9267,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=82"></script>
+  <script src="vendor/app-compiled.js?v=83"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

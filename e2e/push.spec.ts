@@ -1,0 +1,126 @@
+import { test, expect, type Page } from "@playwright/test";
+import { stubScript, type Seed } from "./fixtures/stub";
+import { serveVendorLocally } from "./fixtures/offline";
+
+/* 📣 새 소식 알림 — 기기에서 켜기 · 종류 고르기 · 끄기 · 새 글을 올리면 함수 부르기
+   Playwright 는 서비스워커를 막으므로 푸시 구독은 가짜로 흉내 낸다. */
+
+const fakePush = () => {
+  let sub: null | { endpoint: string; options: { applicationServerKey: ArrayBuffer }; toJSON: () => unknown; unsubscribe: () => Promise<boolean> } = null;
+  const pm = {
+    getSubscription: () => Promise.resolve(sub),
+    subscribe: (o: { applicationServerKey: Uint8Array }) => {
+      const key = o.applicationServerKey;
+      sub = {
+        endpoint: "https://push.example/e2e-device",
+        options: { applicationServerKey: key.buffer.slice(key.byteOffset, key.byteOffset + key.byteLength) as ArrayBuffer },
+        toJSON: () => ({ endpoint: "https://push.example/e2e-device", keys: { p256dh: "BKey".padEnd(87, "x"), auth: "authauthauthauthauth12" } }),
+        unsubscribe: () => { sub = null; return Promise.resolve(true); },
+      };
+      (window as unknown as { __subscribed: number }).__subscribed = ((window as unknown as { __subscribed?: number }).__subscribed || 0) + 1;
+      return Promise.resolve(sub);
+    },
+  };
+  Object.defineProperty(ServiceWorkerContainer.prototype, "ready", { get: () => Promise.resolve({ pushManager: pm }) });
+  let perm = "default";
+  Object.defineProperty(Notification, "permission", { get: () => perm });
+  Notification.requestPermission = () => { perm = "granted"; return Promise.resolve("granted" as NotificationPermission); };
+};
+
+async function boot(page: Page, seed: Seed, hash = "#/") {
+  await page.addInitScript(fakePush);
+  await serveVendorLocally(page);
+  await page.route("**/supabase-config.js", (r) =>
+    r.fulfill({ contentType: "application/javascript", body: stubScript({ albumReady: true, photos: 3, privatePhotos: 0, birthDate: "2026-12-08", ...seed }) }));
+  await page.goto("/app.html" + hash, { waitUntil: "load" });
+  await expect(page.locator("nav")).toBeVisible({ timeout: 20_000 });
+}
+const invokes = (page: Page) => page.evaluate(() =>
+  (window as unknown as { __E2E: { calls: Array<{ op: string; fn?: string; args?: Record<string, unknown> }> } }).__E2E.calls
+    .filter((c) => c.op === "invoke" && c.fn === "toto-push").map((c) => c.args));
+
+test("1) 더보기 → 알림에서 켜고 · 종류를 끄고 · 시험 알림 · 끄기", async ({ page }) => {
+  await boot(page, { push: "ok" }, "#/more/push");
+  const card = page.locator(".push-card");
+  await card.getByRole("button", { name: "🔔 이 기기로 알림 받기" }).click();
+  await expect(card.locator(".push-status")).toHaveText("✅ 이 기기로 알림이 와요");
+  expect(await page.evaluate(() => (window as unknown as { __subscribed: number }).__subscribed)).toBe(1);
+  await card.getByLabel("💬 사진 댓글").uncheck();
+  await expect(card.getByLabel("💬 사진 댓글")).not.toBeChecked();
+  const subs = await page.evaluate(() => (window as unknown as { __E2E: { pushSubs: Record<string, unknown> } }).__E2E.pushSubs);
+  expect(subs["https://push.example/e2e-device"]).toEqual({ comment: false });
+  await card.getByRole("button", { name: "🔔 시험 알림" }).click();
+  await expect(page.getByText("시험 알림을 보냈어요")).toBeVisible();
+  await card.getByRole("button", { name: "끄기" }).click();
+  await expect(card.getByRole("button", { name: "🔔 이 기기로 알림 받기" })).toBeVisible();
+});
+
+test("2) 키가 없으면 관리자에게 키 만들기 → 두 줄이 보인다", async ({ page }) => {
+  await boot(page, { push: "nokey" }, "#/more/push");
+  const card = page.locator(".push-card");
+  await card.getByRole("button", { name: "🔔 이 기기로 알림 받기" }).click();
+  await expect(card.locator(".push-error")).toContainText("알림 키를 넣지 않았어요");
+  await card.getByRole("button", { name: "🔑 알림 키 만들기 (처음 한 번)" }).first().click();
+  const keys = card.locator(".vapid-keys");
+  await expect(keys).toContainText("VAPID_PUBLIC_KEY");
+  await expect(keys).toContainText("VAPID_PRIVATE_KEY");
+  const codes = await keys.locator("code").allInnerTexts();
+  expect(codes[0]).toMatch(/^B[\w-]{86}$/);   // 65바이트 공개 키
+  expect(codes[1]).toMatch(/^[\w-]{43}$/);    // 32바이트 비밀 키
+});
+
+test("3) 홈의 권유 띠 — 켜기, 또는 나중에(2주)", async ({ page }) => {
+  await boot(page, { push: "ok" });
+  const bar = page.locator(".push-prompt");
+  await expect(bar).toContainText("새 사진·편지가 오면 알려 드릴까요?");
+  await bar.getByRole("button", { name: "나중에" }).click();
+  await expect(bar).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator("nav")).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(500);
+  await expect(page.locator(".push-prompt")).toHaveCount(0);
+});
+
+test("4) 댓글을 달면 알림 함수를 부른다 (받을 사람은 DB 가 정함)", async ({ page }) => {
+  await boot(page, { push: "ok" }, "#/gallery");
+  await page.locator('button[aria-label$="사진 열기"]').first().click();
+  const box = page.getByLabel("댓글 내용");
+  await box.fill("너무 귀엽다");
+  await box.press("Enter");
+  await expect(page.locator(".comment-item")).toContainText("너무 귀엽다");
+  await expect.poll(() => invokes(page)).toContainEqual(expect.objectContaining({ op: "send", kind: "comment" }));
+});
+
+test("5) 편지를 쓰면 letter 알림", async ({ page }) => {
+  await boot(page, { push: "ok" }, "#/letters");
+  await page.getByRole("button", { name: "+ 편지 쓰기" }).click();
+  await page.getByPlaceholder("사랑하는 우리 아기에게").fill("또또에게");
+  await page.getByPlaceholder(/하고 싶은 이야기/).fill("사랑해");
+  await page.getByRole("dialog").getByRole("button", { name: "편지 남기기" }).click();
+  await expect.poll(() => invokes(page)).toContainEqual(expect.objectContaining({ op: "send", kind: "letter" }));
+});
+
+test("6) 관람자도 메달 탭에서 알림을 켤 수 있다", async ({ page }) => {
+  await boot(page, { push: "ok", role: "family" }, "#/medals");
+  await page.getByRole("button", { name: /메달/ }).last().click();
+  await expect(page.locator(".push-card")).toBeVisible();
+});
+
+test("7) 사진 2장을 올리면 알림은 한 번 (첫 장 id · 2장)", async ({ page }) => {
+  test.slow();
+  const ICON = (await import("node:fs")).readFileSync("icon-192.png");
+  await page.route("**/exifr@*/**", (r) => r.fulfill({ contentType: "application/javascript", body: "window.exifr={parse:async()=>null,gps:async()=>null};" }));
+  await boot(page, { push: "ok" }, "#/gallery");
+  await page.getByRole("button", { name: "사진 업로드" }).click();
+  const dlg = page.getByRole("dialog", { name: "📷 사진 업로드" });
+  await dlg.locator("input[multiple]").setInputFiles([
+    { name: "a.png", mimeType: "image/png", buffer: ICON },
+    { name: "b.png", mimeType: "image/png", buffer: Buffer.concat([ICON, Buffer.from([0])]) },
+  ]);
+  await dlg.getByRole("button", { name: "업로드", exact: true }).click();
+  await expect(dlg).not.toBeVisible({ timeout: 30_000 });
+  await expect.poll(async () => (await invokes(page)).filter((a) => a && a.op === "send")).toHaveLength(1);
+  const sent = (await invokes(page)).find((a) => a && a.op === "send")!;
+  expect(sent).toMatchObject({ kind: "media", n: 2 });
+  expect(String(sent.ref)).toMatch(/^[0-9a-f-]{36}$/);
+});
