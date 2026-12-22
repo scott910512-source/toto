@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v9.3";
+const APP_VERSION = "v9.4";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -3338,7 +3338,10 @@ const BornHome = ({
   }) : /*#__PURE__*/React.createElement("span", {
     className: "absolute inset-0 flex items-center justify-center text-2xl",
     "aria-hidden": "true"
-  }, AL.isVideo(p) ? "🎬" : "🖼️"), AL.isVideo(p) && /*#__PURE__*/React.createElement("span", {
+  }, AL.isVideo(p) ? "🎬" : "🖼️"), /*#__PURE__*/React.createElement(LimitedFrame, {
+    photo: p,
+    className: "rounded-lg"
+  }), AL.isVideo(p) && /*#__PURE__*/React.createElement("span", {
     className: "absolute bottom-1 right-1 text-[12px] bg-black/60 text-white rounded-full px-1.5"
   }, "\u25B6 ", AL.fmtDuration(p.durationSec)), ageTag(baby, p.takenAt || p.createdAt) && /*#__PURE__*/React.createElement("span", {
     className: "absolute top-1 left-1 text-[12px] bg-black/50 text-white rounded-full px-1.5"
@@ -7874,6 +7877,16 @@ const deepLink = {
 };
 deepLink.grab();
 window.addEventListener("hashchange", () => deepLink.grab());
+
+/* 온 가족이 보는 사진이 아니면(🔒 나만보기·👪 부모만·⏳ 승인 대기·🚩 가리기 요청) 빨간 테두리 (v9.4) */
+const isLimited = p => !!p && (isPrivate(p) || p.vis === "parents" || p.vis === "pending");
+const LimitedFrame = ({
+  photo,
+  className = "rounded-xl"
+}) => isLimited(photo) ? /*#__PURE__*/React.createElement("span", {
+  className: `limited-frame absolute inset-0 z-[5] border-[3px] border-red-500 pointer-events-none ${className}`,
+  "aria-hidden": "true"
+}) : null;
 const PhotoCard = ({
   photo,
   saved,
@@ -7919,7 +7932,9 @@ const PhotoCard = ({
   }, "\uD83D\uDCAC ", cs.n, cs.unread && /*#__PURE__*/React.createElement("span", {
     className: "comment-new ml-0.5 bg-rose-500 text-white rounded-full px-1 font-bold leading-tight",
     "aria-hidden": "true"
-  }, "N")), video && photo.durationSec != null && /*#__PURE__*/React.createElement("span", {
+  }, "N")), /*#__PURE__*/React.createElement(LimitedFrame, {
+    photo: photo
+  }), video && photo.durationSec != null && /*#__PURE__*/React.createElement("span", {
     className: "video-len absolute bottom-1 left-1 text-[12px] bg-black/55 text-white rounded-full px-1.5 tabular-nums"
   }, AL.fmtDuration(photo.durationSec))), !picking &&
   /*#__PURE__*/

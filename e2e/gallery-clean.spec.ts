@@ -53,3 +53,23 @@ test("4) 더보기 › 저장한 사진에 실제 사진이 보이고, 누르면
   await page.locator('.photo-card button[aria-label$="사진 열기"]').click();
   await expect(page.getByRole("dialog", { name: "사진 상세" }).locator("img").first()).toBeVisible();
 });
+
+test("5) 온 가족이 못 보는 사진(부모만·나만보기·승인 대기)만 빨간 테두리 — 홈 최근 사진도", async ({ page }) => {
+  await serveVendorLocally(page);
+  await page.route("**/supabase-config.js", (r) =>
+    r.fulfill({ contentType: "application/javascript", body: stubScript({
+      role: "admin", birthDate: "2026-12-08", albumReady: true, photos: 4, privatePhotos: 0,
+      mediaPatch: { m0: { vis: "public" }, m1: { vis: "parents" }, m2: { vis: "private" }, m3: { vis: "pending" } },
+    }) }));
+  await page.goto("/app.html#/gallery", { waitUntil: "load" });
+  await expect(page.locator(".photo-card")).toHaveCount(4, { timeout: 15_000 });
+  await expect(page.locator(".photo-card .limited-frame")).toHaveCount(3);
+  const frame = page.locator(".photo-card .limited-frame").first();
+  expect(await frame.evaluate((el) => { const c = getComputedStyle(el); return [c.borderTopWidth, c.borderTopColor]; })).toEqual(["3px", "rgb(239, 68, 68)"]);
+  await page.screenshot({ path: "test-results/limited-gallery.png" });
+  await page.evaluate(() => { location.hash = "#/dashboard"; });
+  await expect(page.locator(".recent-photos img").first()).toBeVisible();
+  await expect.poll(() => page.locator(".recent-photos .limited-frame").count()).toBeGreaterThan(0);
+  // 온 가족 공개 사진엔 테두리가 없다
+  expect(await page.locator(".recent-photos .limited-frame").count()).toBeLessThan(await page.locator(".recent-photos img").count());
+});
