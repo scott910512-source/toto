@@ -47,6 +47,32 @@ test.describe("날짜별 사진", () => {
     await expect(dlg.getByRole("button", { name: "날짜 도장 찍어 저장" })).toBeVisible();
   });
 
+  test("2-b) 보기 방식: 기본·날짜별·앨범 중 지금 보는 쪽에 체크가 붙는다", async ({ page }) => {
+    await open(page, { role: "admin", birthDate: ymd(daysAgo(3)), photos: 3, privatePhotos: 0 }, "#/gallery");
+    const group = page.getByRole("group", { name: "사진 보기 방식" });
+    const basic = group.getByRole("button", { name: "기본 보기" });
+    const date = group.getByRole("button", { name: "날짜별 보기" });
+    const album = group.getByRole("button", { name: "앨범 보기" });
+    const pressed = async () => [await basic.getAttribute("aria-pressed"), await date.getAttribute("aria-pressed"), await album.getAttribute("aria-pressed")].join(",");
+    // 처음엔 기본
+    expect(await pressed()).toBe("true,false,false");
+    await expect(page.locator(".day-head")).toHaveCount(3);
+    // 날짜별 → 달력
+    await date.click();
+    expect(await pressed()).toBe("false,true,false");
+    await expect(page.getByRole("grid").first()).toBeVisible();
+    // 앨범 → 달력이 사라지고 고르는 줄은 그대로 남는다
+    await album.click();
+    expect(await pressed()).toBe("false,false,true");
+    await expect(page.getByRole("grid")).toHaveCount(0);
+    await expect(page.locator(".day-head")).toHaveCount(0);
+    await expect(group).toBeVisible();
+    // 기본으로 돌아오면 다시 날짜순 목록
+    await basic.click();
+    expect(await pressed()).toBe("true,false,false");
+    await expect(page.locator(".day-head")).toHaveCount(3);
+  });
+
   test("3) 사진 없는 날도 칸이 있고, 누르면 '이날 사진이 없어요'", async ({ page }) => {
     // 사진 1장(오늘)만 → 어제는 비어 있다. 월초 1일에 돌면 어제는 지난달이므로 그날은 건너뜀
     await open(page, { role: "admin", birthDate: ymd(daysAgo(5)), photos: 1, privatePhotos: 0 }, "#/gallery/calendar");

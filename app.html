@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=81"></script>
+  <script src="vendor/toto-core.js?v=82"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=81"></script>
+  <script src="vendor/toto-sql.js?v=82"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=81" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=82" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -520,7 +520,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v81";
+  const APP_VERSION = "v82";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -4906,8 +4906,8 @@
     return (
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <button onClick={onBack} className="text-sm text-teal-600 dark:text-teal-400">← 전체 사진</button>
-          {canEdit && <button onClick={() => setCreating((c) => !c)} className="text-sm text-teal-600 dark:text-teal-400">＋ 새 앨범</button>}
+          {onBack ? <button onClick={onBack} className="text-sm text-teal-600 dark:text-teal-400">← 전체 사진</button> : <span className="text-sm font-bold text-slate-600 dark:text-slate-300">📚 앨범</span>}
+          {canEdit && <button onClick={() => setCreating((c) => !c)} className="text-sm text-teal-600 dark:text-teal-400 min-h-[44px] px-2 -mr-2">＋ 새 앨범</button>}
         </div>
 
         {creating && canEdit && (
@@ -5088,7 +5088,7 @@
     const photos = usePhotos(lim);
     /* 주소로도 연다 — #/gallery/calendar 또는 #/gallery/2026-12-09 (홈 '오늘의 한 장' 에서) */
     const [calView, setCalView] = useState(!!sub);
-    useEffect(() => { if (sub) setCalView(true); }, [sub]);
+    useEffect(() => { if (sub) { setCalView(true); setAlbumView(false); setAlbum(undefined); } }, [sub]);
     const [cat, setCat] = useState("all");
     const [sort, setSort] = useState("recent");
     const [q, setQ] = useState("");
@@ -5132,6 +5132,16 @@
       endHide();
     };
     const hideVis = ready ? "parents" : "private";
+    /* 보기 방식은 셋 중 하나다: 기본(날짜순 목록) · 날짜별(달력) · 앨범(앨범 목록이나 그 안).
+       예전에는 '앨범' 은 다른 화면으로 넘어가고 '날짜별' 은 껐다 켜는 버튼이라
+       지금 무엇을 보고 있는지 한눈에 안 보였다. */
+    const mode = calView ? "date" : (albumView || album !== undefined) ? "album" : "basic";
+    const pickMode = (m) => {
+      if (m !== mode && hideMode) endHide();
+      setCalView(m === "date");
+      setAlbumView(m === "album");
+      setAlbum(undefined);
+    };
     const cardProps = (p, i) => hideMode ? { picked: picked.has(p.id), onOpen: () => togglePick(p.id) } : { onOpen: () => setDetail(i) };
     const sentinel = useRef(null);
     const canMore = photos && photos.length >= lim; // 더 있을 가능성
@@ -5198,10 +5208,27 @@
       {/* 스크린리더가 제목으로 화면을 훑는다. 화면에는 자리를 차지하지 않지만
           어떤 화면인지 읽히도록 둔다 (예전에는 H3 부터 시작해 건너뛰며 읽혔다) */}
         <h1 className="sr-only">사진</h1>
+        {/* 보기 방식 — 체크 표시가 지금 보고 있는 쪽 */}
+        <div className="view-mode grid grid-cols-3 gap-2" role="group" aria-label="사진 보기 방식">
+          {[{ v: "basic", l: "기본", a: "기본 보기" }, { v: "date", l: "날짜별", a: "날짜별 보기" }, { v: "album", l: "앨범", a: "앨범 보기" }].map((o) => {
+            const on = mode === o.v;
+            return (
+              <button key={o.v} onClick={() => pickMode(o.v)} aria-pressed={on} aria-label={o.a}
+                className={`min-h-[44px] rounded-xl text-sm font-medium border flex items-center justify-center gap-2 ${on
+                  ? "bg-teal-50 dark:bg-slate-700 border-teal-500 text-teal-700 dark:text-teal-200"
+                  : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`}>
+                <span aria-hidden="true" className={`view-check inline-flex items-center justify-center w-[18px] h-[18px] rounded border text-[12px] leading-none ${on
+                  ? "bg-teal-500 border-teal-500 text-white"
+                  : "bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-500 text-transparent"}`}>✓</span>
+                {o.l}
+              </button>
+            );
+          })}
+        </div>
+
         {/* 앨범 목록 화면 */}
         {albumView && (
-          <AlbumGrid photos={photos} onBack={() => { setAlbumView(false); setAlbum(undefined); }}
-            onOpen={(a) => { setAlbum(a); setAlbumView(false); }} />
+          <AlbumGrid photos={photos} onOpen={(a) => { setAlbum(a); setAlbumView(false); }} />
         )}
 
         {/* 선택된 앨범 헤더 */}
@@ -5213,7 +5240,7 @@
               </p>
               <p className="text-xs text-slate-400">{list.length}장</p>
             </div>
-            <button onClick={() => setAlbum(undefined)} className="text-xs text-teal-600 dark:text-teal-400 whitespace-nowrap">전체 사진 →</button>
+            <button onClick={() => { setAlbum(undefined); setAlbumView(true); }} className="text-xs text-teal-600 dark:text-teal-400 whitespace-nowrap min-h-[44px] px-2 -mr-2">← 앨범 목록</button>
           </div>
         )}
 
@@ -5233,16 +5260,10 @@
           </button>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => setAlbumView(true)} aria-label="앨범 보기"
-            className="flex-1 min-h-[44px] rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-sm font-medium">📚 앨범</button>
-          <button onClick={() => setCalView((v) => !v)} aria-label="날짜별 보기" aria-pressed={calView}
-            className={`flex-1 min-h-[44px] rounded-xl text-sm font-medium border ${calView
-              ? "bg-teal-500 border-teal-500 text-white"
-              : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`}>📅 날짜별</button>
           <button onClick={() => setFavOnly((v) => !v)} aria-pressed={favOnly} aria-label="즐겨찾기만 보기"
-            className={`shrink-0 w-12 min-h-[44px] rounded-xl text-base border ${favOnly
+            className={`flex-1 min-h-[44px] rounded-xl text-sm font-medium border ${favOnly
               ? "bg-amber-400 border-amber-400 text-white"
-              : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`}>⭐</button>
+              : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`}>⭐ 즐겨찾기</button>
           <button onClick={() => setShowSlide(true)} aria-label="슬라이드쇼 시작"
             className="flex-1 min-h-[44px] rounded-xl bg-violet-400 text-white text-sm font-medium">▶ 슬라이드쇼</button>
         </div>
@@ -9026,7 +9047,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=81"></script>
+  <script src="vendor/app-compiled.js?v=82"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
