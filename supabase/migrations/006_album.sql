@@ -597,6 +597,10 @@ begin
     if not public.is_admin() or old.id is distinct from public.my_family_id() then
       raise exception '이 항목은 관리자만 바꿀 수 있습니다.' using errcode = 'insufficient_privilege';
     end if;
+    -- 총관리자 자리는 지금 총관리자만 넘긴다 (다른 관리자가 자기 이름으로 바꾸지 못하게, v9.8)
+    if new.created_by is distinct from old.created_by and not public.is_family_owner() then
+      raise exception '총관리자는 지금 총관리자만 바꿀 수 있어요.' using errcode = 'insufficient_privilege';
+    end if;
   end if;
   return new;
 end;

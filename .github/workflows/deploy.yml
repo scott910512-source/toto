@@ -62,7 +62,7 @@ jobs:
         run: |
           mkdir -p _site
           # 현재 운영 중인 정적 파일들
-          cp -v app.html dday.html gallery.html baby-care.html _site/ 2>/dev/null || true
+          cp -v app.html dday.html gallery.html _site/ 2>/dev/null || true
           cp -v supabase-config.js sw.js manifest.webmanifest _site/ 2>/dev/null || true
           cp -v icon-*.png apple-touch-icon.png _site/ 2>/dev/null || true
           cp -v slideshow-preview.html _site/ 2>/dev/null || true

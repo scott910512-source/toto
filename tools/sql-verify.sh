@@ -576,6 +576,9 @@ expect "엄마도 닉네임은 바꾼다 (권한 아닌 수정)"      "$(askq "$
 expect "아빠는 대기 계정을 부모로 승인한다"           "$(askq "$A_ADMIN"  "$(prof $A_PENDING "approved = true, role = 'parent'")")" 1
 expect "아빠는 엄마 등급을 바꾼다"                   "$(askq "$A_ADMIN"  "$(prof $A_PARENT "role = 'parent'")")" 1
 expect "다른집 관리자는 또또네 계정을 못 바꾼다"      "$(askq "$B_ADMIN"  "$(prof $A_PENDING "approved = true, role = 'gallery_only'")")" 0
+expect "엄마(관리자)가 총관리자 자리를 못 가져간다"    "$(askq "$A_PARENT" "update public.families set created_by = '$A_PARENT' where id = '$FA'")" ERR:42501
+expect "총관리자를 비우는 것도 못 한다"                "$(askq "$A_PARENT" "update public.families set created_by = null where id = '$FA'")" ERR:42501
+expect "총관리자는 자리를 넘길 수 있다"                "$(askq "$A_ADMIN" "with u as (update public.families set created_by = '$A_PARENT' where id = '$FA' returning 1) select count(*) from u")" 1
 run -d "$DB" -c "update public.families set created_by = null where id = '$FA'" >/dev/null
 expect "만든 사람이 비어 있으면 예전처럼 관리자 모두 총관리자" "$(askq "$A_PARENT" "$(prof $A_PENDING "approved = true, role = 'parent'")")" 1
 run -d "$DB" -c "update public.profiles set role = 'parent' where id = '$A_PARENT'" >/dev/null

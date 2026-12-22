@@ -6,7 +6,7 @@ import { execSync } from "node:child_process";
 import { readAppSource } from "./app-source.mjs";
 import { transform } from "@babel/standalone";
 
-const FILES = ["app.html", "dday.html", "gallery.html", "baby-care.html"];
+const FILES = ["app.html", "dday.html", "gallery.html"];
 let failed = 0;
 
 /* 있으면 안 되는 것 — 되돌아오면 바로 잡는다.

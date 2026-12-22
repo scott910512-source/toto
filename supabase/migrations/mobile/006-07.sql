@@ -20,6 +20,9 @@ begin
     if not public.is_admin() or old.id is distinct from public.my_family_id() then
       raise exception '이 항목은 관리자만 바꿀 수 있습니다.' using errcode = 'insufficient_privilege';
     end if;
+    if new.created_by is distinct from old.created_by and not public.is_family_owner() then
+      raise exception '총관리자는 지금 총관리자만 바꿀 수 있어요.' using errcode = 'insufficient_privilege';
+    end if;
   end if;
   return new;
 end;
@@ -102,5 +105,3 @@ create policy media_insert on public.media
     family_id = public.my_family_id() and uploaded_by = auth.uid()
     and (public.can_upload() or (public.can_submit() and vis = 'pending'))
   );
-
-drop policy if exists media_delete_pending on public.media;

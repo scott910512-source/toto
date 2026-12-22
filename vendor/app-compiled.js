@@ -26,7 +26,7 @@ const isFirebaseConfigured=()=>sbReady;/* 오류 문구는 vendor/toto-core.js �
        (날짜 없는 기록이 오늘 칸에 섞이지 않는다)
      · hm 이 24시간을 넘는 값을 잘라낸다
      · 망가진 날짜에 'Invalid Date' 가 찍히지 않는다 */const{toDate,fmtTime,fmtDate,fmtDateTime,fmtDot,ymd,isSameDay,pad2,toLocalInput,fromLocalInput,ago,hm,babyAge:coreBabyAge,dday:coreDday,isValidHm,birthMoment,sinceBirth,errMsg,diagnoseConfig,inspectBackup,verifyBackup,SV,isSV,applySV,isoOf,MAPPERS,FIELD_COL,ROLE_TO_DB,ROLE_FROM_DB,canSeePhoto,canSeeLetter,likeCountOf,likedByMe,MEDALS,medalStats,earnedMedals,newMedals,accessSummary,timeAgo,milestoneNow,dayCount,tempStage,fhrCheck,crlGuide,roleLabel,createDbHealth,isAuthExpired,daysOld,ageTag,stampText,photoDay,groupByDay,monthGrid,shiftMonth,WEEKDAYS_KO,isDeskPath,deskKey,normalizeDeskUrl,createDeskClient,estimateUsage,fmtBytes,SUPABASE_FREE_BYTES,DESK_PREFIX,isValidDeskKey,fmtBackupCounts,DESK_TRUST_KEY,deskOrigin,isTrustedDesk,deskHost,dayTitle,daySections,escapeHtml,safeImgSrc,maskEmail}=window.TotoCore;/* 앨범 1차 규칙 (역할·공개범위·크기 제한·태그·초대) — src/lib/album.ts */const AL=window.TotoCore.Album;// 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION="v9.7";/* ========================================================================
+const APP_VERSION="v9.8";/* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
      ------------------------------------------------------------------------
      기존 육아수첩 코드는 Firestore 문법(COL.records().doc(id).update(...))으로
