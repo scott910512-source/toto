@@ -44,6 +44,7 @@ test.describe("날짜별 사진", () => {
     const dlg = page.getByRole("dialog", { name: "사진 상세" });
     await expect(dlg).toBeVisible();
     await expect(dlg.getByText("👶 생후 1일")).toBeVisible();
+    await dlg.getByRole("button", { name: "더보기" }).click();
     await expect(dlg.getByRole("button", { name: "날짜 도장 찍어 저장" })).toBeVisible();
   });
 
@@ -108,6 +109,7 @@ test.describe("촬영 시각 수정", () => {
     await expect(page.locator(".day-head").first()).toContainText("생후 10일");
     await page.locator(".photo-grid img").first().click();
     const dlg = page.getByRole("dialog", { name: "사진 상세" });
+    await dlg.getByRole("button", { name: "더보기" }).click();
     await dlg.getByRole("button", { name: "✏️ 수정" }).click();
     const edit = page.getByRole("dialog", { name: "✏️ 사진 정보 수정" });
     const field = edit.getByLabel("촬영 시각");
@@ -129,6 +131,7 @@ test.describe("촬영 시각 수정", () => {
   test("10) 미래 시각은 막는다", async ({ page }) => {
     await open(page, { role: "admin", birthDate: ymd(daysAgo(2)), photos: 1, privatePhotos: 0 }, "#/gallery");
     await page.locator(".photo-grid img").first().click();
+    await page.getByRole("dialog", { name: "사진 상세" }).getByRole("button", { name: "더보기" }).click();
     await page.getByRole("dialog", { name: "사진 상세" }).getByRole("button", { name: "✏️ 수정" }).click();
     const edit = page.getByRole("dialog", { name: "✏️ 사진 정보 수정" });
     const f = daysAgo(-3);

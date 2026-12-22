@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v9.1";
+const APP_VERSION = "v9.2";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -9490,8 +9490,124 @@ const Slideshow = ({
 /* 💬 사진 댓글 — 그 사진을 볼 수 있는 가족이면 누구나 (006 12장).
    누가 썼는지·이름·시각은 DB 가 채우고, 볼 수 없는 사진에는 읽기·쓰기 모두 막힌다.
    표가 아직 없으면(006 을 다시 실행하지 않았으면) 아무것도 안 보인다. */
+/* 라인 아이콘 (Lucide 모양, 24px 기준) — 사진 상세 아래쪽에 쓴다 (v9.2) */
+const LI = {
+  heart: /*#__PURE__*/React.createElement("path", {
+    d: "M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"
+  }),
+  msg: /*#__PURE__*/React.createElement("path", {
+    d: "M7.9 20A9 9 0 1 0 4 16.1L2 22Z"
+  }),
+  eye: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
+    d: "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"
+  }), /*#__PURE__*/React.createElement("circle", {
+    cx: "12",
+    cy: "12",
+    r: "3"
+  })),
+  eyeOff: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
+    d: "M9.88 9.88a3 3 0 1 0 4.24 4.24"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M2 2l20 20"
+  })),
+  star: /*#__PURE__*/React.createElement("path", {
+    d: "M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"
+  }),
+  download: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
+    d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M7 10l5 5 5-5"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M12 15V3"
+  })),
+  info: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("circle", {
+    cx: "12",
+    cy: "12",
+    r: "10"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M12 16v-4"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M12 8h.01"
+  })),
+  more: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("circle", {
+    cx: "12",
+    cy: "12",
+    r: "1"
+  }), /*#__PURE__*/React.createElement("circle", {
+    cx: "19",
+    cy: "12",
+    r: "1"
+  }), /*#__PURE__*/React.createElement("circle", {
+    cx: "5",
+    cy: "12",
+    r: "1"
+  })),
+  pencil: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
+    d: "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "m15 5 4 4"
+  })),
+  calendar: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
+    d: "M8 2v4"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M16 2v4"
+  }), /*#__PURE__*/React.createElement("rect", {
+    width: "18",
+    height: "18",
+    x: "3",
+    y: "4",
+    rx: "2"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M3 10h18"
+  })),
+  flag: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
+    d: "M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M4 22v-7"
+  })),
+  trash: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
+    d: "M3 6h18"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M10 11v6"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M14 11v6"
+  })),
+  chevron: /*#__PURE__*/React.createElement("path", {
+    d: "m6 9 6 6 6-6"
+  })
+};
+const Ico = ({
+  n,
+  size = 22,
+  fill = "none",
+  className = ""
+}) => /*#__PURE__*/React.createElement("svg", {
+  width: size,
+  height: size,
+  viewBox: "0 0 24 24",
+  fill: fill,
+  stroke: "currentColor",
+  strokeWidth: "2",
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+  "aria-hidden": "true",
+  className: className
+}, LI[n]);
+
+/* 댓글 — 접힌 채로 시작 (v9.2). 펼쳐서 읽어야 '읽음'(카드의 N 꺼짐) */
 const PhotoComments = ({
-  mediaId
+  mediaId,
+  open,
+  setOpen,
+  count = 0
 }) => {
   const {
     user,
@@ -9517,8 +9633,10 @@ const PhotoComments = ({
       return;
     }
     setList((data || []).slice().sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))));
-    markCommentsSeen(user && user.uid, id); // 이 사진 댓글을 봤다 → 카드의 N 이 꺼진다
   };
+  useEffect(() => {
+    if (open && list) markCommentsSeen(user && user.uid, mediaId); // 이 사진 댓글을 봤다 → 카드의 N 이 꺼진다
+  }, [open, list, mediaId]);
   useEffect(() => {
     setList(null);
     setOff(false);
@@ -9566,8 +9684,20 @@ const PhotoComments = ({
       toast(errMsg(e), "error");
     }
   };
-  return /*#__PURE__*/React.createElement("div", {
-    className: "photo-comments border-t border-slate-100 dark:border-slate-700 pt-3 space-y-2"
+  const n = list ? list.length : count;
+  return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => setOpen(!open),
+    "aria-expanded": open,
+    "aria-controls": "detail-comments",
+    className: "detail-cmt-toggle w-full min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-700/60 flex items-center justify-between text-sm text-slate-600 dark:text-slate-300"
+  }, /*#__PURE__*/React.createElement("span", null, open ? "댓글 접기" : n > 0 ? `댓글 ${n}개 보기` : "댓글 달기"), /*#__PURE__*/React.createElement(Ico, {
+    n: "chevron",
+    size: 18,
+    className: open ? "rotate-180 transition-transform" : "transition-transform"
+  })), open && /*#__PURE__*/React.createElement("div", {
+    id: "detail-comments",
+    className: "photo-comments pt-1 space-y-2"
   }, /*#__PURE__*/React.createElement("h4", {
     className: "text-sm font-bold text-slate-700 dark:text-slate-200"
   }, "\uD83D\uDCAC \uB313\uAE00 ", list ? list.length : ""), list == null ? /*#__PURE__*/React.createElement("p", {
@@ -9611,7 +9741,7 @@ const PhotoComments = ({
     onClick: send,
     disabled: busy || !text.trim(),
     className: "text-sm py-2 px-4"
-  }, busy ? "…" : "등록")));
+  }, busy ? "…" : "등록"))));
 };
 const PhotoDetail = ({
   list,
@@ -9630,6 +9760,17 @@ const PhotoDetail = ({
   const [editOpen, setEditOpen] = useState(false);
   const p = list[index];
   const touch = useRef(null);
+  /* 아래 패널 — 하나만 연다: info(사진 정보) · more(더보기) · views(누가 봤나). 댓글은 따로 접는다.
+     다른 사진으로 넘기면 다 닫는다 (바로 감상) */
+  const [panel, setPanel] = useState(null);
+  const [cmtOpen, setCmtOpen] = useState(false);
+  const pid = p && p.id;
+  useEffect(() => {
+    setPanel(null);
+    setCmtOpen(false);
+  }, [pid]);
+  const togglePanel = k => setPanel(x => x === k ? null : k);
+  const cstat = useCommentStat(uid, pid);
   const parent = useIsParent();
   const ready = useAlbumReady();
   const deskForVideo = useDesk();
@@ -10000,61 +10141,111 @@ const PhotoDetail = ({
       paddingBottom: "calc(env(safe-area-inset-bottom) + 1rem)"
     }
   }, /*#__PURE__*/React.createElement("div", {
-    className: "flex items-center justify-between"
-  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("p", {
-    className: "font-medium text-slate-800 dark:text-white"
-  }, p.uploaderName, " \xB7 ", catLabel), /*#__PURE__*/React.createElement("p", {
-    className: "text-xs text-slate-400"
-  }, fmtDateTime(p.createdAt))), /*#__PURE__*/React.createElement("div", {
-    className: "flex items-center gap-3"
+    className: "detail-head flex items-start justify-between gap-2"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "min-w-0"
+  }, /*#__PURE__*/React.createElement("p", {
+    className: "text-base font-bold text-slate-800 dark:text-white leading-snug"
+  }, fmtDateTime(p.takenAt || p.createdAt)), age ? /*#__PURE__*/React.createElement("p", {
+    className: "text-[13px] font-medium text-violet-500 dark:text-violet-300"
+  }, "\uD83D\uDC76 ", age) : /*#__PURE__*/React.createElement("p", {
+    className: "text-[13px] text-slate-400"
+  }, catLabel)), /*#__PURE__*/React.createElement("div", {
+    className: "flex items-center shrink-0 -mr-2"
   }, /*#__PURE__*/React.createElement("button", {
-    onClick: () => toggleLike(p, uid),
-    "aria-label": isLikedBy(p, uid) ? "좋아요 취소" : "좋아요",
-    className: "flex items-center gap-1 text-lg"
-  }, /*#__PURE__*/React.createElement("span", {
-    "aria-hidden": "true"
-  }, isLikedBy(p, uid) ? "❤️" : "🤍"), /*#__PURE__*/React.createElement("span", {
-    className: "text-sm text-slate-500"
-  }, likeCountOf(p))), /*#__PURE__*/React.createElement("button", {
-    onClick: () => toggleSave(p, uid, saved.has(p.id)).catch(() => {}),
-    "aria-pressed": saved.has(p.id),
-    "aria-label": saved.has(p.id) ? "즐겨찾기 빼기" : "즐겨찾기",
-    className: "text-lg"
-  }, /*#__PURE__*/React.createElement("span", {
-    "aria-hidden": "true"
-  }, saved.has(p.id) ? "⭐" : "☆")))), p.caption && /*#__PURE__*/React.createElement("p", {
-    className: "photo-memo text-sm text-slate-600 dark:text-slate-300"
-  }, p.caption), p.tags && p.tags.length > 0 && /*#__PURE__*/React.createElement("div", {
-    className: "photo-tags flex flex-wrap gap-1.5"
-  }, p.tags.map(t => /*#__PURE__*/React.createElement("span", {
-    key: t,
-    className: "text-[12px] px-2 py-1 rounded-full bg-violet-50 dark:bg-violet-900/30 text-violet-600 dark:text-violet-300"
-  }, "#", t))), isVid && !parent && /*#__PURE__*/React.createElement("p", {
-    className: "viewer-video-note text-[12px] text-slate-400"
-  }, "\uD83C\uDFAC \uB3D9\uC601\uC0C1 \uBCF4\uAE30\uB294 \uCD94\uD6C4 \uC81C\uACF5\uB420 \uC608\uC815\uC785\uB2C8\uB2E4. \uC9C0\uAE08\uC740 \uCCAB \uC7A5\uBA74\uB9CC \uBCF4\uC5EC\uC694."), isVid && parent && videoErr && /*#__PURE__*/React.createElement("p", {
-    className: "text-[12px] text-rose-500"
-  }, "\uD83C\uDFAC ", videoErr), ready && p.vis && /*#__PURE__*/React.createElement("p", {
-    className: "text-[12px] text-slate-400"
-  }, "\uACF5\uAC1C \uBC94\uC704: ", AL.VIS_LABEL[p.vis] || p.vis), isAdmin && views && /*#__PURE__*/React.createElement("p", {
-    className: "photo-views text-[12px] text-slate-500 dark:text-slate-300"
-  }, "\uD83D\uDC40 \uC870\uD68C ", views.total || 0, "\uD68C", (views.people || []).length ? " · " + views.people.slice(0, 6).map(v => `${v.name} ${v.n}`).join(" · ") : ""), ready && /*#__PURE__*/React.createElement(PhotoComments, {
-    mediaId: p.id
-  }), p.people && p.people.length > 0 && /*#__PURE__*/React.createElement("p", {
-    className: "text-sm text-slate-500 dark:text-slate-400"
-  }, "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67 \uD568\uAED8: ", p.people.join(", ")), p.place && /*#__PURE__*/React.createElement("p", {
-    className: "text-sm text-slate-500 dark:text-slate-400"
-  }, "\uD83D\uDCCD ", p.place, p.gps && /*#__PURE__*/React.createElement("a", {
+    onClick: () => togglePanel("info"),
+    "aria-label": "\uC0AC\uC9C4 \uC815\uBCF4",
+    "aria-expanded": panel === "info",
+    "aria-controls": "detail-info",
+    className: `w-11 h-11 rounded-full flex items-center justify-center ${panel === "info" ? "bg-slate-100 dark:bg-slate-700" : ""} text-slate-700 dark:text-slate-200`
+  }, /*#__PURE__*/React.createElement(Ico, {
+    n: "info"
+  })), (canEdit || canOriginal && !isVid || isAdmin && !isPending || canFlag) && /*#__PURE__*/React.createElement("button", {
+    onClick: () => togglePanel("more"),
+    "aria-label": "\uB354\uBCF4\uAE30",
+    "aria-expanded": panel === "more",
+    "aria-controls": "detail-more",
+    className: `w-11 h-11 rounded-full flex items-center justify-center ${panel === "more" ? "bg-slate-100 dark:bg-slate-700" : ""} text-slate-700 dark:text-slate-200`
+  }, /*#__PURE__*/React.createElement(Ico, {
+    n: "more"
+  })))), panel === "info" && /*#__PURE__*/React.createElement("div", {
+    id: "detail-info",
+    className: "detail-info rounded-xl bg-slate-50 dark:bg-slate-900 p-3 space-y-1.5 text-[13px] text-slate-600 dark:text-slate-300",
+    role: "region",
+    "aria-label": "\uC0AC\uC9C4 \uC815\uBCF4"
+  }, p.caption && /*#__PURE__*/React.createElement("p", {
+    className: "photo-memo text-sm text-slate-800 dark:text-slate-100"
+  }, p.caption), /*#__PURE__*/React.createElement("p", null, "\uD83D\uDCC5 \uCD2C\uC601 ", p.takenAt ? fmtDateTime(p.takenAt) : "정보 없음"), /*#__PURE__*/React.createElement("p", null, "\u2B06\uFE0F \uC62C\uB9BC ", fmtDateTime(p.createdAt), " \xB7 ", p.uploaderName), /*#__PURE__*/React.createElement("p", null, "\uD83D\uDDC2 ", catLabel, ready && p.vis ? ` · 공개 범위: ${AL.VIS_LABEL[p.vis] || p.vis}` : ""), p.people && p.people.length > 0 && /*#__PURE__*/React.createElement("p", null, "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67 \uD568\uAED8: ", p.people.join(", ")), p.place && /*#__PURE__*/React.createElement("p", null, "\uD83D\uDCCD ", p.place, p.gps && /*#__PURE__*/React.createElement("a", {
     href: `https://maps.google.com/?q=${p.gps.lat},${p.gps.lng}`,
     target: "_blank",
     rel: "noopener",
     className: "text-teal-500 ml-1 underline"
-  }, "\uC9C0\uB3C4")), (p.takenAt || age) && /*#__PURE__*/React.createElement("p", {
-    className: "text-xs text-slate-400"
-  }, p.takenAt && /*#__PURE__*/React.createElement(React.Fragment, null, "\uD83D\uDCC5 \uCD2C\uC601: ", fmtDateTime(p.takenAt)), age && /*#__PURE__*/React.createElement("span", {
-    className: "ml-2 text-violet-500 font-medium"
-  }, "\uD83D\uDC76 ", age)), onDesk && /*#__PURE__*/React.createElement("p", {
+  }, "\uC9C0\uB3C4")), p.tags && p.tags.length > 0 && /*#__PURE__*/React.createElement("div", {
+    className: "photo-tags flex flex-wrap gap-1.5 pt-0.5"
+  }, p.tags.map(t => /*#__PURE__*/React.createElement("span", {
+    key: t,
+    className: "text-[12px] px-2 py-1 rounded-full bg-violet-50 dark:bg-violet-900/30 text-violet-600 dark:text-violet-300"
+  }, "#", t))), onDesk && /*#__PURE__*/React.createElement("p", null, "\uD83D\uDCBE \uC6D0\uBCF8\uC740 \uC9D1 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uC788\uC5B4\uC694 \xB7 \uC5EC\uAE30 \uBCF4\uC774\uB294 \uAC74 \uBBF8\uB9AC\uBCF4\uAE30"), !canEdit && !myPending && /*#__PURE__*/React.createElement("p", {
     className: "text-[12px] text-slate-400"
-  }, "\uD83D\uDCBE \uC6D0\uBCF8\uC740 \uC9D1 \uB370\uC2A4\uD06C\uD0D1\uC5D0 \uC788\uC5B4\uC694 \xB7 \uC5EC\uAE30 \uBCF4\uC774\uB294 \uAC74 \uBBF8\uB9AC\uBCF4\uAE30"), flagged && isAdmin && /*#__PURE__*/React.createElement("div", {
+  }, ready ? "수정·삭제·원본 받기는 엄마·아빠만 할 수 있어요." : "수정·삭제는 사진을 올린 사람 또는 관리자만 할 수 있어요.")), panel === "more" && /*#__PURE__*/React.createElement("div", {
+    id: "detail-more",
+    className: "detail-more rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden",
+    role: "group",
+    "aria-label": "\uB354\uBCF4\uAE30 \uBA54\uB274"
+  }, canEdit && /*#__PURE__*/React.createElement("button", {
+    onClick: () => {
+      setPanel(null);
+      setEditOpen(true);
+    },
+    "aria-label": "\u270F\uFE0F \uC218\uC815",
+    className: "w-full min-h-[48px] px-4 flex items-center gap-3 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+  }, /*#__PURE__*/React.createElement(Ico, {
+    n: "pencil",
+    size: 20
+  }), "\uC0AC\uC9C4 \uC815\uBCF4 \uC218\uC815"), canOriginal && !isVid && /*#__PURE__*/React.createElement("button", {
+    onClick: downloadStamped,
+    disabled: stamping,
+    "aria-label": "\uB0A0\uC9DC \uB3C4\uC7A5 \uCC0D\uC5B4 \uC800\uC7A5",
+    className: "w-full min-h-[48px] px-4 flex items-center gap-3 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50"
+  }, /*#__PURE__*/React.createElement(Ico, {
+    n: "calendar",
+    size: 20
+  }), stamping ? "만드는 중…" : "날짜 도장 찍어 저장"), isAdmin && !isPending && /*#__PURE__*/React.createElement("button", {
+    className: "detail-hide w-full min-h-[48px] px-4 flex items-center gap-3 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700",
+    disabled: visBusy,
+    "aria-label": hiddenNow ? "가리기 풀기 (가족에게 다시 보이기)" : "이 사진 가리기 (가족·관람자에게 숨기기)",
+    onClick: () => {
+      setPanel(null);
+      if (hiddenNow) changeVis("public", "가리기를 풀었어요. 가족에게 다시 보여요.");else changeVis(hideVis, ready ? "가렸어요. 👪 부모만 볼 수 있어요." : "가렸어요. 🔒 관리자와 올린 사람만 봐요.");
+    }
+  }, /*#__PURE__*/React.createElement(Ico, {
+    n: hiddenNow ? "eye" : "eyeOff",
+    size: 20
+  }), hiddenNow ? "가리기 풀기" : "가리기 (가족에게 숨기기)"), canFlag && /*#__PURE__*/React.createElement("button", {
+    onClick: () => {
+      setPanel(null);
+      setFlagOpen(true);
+    },
+    "aria-label": "\uD83D\uDEA9 \uC774 \uC0AC\uC9C4 \uAC00\uB9AC\uAE30 \uC694\uCCAD",
+    className: "flag-ask w-full min-h-[48px] px-4 flex items-center gap-3 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+  }, /*#__PURE__*/React.createElement(Ico, {
+    n: "flag",
+    size: 20
+  }), "\uAC00\uB9AC\uAE30 \uC694\uCCAD"), canEdit && /*#__PURE__*/React.createElement("button", {
+    onClick: () => {
+      setPanel(null);
+      remove();
+    },
+    "aria-label": "\uD83D\uDDD1\uFE0F \uC0AD\uC81C",
+    className: "w-full min-h-[48px] px-4 flex items-center gap-3 text-sm text-rose-600 dark:text-rose-400 border-t border-slate-100 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-900/20"
+  }, /*#__PURE__*/React.createElement(Ico, {
+    n: "trash",
+    size: 20
+  }), "\uC0AC\uC9C4 \uC0AD\uC81C")), isVid && !parent && /*#__PURE__*/React.createElement("p", {
+    className: "viewer-video-note text-[12px] text-slate-400"
+  }, "\uD83C\uDFAC \uB3D9\uC601\uC0C1 \uBCF4\uAE30\uB294 \uCD94\uD6C4 \uC81C\uACF5\uB420 \uC608\uC815\uC785\uB2C8\uB2E4. \uC9C0\uAE08\uC740 \uCCAB \uC7A5\uBA74\uB9CC \uBCF4\uC5EC\uC694."), isVid && parent && videoErr && /*#__PURE__*/React.createElement("p", {
+    className: "text-[12px] text-rose-500"
+  }, "\uD83C\uDFAC ", videoErr), flagged && isAdmin && /*#__PURE__*/React.createElement("div", {
     className: "flag-review rounded-xl bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 p-3 space-y-2",
     role: "region",
     "aria-label": "\uAC00\uB9AC\uAE30 \uC694\uCCAD \uCC98\uB9AC"
@@ -10110,16 +10301,7 @@ const PhotoDetail = ({
     variant: "ghost",
     className: "text-sm py-2.5 shrink-0",
     onClick: remove
-  }, "\uC62C\uB9AC\uAE30 \uCDE8\uC18C")), isAdmin && !isPending && /*#__PURE__*/React.createElement(Btn, {
-    variant: hiddenNow ? "ghost" : "danger",
-    className: "detail-hide w-full text-sm py-2.5",
-    disabled: visBusy,
-    "aria-label": hiddenNow ? "가리기 풀기 (가족에게 다시 보이기)" : "이 사진 가리기 (가족·관람자에게 숨기기)",
-    onClick: () => hiddenNow ? changeVis("public", "가리기를 풀었어요. 가족에게 다시 보여요.") : changeVis(hideVis, ready ? "가렸어요. 👪 부모만 볼 수 있어요." : "가렸어요. 🔒 관리자와 올린 사람만 봐요.")
-  }, hiddenNow ? "👀 가리기 풀기" : "🙈 가리기"), canFlag && !flagOpen && /*#__PURE__*/React.createElement("button", {
-    onClick: () => setFlagOpen(true),
-    className: "flag-ask w-full min-h-[44px] text-sm text-slate-500 dark:text-slate-400 underline"
-  }, "\uD83D\uDEA9 \uC774 \uC0AC\uC9C4 \uAC00\uB9AC\uAE30 \uC694\uCCAD"), canFlag && flagOpen && /*#__PURE__*/React.createElement("div", {
+  }, "\uC62C\uB9AC\uAE30 \uCDE8\uC18C")), canFlag && flagOpen && /*#__PURE__*/React.createElement("div", {
     className: "flag-form rounded-xl bg-slate-50 dark:bg-slate-900 p-3 space-y-2",
     role: "region",
     "aria-label": "\uAC00\uB9AC\uAE30 \uC694\uCCAD"
@@ -10143,31 +10325,71 @@ const PhotoDetail = ({
     variant: "ghost",
     className: "flex-1 text-sm py-2.5",
     onClick: () => setFlagOpen(false)
-  }, "\uCDE8\uC18C"))), (canOriginal || canEdit) && /*#__PURE__*/React.createElement("div", {
-    className: "flex gap-2"
-  }, canOriginal && /*#__PURE__*/React.createElement(Btn, {
-    variant: "ghost",
+  }, "\uCDE8\uC18C"))), /*#__PURE__*/React.createElement("div", {
+    className: "detail-actions flex items-center border-t border-slate-100 dark:border-slate-700 pt-1 -mx-2"
+  }, /*#__PURE__*/React.createElement("button", {
+    onClick: () => toggleLike(p, uid),
+    "aria-label": isLikedBy(p, uid) ? "좋아요 취소" : "좋아요",
+    "aria-pressed": isLikedBy(p, uid),
+    className: "min-h-[44px] min-w-[44px] px-2 flex items-center gap-1.5 text-slate-700 dark:text-slate-200"
+  }, /*#__PURE__*/React.createElement(Ico, {
+    n: "heart",
+    fill: isLikedBy(p, uid) ? "currentColor" : "none",
+    className: isLikedBy(p, uid) ? "text-rose-500" : ""
+  }), /*#__PURE__*/React.createElement("span", {
+    className: "text-sm tabular-nums"
+  }, likeCountOf(p))), ready && /*#__PURE__*/React.createElement("button", {
+    onClick: () => setCmtOpen(v => !v),
+    "aria-label": `댓글 ${cstat.n}개 ${cmtOpen ? "접기" : "보기"}`,
+    "aria-expanded": cmtOpen,
+    "aria-controls": "detail-comments",
+    className: "min-h-[44px] min-w-[44px] px-2 flex items-center gap-1.5 text-slate-700 dark:text-slate-200"
+  }, /*#__PURE__*/React.createElement(Ico, {
+    n: "msg"
+  }), /*#__PURE__*/React.createElement("span", {
+    className: "text-sm tabular-nums"
+  }, cstat.n), cstat.unread && /*#__PURE__*/React.createElement("span", {
+    className: "w-2 h-2 rounded-full bg-rose-500",
+    "aria-hidden": "true"
+  })), isAdmin && views && /*#__PURE__*/React.createElement("button", {
+    onClick: () => togglePanel("views"),
+    "aria-label": `조회 ${views.total || 0}회 · 누가 봤는지`,
+    "aria-expanded": panel === "views",
+    className: "min-h-[44px] min-w-[44px] px-2 flex items-center gap-1.5 text-slate-700 dark:text-slate-200"
+  }, /*#__PURE__*/React.createElement(Ico, {
+    n: "eye"
+  }), /*#__PURE__*/React.createElement("span", {
+    className: "text-sm tabular-nums"
+  }, views.total || 0)), /*#__PURE__*/React.createElement("span", {
+    className: "flex-1"
+  }), /*#__PURE__*/React.createElement("button", {
+    onClick: () => toggleSave(p, uid, saved.has(p.id)).catch(() => {}),
+    "aria-pressed": saved.has(p.id),
+    "aria-label": saved.has(p.id) ? "즐겨찾기 빼기" : "즐겨찾기",
+    className: "w-11 h-11 flex items-center justify-center text-slate-700 dark:text-slate-200"
+  }, /*#__PURE__*/React.createElement(Ico, {
+    n: "star",
+    fill: saved.has(p.id) ? "currentColor" : "none",
+    className: saved.has(p.id) ? "text-amber-400" : ""
+  })), canOriginal && /*#__PURE__*/React.createElement("button", {
     onClick: download,
     disabled: dlBusy,
     "aria-label": "\u2B07\uFE0F \uB2E4\uC6B4\uB85C\uB4DC",
-    className: "flex-1 text-sm py-2.5"
-  }, dlBusy ? "받는 중…" : "⬇️ 다운로드"), canOriginal && !isVid && /*#__PURE__*/React.createElement(Btn, {
-    variant: "ghost",
-    onClick: downloadStamped,
-    disabled: stamping,
-    className: "flex-1 text-sm py-2.5",
-    "aria-label": "\uB0A0\uC9DC \uB3C4\uC7A5 \uCC0D\uC5B4 \uC800\uC7A5"
-  }, stamping ? "만드는 중…" : "🏷️ 날짜 도장"), canEdit && /*#__PURE__*/React.createElement(Btn, {
-    variant: "lavender",
-    onClick: () => setEditOpen(true),
-    className: "flex-1 text-sm py-2.5"
-  }, "\u270F\uFE0F \uC218\uC815"), canEdit && /*#__PURE__*/React.createElement(Btn, {
-    variant: "danger",
-    onClick: remove,
-    className: "flex-1 text-sm py-2.5"
-  }, "\uD83D\uDDD1\uFE0F \uC0AD\uC81C")), !canEdit && !myPending && /*#__PURE__*/React.createElement("p", {
-    className: "text-[12px] text-slate-400 text-center"
-  }, ready ? "수정·삭제·원본 받기는 엄마·아빠만 할 수 있어요." : "수정·삭제는 사진을 올린 사람 또는 관리자만 할 수 있어요.")), canEdit && /*#__PURE__*/React.createElement(EditPhotoModal, {
+    "aria-busy": dlBusy,
+    className: "w-11 h-11 flex items-center justify-center text-slate-700 dark:text-slate-200 disabled:opacity-50"
+  }, dlBusy ? /*#__PURE__*/React.createElement("span", {
+    className: "w-5 h-5 rounded-full border-2 border-slate-300 border-t-teal-500 animate-spin",
+    "aria-hidden": "true"
+  }) : /*#__PURE__*/React.createElement(Ico, {
+    n: "download"
+  }))), panel === "views" && isAdmin && views && /*#__PURE__*/React.createElement("p", {
+    className: "photo-views text-[12px] text-slate-500 dark:text-slate-300 px-1"
+  }, "\uD83D\uDC40 \uC870\uD68C ", views.total || 0, "\uD68C", (views.people || []).length ? " · " + views.people.slice(0, 6).map(v => `${v.name} ${v.n}`).join(" · ") : ""), ready && /*#__PURE__*/React.createElement(PhotoComments, {
+    mediaId: p.id,
+    open: cmtOpen,
+    setOpen: setCmtOpen,
+    count: cstat.n
+  })), canEdit && /*#__PURE__*/React.createElement(EditPhotoModal, {
     open: editOpen,
     onClose: () => setEditOpen(false),
     photo: p

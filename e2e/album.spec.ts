@@ -253,9 +253,12 @@ test.describe("사진 탭", () => {
     await page.locator('button[aria-label$="영상 열기"]').click();
     const d = page.getByRole("dialog", { name: "사진 상세" });
     await expect(d.locator("video[controls]")).toHaveCount(1);
+    await d.getByRole("button", { name: "사진 정보" }).click();
     await expect(d.locator(".photo-memo")).toHaveText("첫 웃음");
     await expect(d.locator(".photo-tags")).toContainText("첫 웃음");
     await expect(d.getByRole("button", { name: "⬇️ 다운로드" })).toBeVisible();
+    await d.getByRole("button", { name: "더보기" }).click();
+    await expect(d.getByRole("button", { name: "✏️ 수정" })).toBeVisible();
     await expect(d.getByRole("button", { name: "날짜 도장 찍어 저장" })).toHaveCount(0);   // 영상엔 도장 없음
   });
 
@@ -268,9 +271,12 @@ test.describe("사진 탭", () => {
     const d = page.getByRole("dialog", { name: "사진 상세" });
     await expect(d.getByText("동영상 보기는 추후 제공될 예정입니다", { exact: false })).toBeVisible();
     await expect(d.locator("video")).toHaveCount(0);
+    await d.getByRole("button", { name: "더보기" }).click();     // 가족은 '가리기 요청'만
+    await expect(d.getByRole("button", { name: "🚩 이 사진 가리기 요청" })).toBeVisible();
     for (const name of ["⬇️ 다운로드", "✏️ 수정", "🗑️ 삭제", "날짜 도장 찍어 저장"]) {
       await expect(d.getByRole("button", { name })).toHaveCount(0);
     }
+    await d.getByRole("button", { name: "사진 정보" }).click();
     await expect(d.getByText("수정·삭제·원본 받기는 엄마·아빠만", { exact: false })).toBeVisible();
     // 사진도 마찬가지 (본인이 올린 사진이라도)
     await d.getByRole("button", { name: "다음 사진" }).click();

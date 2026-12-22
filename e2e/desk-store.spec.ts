@@ -204,6 +204,7 @@ test.describe("데스크탑에 있는 사진", () => {
     await expect(page.locator(".photo-grid img")).toHaveCount(2);     // desk 원본도 미리보기로 보인다
     await page.locator(".photo-grid img").first().click();
     const dlg = page.getByRole("dialog", { name: "사진 상세" });
+    await dlg.getByRole("button", { name: "사진 정보" }).click();
     await expect(dlg).toContainText("원본은 집 데스크탑에 있어요");
     const dl = page.waitForEvent("download");
     await dlg.getByRole("button", { name: "⬇️ 다운로드" }).click();
@@ -218,6 +219,7 @@ test.describe("데스크탑에 있는 사진", () => {
     const desk = await open(page, { role: "admin", photos: 1, privatePhotos: 0, deskUrl: DESK, deskPhotos: 1 }, "#/gallery", {});
     await page.locator(".photo-grid img").first().click();
     const dlg = page.getByRole("dialog", { name: "사진 상세" });
+    await dlg.getByRole("button", { name: "더보기" }).click();
     await dlg.getByRole("button", { name: /삭제/ }).click();
     await page.getByRole("dialog", { name: "확인" }).getByRole("button", { name: "삭제" }).click();
     await expect(dlg).not.toBeVisible();

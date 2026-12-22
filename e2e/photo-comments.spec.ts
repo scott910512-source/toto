@@ -17,7 +17,12 @@ async function openPhoto(page: Page, seed: Seed) {
   await page.goto("/app.html#/gallery", { waitUntil: "load" });
   await expect(page.locator("nav")).toBeVisible({ timeout: 20_000 });
   await page.locator('button[aria-label$="사진 열기"]').first().click();
-  return page.getByRole("dialog", { name: "사진 상세" });
+  const d = page.getByRole("dialog", { name: "사진 상세" });
+  // 댓글은 접힌 채로 시작 — 펼치는 줄이 있으면 펼친다 (v9.2)
+  await d.getByRole("button", { name: "사진 정보" }).waitFor();
+  const t = d.locator(".detail-cmt-toggle");
+  if (await t.count()) await t.click();
+  return d;
 }
 
 test("1) 댓글을 보고, 남긴다 (Enter 로도)", async ({ page }) => {
@@ -64,6 +69,8 @@ test("4) 빈 칸이면 등록이 눌리지 않는다", async ({ page }) => {
 
 test("5) DB 에 댓글 표가 없으면(006 재실행 전) 댓글 칸을 숨긴다", async ({ page }) => {
   const d = await openPhoto(page, { role: "admin", comments: false });
+  await d.getByRole("button", { name: "사진 정보" }).click();
   await expect(d.getByText("공개 범위", { exact: false })).toBeVisible();
+  await expect(d.locator(".detail-cmt-toggle")).toHaveCount(0);
   await expect(d.locator(".photo-comments")).toHaveCount(0);
 });

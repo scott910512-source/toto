@@ -65,6 +65,7 @@ test("5) 사진을 열면 조회를 남기고, 관리자는 누가 봤는지 본
   await boot(page, { role: "admin", photos: 2, privatePhotos: 0, mediaViews: [{ media_id: "m0", user_id: "p-g", name: "할머니", n: 3 }] }, "#/gallery");
   await page.locator('button[aria-label$="사진 열기"]').first().click();
   const d = page.getByRole("dialog", { name: "사진 상세" });
+  await d.getByRole("button", { name: /누가 봤는지/ }).click({ timeout: 5000 });
   await expect(d.locator(".photo-views")).toContainText("👀 조회 4회 · 할머니 3 · 아부지요 1", { timeout: 5000 });
   const calls = await page.evaluate(() => (window as any).__E2E.calls.filter((c: any) => c.op === "rpc" && c.fn === "media_view").map((c: any) => c.args));
   expect(calls[0]).toEqual({ p_media: "m0" });

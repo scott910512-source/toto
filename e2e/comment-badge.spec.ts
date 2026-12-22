@@ -33,6 +33,7 @@ test("1) 카드에 댓글 수, 남이 쓴 안 읽은 댓글엔 N — 열어 보�
   await expect(card(page, 2).locator(".comment-badge")).toHaveCount(0);
   await card(page, 0).getByRole("button", { name: /님의 사진 열기/ }).click();
   const d = page.getByRole("dialog", { name: "사진 상세" });
+  await d.locator(".detail-cmt-toggle").click();
   await expect(d.locator(".photo-comments")).toContainText("💬 댓글 2");
   await page.getByRole("dialog", { name: "사진 상세" }).getByRole("button", { name: "닫기" }).click();
   await expect(card(page, 0).locator(".comment-new")).toHaveCount(0);
@@ -48,6 +49,7 @@ test("3) 알림 링크 #/gallery/p-<id> 로 오면 그 사진이 바로 열린�
   await boot(page, { role: "family", mediaComments: [C("c1", "m2", OTHER, 5)] }, "#/gallery/p-m2");
   const d = page.getByRole("dialog", { name: "사진 상세" });
   await expect(d).toBeVisible();
+  await d.locator(".detail-cmt-toggle").click();
   await expect(d.locator(".photo-comments")).toContainText("댓글 c1");
   expect(await page.evaluate(() => location.hash)).toBe("#/gallery");
   await page.getByRole("dialog", { name: "사진 상세" }).getByRole("button", { name: "닫기" }).click();

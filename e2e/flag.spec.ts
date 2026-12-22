@@ -19,6 +19,7 @@ const rpcs = (page: Page, fn: string) => page.evaluate((f) =>
 test("1) 가족은 사진을 열어 이유와 함께 가리기 요청 → 창이 닫히고 관리자 알림을 부른다", async ({ page }) => {
   await boot(page, { role: "family", push: "ok" });
   await page.getByRole("button", { name: /님의 사진 열기/ }).first().click();
+  await page.getByRole("button", { name: "더보기" }).click();
   await page.getByRole("button", { name: "🚩 이 사진 가리기 요청" }).click();
   await page.getByLabel("가리기 요청 이유").fill("제가 눈 감고 나왔어요");
   await page.getByRole("region", { name: "가리기 요청" }).getByRole("button", { name: "🚩 가리기 요청" }).click();
@@ -52,6 +53,7 @@ test("3) 관리자 '다시 보이기'", async ({ page }) => {
 test("4) 가족에게는 요청 버튼이 보인다 (관리자 처리 상자는 없다)", async ({ page }) => {
   await boot(page, { role: "family" });
   await page.getByRole("button", { name: /님의 사진 열기/ }).first().click();
+  await page.getByRole("button", { name: "더보기" }).click();
   await expect(page.getByRole("button", { name: "🚩 이 사진 가리기 요청" })).toBeVisible();
   await expect(page.getByRole("region", { name: "가리기 요청 처리" })).toHaveCount(0);
 });

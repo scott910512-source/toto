@@ -24,6 +24,7 @@ const calls = (page: Page) => page.evaluate(() => (window as any).__E2E.calls as
 
 test("1) 전체화면에서 삭제를 누르면 확인창이 그 위에 바로 보이고, 눌러서 지울 수 있다", async ({ page }) => {
   const viewer = await openPhoto(page);
+  await viewer.getByRole("button", { name: "더보기" }).click();
   await viewer.getByRole("button", { name: /삭제/ }).click();
 
   const confirm = page.getByRole("dialog", { name: "확인" });
@@ -37,6 +38,7 @@ test("1) 전체화면에서 삭제를 누르면 확인창이 그 위에 바로 �
 
 test("2) 취소하면 아무것도 지우지 않고 전체화면으로 돌아온다", async ({ page }) => {
   const viewer = await openPhoto(page);
+  await viewer.getByRole("button", { name: "더보기" }).click();
   await viewer.getByRole("button", { name: /삭제/ }).click();
   const confirm = page.getByRole("dialog", { name: "확인" });
   await confirm.getByRole("button", { name: "취소" }).click({ timeout: 5_000 });
@@ -47,6 +49,7 @@ test("2) 취소하면 아무것도 지우지 않고 전체화면으로 돌아온
 
 test("3) 수정창도 전체화면 위에 열려 바로 입력할 수 있다", async ({ page }) => {
   const viewer = await openPhoto(page);
+  await viewer.getByRole("button", { name: "더보기" }).click();
   await viewer.getByRole("button", { name: /수정/ }).click();
   const edit = page.getByRole("dialog", { name: /수정/ });
   await expect(edit).toBeVisible();

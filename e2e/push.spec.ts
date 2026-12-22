@@ -84,6 +84,7 @@ test("3) 홈의 권유 띠 — 켜기, 또는 나중에(2주)", async ({ page })
 test("4) 댓글을 달면 알림 함수를 부른다 (받을 사람은 DB 가 정함)", async ({ page }) => {
   await boot(page, { push: "ok" }, "#/gallery");
   await page.locator('button[aria-label$="사진 열기"]').first().click();
+  await page.locator(".detail-cmt-toggle").click();
   const box = page.getByLabel("댓글 내용");
   await box.fill("너무 귀엽다");
   await box.press("Enter");
