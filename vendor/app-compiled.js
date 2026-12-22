@@ -235,7 +235,7 @@ const {
 const AL = window.TotoCore.Album;
 
 // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-const APP_VERSION = "v9.2";
+const APP_VERSION = "v9.3";
 
 /* ========================================================================
    1. Supabase 초기화 + Firestore 호환 계층
@@ -7972,6 +7972,21 @@ const AlbumPicker = ({
     value: a.id
   }, a.emoji, " ", a.title))));
 };
+
+/* 비공개 버킷이라 표시용 서명 URL 을 따로 발급받아 붙인다 (갤러리·저장한 사진 공용).
+   영상 원본은 <img> 로 못 그린다 — 표시용 주소는 미리보기(첫 프레임)만 쓴다 */
+const withPhotoUrls = async rows => {
+  const map = await signPaths(rows.flatMap(p => AL.isVideo(p) ? [p.thumbPath, p.previewPath] : [p.thumbPath, p.previewPath, p.storagePath]));
+  return rows.map(p => AL.isVideo(p) ? {
+    ...p,
+    url: map[p.previewPath] || map[p.thumbPath] || null,
+    thumbUrl: map[p.thumbPath] || map[p.previewPath] || null
+  } : {
+    ...p,
+    url: map[p.previewPath] || map[p.storagePath] || map[p.thumbPath] || null,
+    thumbUrl: map[p.thumbPath] || map[p.previewPath] || map[p.storagePath] || null
+  });
+};
 const usePhotos = (max = 300) => {
   const [photos, setPhotos] = useState(null);
   const w = useDbWatch("photos");
@@ -7984,19 +7999,8 @@ const usePhotos = (max = 300) => {
         ...d.data()
       }));
       for (const p of rows) egressMeter.remember(p.storagePath, p.bytes);
-      // 비공개 버킷이라 표시용 서명 URL 을 따로 발급받아 붙인다
-      // 영상 원본은 <img> 로 못 그린다 — 표시용 주소는 미리보기(첫 프레임)만 쓴다
-      const map = await signPaths(rows.flatMap(p => AL.isVideo(p) ? [p.thumbPath, p.previewPath] : [p.thumbPath, p.previewPath, p.storagePath]));
-      if (!alive) return;
-      setPhotos(rows.map(p => AL.isVideo(p) ? {
-        ...p,
-        url: map[p.previewPath] || map[p.thumbPath] || null,
-        thumbUrl: map[p.thumbPath] || map[p.previewPath] || null
-      } : {
-        ...p,
-        url: map[p.previewPath] || map[p.storagePath] || map[p.thumbPath] || null,
-        thumbUrl: map[p.thumbPath] || map[p.previewPath] || map[p.storagePath] || null
-      }));
+      const withUrls = await withPhotoUrls(rows);
+      if (alive) setPhotos(withUrls);
     }, e => {
       w.fail(e);
       if (alive) setPhotos([]);
@@ -10577,14 +10581,14 @@ const Saved = () => {
       setLoaded(true);
       return;
     }
-    Promise.all(docs.map(d => COL.photos().doc(d.photoRef || d.id).get().catch(() => null))).then(snaps => {
+    Promise.all(docs.map(d => COL.photos().doc(d.photoRef || d.id).get().catch(() => null))).then(snaps => withPhotoUrls(snaps.filter(s => s && s.exists).map(s => ({
+      id: s.id,
+      ...s.data()
+    })))).then(rows => {
       if (!active) return;
       const m = {};
-      snaps.forEach(s => {
-        if (s && s.exists) m[s.id] = {
-          id: s.id,
-          ...s.data()
-        };
+      rows.forEach(p => {
+        m[p.id] = p;
       });
       setPhotos(m);
       setLoaded(true);
@@ -10605,7 +10609,7 @@ const Saved = () => {
     className: "font-bold text-lg text-slate-800 dark:text-white"
   }, "\uD83D\uDD16 \uB0B4 \uC800\uC7A5"), !loaded ? /*#__PURE__*/React.createElement(Spinner, null) : list.length === 0 ? /*#__PURE__*/React.createElement(Card, {
     className: "p-8 text-center text-sm text-slate-400"
-  }, "\uC800\uC7A5\uD55C \uC0AC\uC9C4\uC774 \uC5C6\uC5B4\uC694.", /*#__PURE__*/React.createElement("br", null), "\uAC24\uB7EC\uB9AC\uC5D0\uC11C \uD83D\uDD16 \uBC84\uD2BC\uC73C\uB85C \uC800\uC7A5\uD574\uBCF4\uC138\uC694.") : /*#__PURE__*/React.createElement("div", {
+  }, "\uC800\uC7A5\uD55C \uC0AC\uC9C4\uC774 \uC5C6\uC5B4\uC694.", /*#__PURE__*/React.createElement("br", null), "\uC0AC\uC9C4\uC758 \u2606 \uB97C \uB204\uB974\uBA74 \uC5EC\uAE30\uC5D0 \uBAA8\uC5EC\uC694.") : /*#__PURE__*/React.createElement("div", {
     className: "grid grid-cols-3 gap-2"
   }, list.map((p, i) => /*#__PURE__*/React.createElement(PhotoCard, {
     key: p.id,

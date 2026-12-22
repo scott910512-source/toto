@@ -37,3 +37,19 @@ test("3) 즐겨찾기가 없으면 안내", async ({ page }) => {
   await page.getByRole("button", { name: "즐겨찾기만 보기" }).click();
   await expect(page.getByText("즐겨찾기한 사진이 없어요.")).toBeVisible();
 });
+
+test("4) 더보기 › 저장한 사진에 실제 사진이 보이고, 누르면 크게 열린다", async ({ page }) => {
+  await open(page);
+  // 이미 즐겨찾기해 둔 사진 (가짜 DB 의 upsert 는 줄을 남기지 않아 직접 넣는다)
+  await page.evaluate(() => {
+    const db = (window as any).__E2E.db;
+    db.saved_photos.push({ user_id: db.profiles[0].id, media_id: db.media[0].id, created_at: new Date().toISOString() });
+    location.hash = "#/more/saved";
+  });
+  await expect(page.getByRole("heading", { name: "🔖 내 저장" })).toBeVisible();
+  const img = page.locator(".photo-card img");
+  await expect(img).toHaveCount(1);
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await page.locator('.photo-card button[aria-label$="사진 열기"]').click();
+  await expect(page.getByRole("dialog", { name: "사진 상세" }).locator("img").first()).toBeVisible();
+});

@@ -52,10 +52,18 @@ export function timeAgo(v: unknown, now: Date): string {
   return `${k.getUTCMonth() + 1}월 ${k.getUTCDate()}일`;
 }
 
+/** 접속 현황 통계에서 빼는 점검용 계정 (Test · 백업담당자 · 확인용).
+    계정과 권한은 그대로 두고 이 목록에서만 안 보인다. 이름은 바뀔 수 있어 id 로 고른다. */
+export const ACCESS_HIDDEN: ReadonlySet<string> = new Set([
+  "dd3e6bdd-1e09-4100-8030-201ef475b753",
+  "d7bab053-849c-48ad-8393-a9312ca44260",
+  "104c880d-29bd-4467-8f92-6969c2c0b865",
+]);
+
 export function accessSummary(users: readonly AccessUser[], now: Date): { rows: AccessRow[]; todayCount: number; weekCount: number } {
   const today = kstDay(now);
   const days7 = Array.from({ length: 7 }, (_, i) => kstDay(new Date(now.getTime() - (6 - i) * DAY)));
-  const rows = (users || []).map((u) => {
+  const rows = (users || []).filter((u) => !ACCESS_HIDDEN.has(u.uid)).map((u) => {
     const set = new Set(Array.isArray(u.loginDays) ? u.loginDays.map(String) : []);
     const week = days7.map((d) => set.has(d));
     const lastLogin = toDate(u.lastLogin);

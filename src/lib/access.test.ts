@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { accessSummary, timeAgo, kstDay } from "./access";
+import { accessSummary, timeAgo, kstDay, ACCESS_HIDDEN } from "./access";
 import { newMedals } from "./medals";
 
 const NOW = new Date("2026-12-21T12:00:00+09:00");
@@ -45,4 +45,16 @@ describe("newMedals — 아직 축하 안 한 메달", () => {
   it("처음이면 딴 메달 모두", () => expect(newMedals(u, null).map((m) => m.id)).toEqual(["login3", "letter1"]));
   it("본 것은 빼고", () => expect(newMedals(u, ["login3"]).map((m) => m.id)).toEqual(["letter1"]));
   it("다 봤으면 없음", () => expect(newMedals(u, ["login3", "letter1"])).toEqual([]));
+});
+
+describe("accessSummary — 점검용 계정", () => {
+  it("목록에도 오늘·이번 주 인원에도 안 들어간다", () => {
+    const at = "2026-12-21T08:00:00+09:00";
+    const s = accessSummary([
+      { uid: "a", name: "할머니", loginDays: ["2026-12-21"], lastLogin: at },
+      ...[...ACCESS_HIDDEN].map((uid) => ({ uid, name: "Test", loginDays: ["2026-12-21"], lastLogin: at })),
+    ], NOW);
+    expect(s.rows.map((r) => r.uid)).toEqual(["a"]);
+    expect([s.todayCount, s.weekCount]).toEqual([1, 1]);
+  });
 });
