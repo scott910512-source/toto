@@ -1,7 +1,7 @@
 # 또또 사진 저장소 — 홈어시스턴트 애드온
 # 서버 코드는 desktop-store/server.mjs · backup.mjs 와 같다 (tools/sync-ha-addon.mjs 로 복사, 테스트가 같은지 확인)
 name: 또또 사진 저장소
-version: "1.3.1"
+version: "1.3.2"
 slug: toto_store
 description: 또또 아기수첩의 사진·영상 원본을 이 기기 하드디스크에 저장하고 매일 백업합니다
 url: https://github.com/scott910512-source/toto/tree/claude/baby-care-firebase-app-QPyK0/desktop-store

@@ -35,7 +35,7 @@ import { execFile } from "node:child_process";
 import { pipeline } from "node:stream";
 import { createBackup } from "./backup.mjs";
 
-export const VERSION = "1.3.1";
+export const VERSION = "1.3.2";
 
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*(\/[A-Za-z0-9][A-Za-z0-9_-]*)*\.[a-z0-9]{1,5}$/;
 const RESERVED_TOP = new Set(["mirror", "backups"]);   // /data 안의 백업 폴더 — 키로 못 쓴다

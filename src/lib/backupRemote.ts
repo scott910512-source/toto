@@ -159,6 +159,18 @@ export async function buildBackup(c: RemoteConfig, o: BuildOptions): Promise<Bac
     }
   }
 
+  // 편지 사진(Storage)은 예전처럼 편지 안에 넣어 담는다 — 가져오기가 그대로 되살린다
+  if (o.withPhotos) {
+    for (const r of records as unknown as Row[]) {
+      if (r.image || typeof r.imagePath !== "string") continue;
+      try {
+        const { bytes, mime } = await downloadObject(c, token, r.imagePath);
+        r.image = toDataUrl(bytes, mime);
+        delete r.imagePath;
+      } catch { failed.push(String(r.id)); }
+    }
+  }
+
   return {
     exportedAt: new Date().toISOString(),
     version: BACKUP_VERSION,

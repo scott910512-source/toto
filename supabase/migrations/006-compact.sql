@@ -1483,3 +1483,29 @@ insert into public.media_private (media_id, family_id, gps)
 update public.media m set gps = null
   from public.media_private p
  where p.media_id = m.id and m.gps is not null and p.gps = m.gps;
+drop policy if exists family_media_select on storage.objects;
+create policy family_media_select on storage.objects
+  for select using (
+    bucket_id = 'family-media'
+    and public.can_view()
+    and (
+      (
+        (storage.foldername(name))[1] = public.my_family_id()::text
+        and (
+          case when (storage.foldername(name))[2] = 'letters' then
+            owner = auth.uid()
+            or exists (select 1 from public.records r
+                        where r.type = 'letter' and r.id::text = (storage.foldername(objects.name))[3])
+          else
+            public.can_read_media_path(name)
+            or (owner = auth.uid() and public.can_upload())
+          end
+          or public.is_admin()
+        )
+      )
+      or (
+        (storage.foldername(name))[1] ~ '^\d{4}$'
+        and public.can_read_media_path(name)
+      )
+    )
+  );

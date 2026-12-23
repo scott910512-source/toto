@@ -255,8 +255,10 @@ export function createBackup(cfg) {
 
       // 2) Supabase 파일 미러 — 없는 것만, 동시에 3개까지
       const want = new Map();   // storage 경로 → 파일
-      for (const m of media) {
-        for (const p of [m.thumb_path, m.preview_path, m.storage_path]) {
+      const paths = media.map((m) => [m.thumb_path, m.preview_path, m.storage_path]);
+      paths.push(records.map((r) => r.data && r.data.imagePath));   // 💌 편지 사진
+      for (const list of paths) {
+        for (const p of list) {
           if (!p || String(p).startsWith("desk:") || want.has(p)) continue;   // desk 원본은 이미 /data/<key>
           const f = mirrorFile(mirrorDir, String(p));
           if (!f) { counts.failed++; log("미러 건너뜀(경로 이상)", String(p).slice(0, 80)); continue; }

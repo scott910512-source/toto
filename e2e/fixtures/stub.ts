@@ -462,6 +462,7 @@ export function stubScript(seed: Seed = {}): string {
         window.__E2E.calls.push({ op: "upload", path: p, size: f && f.size, type: o && o.contentType, n: window.__E2E.uploadN });
         // 실패 흉내: window.__E2E.failUpload = [N, …] 번째 업로드가 실패한다
         if ((window.__E2E.failUpload || []).indexOf(window.__E2E.uploadN) >= 0) return Promise.resolve({ data: null, error: { message: "Failed to fetch" } });
+        if (/\\/letters\\//.test(p)) PATH[p] = URL.createObjectURL(window.__E2E.badUpload ? new Blob(["x"]) : f);   // 💌 올린 편지 사진은 다시 받을 수 있다
         return Promise.resolve({ data: { path: p }, error: null });
       },
       remove: function (ps) { window.__E2E.calls.push({ op: "removeFiles", paths: ps }); return Promise.resolve({ error: null }); }

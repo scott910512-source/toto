@@ -45,7 +45,7 @@ const PREVIEWS = [
 /* 백업 계정이 보는 자료 */
 const BACKUP = {
   families: [{ id: "fam-1", name: "또또네", baby: { name: "또또", birthDate: "2026-12-01" } }],
-  records: Array.from({ length: 5 }, (_, i) => ({ id: `r${i}`, type: "feed", at: `2026-12-0${i + 1}T01:00:00Z`, created_at: "2026-12-01T00:00:00Z", created_by: "u-mom", creator_name: "엄마", data: { ml: 100 + i } })),
+  records: Array.from({ length: 5 }, (_, i) => ({ id: `r${i}`, type: "feed", at: `2026-12-0${i + 1}T01:00:00Z`, created_at: "2026-12-01T00:00:00Z", created_by: "u-mom", creator_name: "엄마", data: { ml: 100 + i, ...(i === 4 ? { imagePath: "fam-1/letters/r4/a_p.jpg" } : {}) } })),
   media: [
     { id: "p1", type: "image", storage_path: "desk:fam-1/2026/12/p1_o.jpg", preview_path: "fam-1/2026/12/p1_p.jpg", thumb_path: "fam-1/2026/12/p1_t.jpg", vis: "parents", uploaded_at: "2026-12-02T00:00:00Z", uploaded_by: "u-mom" },
     { id: "p2", type: "image", storage_path: "fam-1/2026/12/p2_o.jpg", preview_path: "fam-1/2026/12/p2_p.jpg", thumb_path: "fam-1/2026/12/p2_t.jpg", vis: "public", uploaded_at: "2026-12-03T00:00:00Z", uploaded_by: "u-dad" },
@@ -57,6 +57,7 @@ const BACKUP = {
 const FILES = {
   "fam-1/2026/12/p1_p.jpg": "P1-PREVIEW", "fam-1/2026/12/p1_t.jpg": "P1-THUMB",
   "fam-1/2026/12/p2_o.jpg": "P2-ORIGINAL", "fam-1/2026/12/p2_p.jpg": "P2-PREVIEW", "fam-1/2026/12/p2_t.jpg": "P2-THUMB",
+  "fam-1/letters/r4/a_p.jpg": "LETTER-PIC",
   "fam-1/2026/12/p3_o.mp4": "P3-VIDEO", "fam-1/2026/12/p3_p.jpg": "P3-PREVIEW",
   // broken_t.jpg 는 일부러 실패
 };
@@ -446,7 +447,7 @@ test("백업 실행: 날짜 폴더 JSON + manifest + 미러, desk: 건너뜀, �
   assert.equal(app.baby.name, "또또");
   assert.deepEqual(app.photos.find((p) => p.id === "p2").gps, { lat: 37.5, lng: 127 });   // 위치는 따로 있는 표에서 합친다
   const man = await read("manifest.json");
-  assert.deepEqual(man.counts, { records: 5, media: 3, albums: 1, files: 8, downloaded: 7, skipped: 0, failed: 1 });
+  assert.deepEqual(man.counts, { records: 5, media: 3, albums: 1, files: 9, downloaded: 8, skipped: 0, failed: 1 });
   assert.ok(man.startedAt && man.finishedAt && man.app.includes("toto-desktop-store"));
   const crypto = await import("node:crypto");
   for (const f of ["records.json", "media.json", "albums.json", "family.json", "backup-2026-12-10.json"]) {
@@ -470,7 +471,7 @@ test("백업 실행: 날짜 폴더 JSON + manifest + 미러, desk: 건너뜀, �
   const s = await (await reqB("GET", "/backup/status", { token: TOK.mom })).json();
   assert.equal(s.running, false);
   assert.equal(s.lastRun.ok, true);
-  assert.deepEqual(s.lastRun.counts, { records: 5, media: 3, albums: 1, files: 8, downloaded: 7, skipped: 0, failed: 1 });
+  assert.deepEqual(s.lastRun.counts, { records: 5, media: 3, albums: 1, files: 9, downloaded: 8, skipped: 0, failed: 1 });
   assert.ok(s.lastRun.bytes > 0 && s.lastRun.startedAt && s.lastRun.finishedAt);
   assert.equal(s.ok, true); assert.deepEqual(s.counts, s.lastRun.counts);
   const persisted = JSON.parse(await fs.readFile(path.join(bdir, "last-run.json"), "utf8"));
@@ -487,7 +488,7 @@ test("두 번째 실행은 이미 받은 미러 파일을 건너뛴다", async (
   assert.equal(r.started, true);
   const info = await r.promise;
   assert.equal(info.ok, true);
-  assert.deepEqual(info.counts, { records: 5, media: 3, albums: 1, files: 8, downloaded: 0, skipped: 7, failed: 1 });
+  assert.deepEqual(info.counts, { records: 5, media: 3, albums: 1, files: 9, downloaded: 0, skipped: 8, failed: 1 });
   const signs = supaCalls.filter((c) => c.startsWith("POST /storage/v1/object/sign/")).length - signsBefore;
   assert.equal(signs, 1);   // 실패했던 파일만 다시 시도
 });

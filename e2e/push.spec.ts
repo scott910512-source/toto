@@ -21,9 +21,15 @@ const fakePush = () => {
       return Promise.resolve(sub);
     },
   };
-  Object.defineProperty(ServiceWorkerContainer.prototype, "ready", { get: () => Promise.resolve({ pushManager: pm }) });
+  // Playwright 의 WebKit 에는 알림 기능이 아예 없다 — 없으면 빈 껍데기를 먼저 만든다
+  const w = window as unknown as Record<string, unknown>;
+  if (!("PushManager" in window)) w.PushManager = class {};
+  if (!("Notification" in window)) w.Notification = class {};
+  const fakeReady = { configurable: true, get: () => Promise.resolve({ pushManager: pm }) };
+  if ("serviceWorker" in navigator) Object.defineProperty(ServiceWorkerContainer.prototype, "ready", fakeReady);
+  else Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: Object.defineProperty(new EventTarget(), "ready", fakeReady) });
   let perm = "default";
-  Object.defineProperty(Notification, "permission", { get: () => perm });
+  Object.defineProperty(Notification, "permission", { configurable: true, get: () => perm });
   Notification.requestPermission = () => { perm = "granted"; return Promise.resolve("granted" as NotificationPermission); };
 };
 

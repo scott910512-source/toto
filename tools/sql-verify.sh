@@ -665,6 +665,30 @@ expect "남의 사진 번호로 위치를 덮어쓰지 못한다"       "$(askq 
 expect "위치를 고치면 옮겨 적힌다"                    "$(askq "$A_PARENT" "with u as (update public.media set gps = jsonb_build_object('lat', 35) where id = '$GP' returning gps) select coalesce(gps::text, 'null') from u" authenticated commit) $(one "select gps ->> 'lat' from public.media_private where media_id = '$GP'")" "null 35"
 one "delete from public.media where id in ('$GP', '$GS')" >/dev/null
 expect "사진을 지우면 위치도 지워진다"                "$(one "select count(*) from public.media_private where media_id in ('$GP', '$GS')")" 0
+echo "▶ v9.10 · 편지 사진은 그 편지를 볼 수 있는 사람만"
+LV=$(one "insert into public.records (type, family_id, created_by, data) values ('letter', '$FA', '$A_FAMILY', jsonb_build_object('vis', 'private')) returning id")
+LW=$(one "insert into public.records (type, family_id, created_by, data) values ('letter', '$FA', '$A_ADMIN', jsonb_build_object('vis', 'public')) returning id")
+MM=$(one "insert into public.records (type, family_id, created_by, data) values ('memo', '$FA', '$A_ADMIN', jsonb_build_object('vis', 'public')) returning id")
+PV="$FA/letters/$LV/a_p.jpg"; PW="$FA/letters/$LW/a_p.jpg"; PM="$FA/letters/$MM/a_p.jpg"
+for x in "$PV $A_FAMILY" "$PW $A_ADMIN" "$PM $A_ADMIN"; do set -- $x; one "insert into storage.objects (bucket_id, name, owner) values ('family-media', '$1', '$2')" >/dev/null; done
+expect "나만보기 편지 사진: 쓴 친척은 본다"           "$(ask "$A_FAMILY" "$PV")" 1
+expect "관리자도 본다"                                "$(ask "$A_ADMIN" "$PV")" 1
+expect "조부모는 못 본다"                             "$(ask "$A_GRAND" "$PV")" 0
+expect "관리자 아닌 부모도 못 본다"                   "$(run -d "$DB" -c "update public.profiles set role = 'parent' where id = '$A_PARENT'" >/dev/null; ask "$A_PARENT" "$PV")" 0
+expect "다른집 관리자도 못 본다"                      "$(ask "$B_ADMIN" "$PV")" 0
+expect "전체공개 편지 사진은 친척도 본다"             "$(ask "$A_FAMILY" "$PW")" 1
+expect "전체공개라도 다른집은 못 본다"                "$(ask "$B_ADMIN" "$PW")" 0
+expect "차단된 친척은 못 본다"                        "$(ask "$A_BLOCKED" "$PW")" 0
+expect "편지가 아닌 기록 번호로는 안 열린다"          "$(ask "$A_GRAND" "$PM")" 0
+one "update public.records set data = jsonb_build_object('vis', 'private') where id = '$LW'" >/dev/null
+expect "나만보기로 바꾸면 바로 닫힌다"                "$(ask "$A_FAMILY" "$PW")" 0
+one "insert into public.media (id, family_id, storage_path, preview_path, type, bytes, vis, uploaded_by) values ('$GP', '$FA', '$FA/2026/12/z_o.jpg', '$PV', 'image', 1, 'public', '$A_GRAND')" >/dev/null
+expect "사진 행에 경로를 적어도 안 열린다"            "$(ask "$A_GRAND" "$PV")" 0
+expect "남은 남의 편지 사진을 못 지운다"              "$(askw "$A_GRAND" "$PW" delete)" 0
+expect "쓴 친척은 자기 편지 사진을 지울 수 있다"      "$(askw "$A_FAMILY" "$PV" delete)" 1
+one "delete from public.media where id = '$GP'" >/dev/null
+one "delete from public.records where id in ('$LV', '$LW', '$MM')" >/dev/null
+
 # 이미 있던 위치 옮기기: 트리거를 잠시 끄고 옛 행을 흉내 낸 뒤 006 을 다시 실행한다 (아래 휴대폰용 SQL 이 그 역할)
 one "alter table public.media disable trigger media_gps_move_trg" >/dev/null
 one "insert into public.media (id, family_id, storage_path, type, bytes, vis, uploaded_by, gps) values ('$GP', '$FA', '$FA/2026/12/old9_o.jpg', 'image', 1024, 'public', '$A_ADMIN', jsonb_build_object('lat', 33))" >/dev/null

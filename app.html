@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.9"></script>
+  <script src="vendor/toto-core.js?v=9.10"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.9"></script>
+  <script src="vendor/toto-sql.js?v=9.10"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.9" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.10" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -522,7 +522,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.9";
+  const APP_VERSION = "v9.10";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1404,14 +1404,14 @@
     return items;
   };
 
-  const addRecord = async (type, data, user, profile) => {
+  const addRecord = async (type, data, user, profile, opt) => {
     return COL.records().add({
       type, ...data,
       createdBy: user.uid,
       creatorName: (profile && profile.name) || (user.email || "").split("@")[0],
       at: data.at || TS(),       // 기록 대상 시각
       createdAt: TS(),           // 서버 생성 시각
-    });
+    }, opt);
   };
   const deleteRecord = (id) => COL.records().doc(id).delete();
 
@@ -6957,6 +6957,47 @@
     );
   };
 
+  /* 💌 편지 사진은 Storage 에 둔다 (v9.10) — 예전에는 편지 글(data.image) 속에 통째로 들어 있어
+     편지함을 불러올 때마다 사진까지 다시 받았다(1MB 가까이). 이제 경로(data.imagePath)만 남긴다.
+     경로: <가족>/letters/<편지 id>/<이름>_p.jpg — 누가 볼 수 있는지는 DB 가 그 편지와 똑같이 정한다
+     (나만보기로 바꾸면 사진도 바로 닫힌다). _p.jpg 라서 서비스워커가 폰에 담아 두고 다시 안 받는다. */
+  const LETTER_IMG_RE = /^data:image\/jpeg;base64,/;
+  const letterImgPath = async (letterId, name) => {
+    if (!store.familyId()) await loadFamily();
+    const fam = store.familyId();
+    if (!fam) throw new Error("가족 정보를 찾을 수 없어요. 다시 로그인해주세요.");
+    return `${fam}/letters/${letterId}/${name}_p.jpg`;
+  };
+  const putLetterImg = async (letterId, dataUrl) => {
+    const path = await letterImgPath(letterId, AL.newMediaId().slice(0, 8));
+    const { error } = await sb.storage.from(BUCKET).upload(path, dataUrlToFile(dataUrl, "letter.jpg"), { contentType: "image/jpeg" });
+    if (error) throw error;
+    return path;
+  };
+  /* 예전 편지 속 사진을 하나 옮긴다: 올리고 → 받아서 똑같은지 확인하고 → 그 뒤에만 편지 글에서 뺀다 */
+  const moveLetterImg = async (l) => {
+    const file = dataUrlToFile(l.image, "letter.jpg");
+    const path = await letterImgPath(l.id, "m");            // 이름을 고정 — 두 기기가 동시에 해도 한 파일
+    await sb.storage.from(BUCKET).upload(path, file, { contentType: "image/jpeg" });   // 이미 있으면 오류 → 아래 확인이 판단한다
+    const got = new Uint8Array(await (await fetchSigned(path)).arrayBuffer());
+    const want = new Uint8Array(await file.arrayBuffer());
+    if (got.length !== want.length || got.some((b, i) => b !== want[i])) throw new Error("옮긴 사진이 달라요");
+    const now = await COL.records().doc(l.id).get();
+    if (!now.exists || now.data().image !== l.image) return;  // 그 사이 고쳤으면 건드리지 않는다
+    await COL.records().doc(l.id).update({ image: null, imagePath: path });
+  };
+  const useLetterUrls = (list) => {
+    const [urls, setUrls] = useState({});
+    const key = (list || []).map((l) => (l.image ? "" : l.imagePath || "")).filter(Boolean).join("|");
+    useEffect(() => {
+      if (!key) return;
+      let alive = true;
+      signPaths(key.split("|")).then((m) => { if (alive) setUrls(m); });
+      return () => { alive = false; };
+    }, [key]);
+    return urls;
+  };
+
   // 관리자 답장 입력 (편지 작성자와 관리자만 답장을 봄)
   const ReplyBox = ({ letter, onSaved }) => {
     const { profile } = useAuth();
@@ -7011,8 +7052,21 @@
     const [who, setWho] = useState("all"); // 등록자별 필터
     const items = visible && (who === "all" ? visible : visible.filter((l) => l.createdBy === who));
     const [editorOpen, setEditorOpen] = useState(false);
+    const [moveTick, setMoveTick] = useState(0);
     const [editing, setEditing] = useState(null); // 수정할 편지
     const [viewing, setViewing] = useState(null); // 열람할 편지
+    const urls = useLetterUrls(visible);
+    const srcOf = (l) => l.image || urls[l.imagePath] || null;
+    // 예전 편지 속 사진 옮기기 — 쓴 사람이나 관리자가 편지함을 열면 조용히. 실패하면 그대로 두고 다음에 다시
+    const moved = useRef(new Set());
+    useEffect(() => {
+      if (editorOpen) return;
+      const l = (visible || []).find((x) => LETTER_IMG_RE.test(x.image || "") && (isAdmin || x.createdBy === user.uid) && !moved.current.has(x.id));
+      if (!l || moved.current.busy) return;
+      moved.current.add(l.id); moved.current.busy = true;
+      moveLetterImg(l).catch((e) => console.warn("편지 사진 옮기기", e && e.message))
+        .finally(() => { moved.current.busy = false; setMoveTick((n) => n + 1); });
+    }, [all, editorOpen, moveTick]);
     const baby = useBaby();
     const toast = useToast();
     /* 바로 바뀐 것처럼 보이게 (가족 정보 실시간 갱신이 늦거나 없어도).
@@ -7041,7 +7095,8 @@
     }, [visible]);
 
     const openNew = () => { setEditing(null); setEditorOpen(true); };
-    const openEdit = (l) => { setEditing(l); setEditorOpen(true); };
+    const openEdit = (l) => { setEditing((all || []).find((x) => x.id === l.id) || l);   // 사진을 옮긴 뒤의 최신 것으로
+      setEditorOpen(true); };
 
     return (
       <div className="p-4 space-y-4 pb-safe">
@@ -7078,13 +7133,13 @@
             {items.map((l) => (
               <Card key={l.id} className="overflow-hidden active:scale-[.99] transition">
                 <button onClick={() => setViewing(l)} className="block w-full text-left">
-                  {l.image && <img src={l.image} alt="" className="w-full max-h-48 object-cover" />}
+                  {(l.image || l.imagePath) && (srcOf(l) ? <img src={srcOf(l)} alt="" className="letter-img w-full max-h-48 object-cover" /> : <div className="h-48 bg-slate-100 dark:bg-slate-700" />)}
                   <div className="p-4">
                     <div className="flex items-center justify-between mb-1 gap-2">
                       <h3 className="font-bold text-slate-800 dark:text-white truncate">{isPrivate(l) && "🔒 "}{l.title || "(제목 없음)"}</h3>
                       <div className="flex items-center gap-1 shrink-0">
                         {l.reply && (isAdmin || l.createdBy === user.uid) && <span className="text-[12px] bg-violet-100 text-violet-600 dark:bg-violet-900/40 rounded-full px-1.5 py-0.5">{l.replyAuto ? "🍼 답장" : "💜 답장"}</span>}
-                        {l.image && <span className="text-xs text-slate-300">🖼️</span>}
+                        {(l.image || l.imagePath) && <span className="text-xs text-slate-300">🖼️</span>}
                       </div>
                     </div>
                     <p className="text-sm text-slate-500 dark:text-slate-300 line-clamp-2" style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{l.body}</p>
@@ -7100,7 +7155,7 @@
         <Modal open={!!viewing} onClose={() => setViewing(null)} title="💌 편지">
           {viewing && (
             <div className="space-y-3">
-              {viewing.image && <img src={viewing.image} alt="첨부 이미지" className="w-full rounded-xl" />}
+              {srcOf(viewing) && <img src={srcOf(viewing)} alt="첨부 이미지" className="w-full rounded-xl" />}
               <h3 className="text-lg font-bold text-slate-800 dark:text-white">{viewing.title || "(제목 없음)"}</h3>
               <p className="text-[12px] text-slate-400">💛 {viewing.creatorName} · {fmtDateTime(viewing.at)}</p>
               <p className="text-sm text-slate-700 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">{viewing.body}</p>
@@ -7117,26 +7172,27 @@
               {(isAdmin || viewing.createdBy === user.uid) && (
                 <div className="flex gap-2 pt-2">
                   <Btn variant="lavender" className="flex-1 text-sm py-2.5" onClick={() => { const l = viewing; setViewing(null); openEdit(l); }}>✏️ 수정</Btn>
-                  <Btn variant="danger" className="flex-1 text-sm py-2.5" onClick={async () => { if (await confirm("이 편지를 삭제할까요?")) { deleteRecord(viewing.id); if (viewing.createdBy) COL.users().doc(viewing.createdBy).update({ letterCount: SV.increment(-1) }).catch(() => {}); setViewing(null); } }}>🗑️ 삭제</Btn>
+                  <Btn variant="danger" className="flex-1 text-sm py-2.5" onClick={async () => { if (await confirm("이 편지를 삭제할까요?")) { const gone = viewing.imagePath; deleteRecord(viewing.id).then(() => gone && removeStorage([gone])).catch((e) => toast(errMsg(e), "error")); if (viewing.createdBy) COL.users().doc(viewing.createdBy).update({ letterCount: SV.increment(-1) }).catch(() => {}); setViewing(null); } }}>🗑️ 삭제</Btn>
                 </div>
               )}
             </div>
           )}
         </Modal>
 
-        <LetterEditor open={editorOpen} onClose={() => setEditorOpen(false)} letter={editing} />
+        <LetterEditor open={editorOpen} onClose={() => setEditorOpen(false)} letter={editing} imageUrl={editing ? srcOf(editing) : null} />
       </div>
     );
   };
 
   // 편지 작성/수정 모달
-  const LetterEditor = ({ open, onClose, letter }) => {
+  const LetterEditor = ({ open, onClose, letter, imageUrl }) => {
     const { user, profile } = useAuth();
     const toast = useToast();
     const baby = useBaby();
     const [title, setTitle] = useState("");
     const [body, setBody] = useState("");
-    const [image, setImage] = useState(null); // dataURL
+    const [image, setImage] = useState(null); // 새로 고른 사진(dataURL)
+    const [path, setPath] = useState(null);   // 이미 올라가 있는 사진
     const [vis, setVis] = useState("private"); // 편지는 기본 나만보기
     const [busy, setBusy] = useState(false);
     const fileRef = useRef();
@@ -7147,6 +7203,7 @@
       setTitle((letter && letter.title) || "");
       setBody((letter && letter.body) || "");
       setImage((letter && letter.image) || null);
+      setPath((letter && !letter.image && letter.imagePath) || null);
       setVis(letter ? (letter.vis === "public" ? "public" : "private") : "private");
       setBusy(false);
     }, [open, letter && letter.id]);
@@ -7163,11 +7220,16 @@
       if (!body.trim() && !title.trim()) { toast("내용을 입력해주세요.", "error"); return; }
       setBusy(true);
       try {
+        const id = letter ? letter.id : (image ? AL.newMediaId() : undefined);
+        let pic = { image: null, imagePath: image ? null : path };
+        // 올리지 못하면 예전처럼 편지 속에 담는다 — 편지를 잃지 않게. 다음에 편지함을 열 때 옮겨진다
+        if (image) pic = await putLetterImg(id, image).then((p) => ({ image: null, imagePath: p }), () => ({ image, imagePath: null }));
         if (letter) {
-          await COL.records().doc(letter.id).update({ title, body, image: image || null, vis });
+          await COL.records().doc(letter.id).update({ title, body, ...pic, vis });
+          if (letter.imagePath && letter.imagePath !== pic.imagePath) removeStorage([letter.imagePath]);   // 바꾸거나 뺀 옛 사진
           toast("편지를 수정했어요.", "success");
         } else {
-          const ref = await addRecord("letter", { title, body, image: image || null, vis, at: TS() }, user, profile);
+          const ref = await addRecord("letter", { title, body, ...pic, vis, at: TS() }, user, profile, id ? { id } : undefined);
           if (ref && ref.id) notifyPush("letter", ref.id);   // 📣 가족에게 (나만보기면 관리자에게만)
           // 🍼 또또 자동 답장 — 기다리지 않는다. 함수가 없거나 실패해도 편지는 이미 저장됐다
           if (ref && ref.id && !(baby && baby.autoReply === false)) {
@@ -7197,11 +7259,11 @@
           {/* 이미지 첨부 */}
           <input ref={fileRef} type="file" accept="image/*" onChange={pickImage} className="hidden" />
           <input ref={camRef} type="file" accept="image/*" capture="environment" onChange={pickImage} className="hidden" />
-          {image ? (
+          {image || path ? (
             <div className="relative">
-              <img src={image} alt="첨부 미리보기" className="w-full rounded-xl" />
+              <img src={image || imageUrl || undefined} alt="첨부 미리보기" className="w-full rounded-xl" />
               {/* 겉보기는 그대로, 누를 수 있는 영역만 넓힌다 */}
-              <button onClick={() => setImage(null)} aria-label="이미지 제거"
+              <button onClick={() => { setImage(null); setPath(null); }} aria-label="이미지 제거"
                 className="absolute top-0 right-0 w-11 h-11 flex items-center justify-center text-white text-lg">
                 <span className="w-8 h-8 rounded-full bg-black/50 flex items-center justify-center" aria-hidden="true">×</span>
               </button>
@@ -8555,6 +8617,11 @@
             else failed.push(p.id);
           } catch (e) { failed.push(p.id); }
         }
+        // 편지 사진은 예전처럼 편지 안에 넣어 담는다 — 가져오기가 그대로 되살린다
+        for (const r of recs) {
+          if (r.image || !r.imagePath) continue;
+          try { r.image = await fetchPhotoData({ storagePath: r.imagePath }); delete r.imagePath; } catch (e) { failed.push(r.id); }
+        }
         setBackupProg({ label: "파일 만드는 중", done: metas.length, total: metas.length });
 
         const data = {
@@ -9902,7 +9969,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.9"></script>
+  <script src="vendor/app-compiled.js?v=9.10"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

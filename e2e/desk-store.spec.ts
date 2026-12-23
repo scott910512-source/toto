@@ -434,6 +434,8 @@ test.describe("크게 보는 사진은 집에서 먼저 (v9.6)", () => {
 
   test("슬라이드쇼도 집에서 받는다", async ({ page }) => {
     const desk = await open(page, { role: "admin", albumReady: true, photos: 3, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/gallery", { version: "1.3.0" });
+    // 느린 CI 의 WebKit 은 흐린 배경·움직임을 그리느라 4초를 넘겨 Supabase 로 물러난다 — 꾸밈만 끈다
+    await page.addStyleTag({ content: ".ss-backdrop,.ss-vignette{display:none!important} .ss-root *{animation:none!important;transition:none!important}" });
     await page.getByRole("button", { name: /슬라이드쇼/ }).first().click();
     await expect(page.locator(".ss-photo")).toHaveAttribute("src", /^blob:/, { timeout: 8000 });
     await expect.poll(() => previews(desk).length).toBe(3);
