@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.8"></script>
+  <script src="vendor/toto-core.js?v=9.9"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.8"></script>
+  <script src="vendor/toto-sql.js?v=9.9"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.8" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.9" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -522,7 +522,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.8";
+  const APP_VERSION = "v9.9";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1556,7 +1556,7 @@
             </Field>
             <Field label="비밀번호">
               <input className={inputCls} type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                value={pw} onChange={(e) => setPw(e.target.value)} placeholder={mode === "signup" ? "6자 이상" : "비밀번호"} aria-label="비밀번호" />
+                value={pw} onChange={(e) => setPw(e.target.value)} placeholder={mode === "signup" ? "10자 이상" : "비밀번호"} aria-label="비밀번호" />
             </Field>
             {mode === "login" && (
               <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -1630,7 +1630,7 @@
     const [err, setErr] = useState(null);
     useEffect(() => { if (open) { setPw(""); setPw2(""); setErr(null); setBusy(false); } }, [open]);
     const save = async () => {
-      if (pw.length < 6) { setErr("비밀번호는 6자 이상이어야 해요."); return; }
+      if (pw.length < 10) { setErr("비밀번호는 10자 이상이어야 해요."); return; }
       if (pw !== pw2) { setErr("두 비밀번호가 서로 달라요."); return; }
       setErr(null); setBusy(true);
       try {
@@ -1650,7 +1650,7 @@
           <p className="text-sm text-slate-500 dark:text-slate-400">
             {recovery ? "재설정 링크로 들어오셨어요. 새 비밀번호를 정해주세요." : "지금 로그인한 계정의 비밀번호를 바꿔요."}
           </p>
-          <Field label="새 비밀번호 (6자 이상)"><input className={inputCls} type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+          <Field label="새 비밀번호 (10자 이상)"><input className={inputCls} type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
           <Field label="새 비밀번호 확인"><input className={inputCls} type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></Field>
           {err && <p role="alert" className="text-xs text-rose-500">{err}</p>}
           <Btn onClick={save} disabled={busy} className="w-full">{busy ? "저장 중..." : "비밀번호 저장"}</Btn>
@@ -6418,6 +6418,22 @@
     );
   };
 
+  /* 📍 장소 — 지도 위치(GPS)는 부모만 읽는 표에 따로 있다 (media_private). 정보 창을 열 때만 읽는다 */
+  const PhotoPlace = ({ p, parent }) => {
+    const [gps, setGps] = useState(null);
+    useEffect(() => {
+      setGps(null);
+      if (!parent) return;
+      let alive = true;
+      sb.from("media_private").select("gps").eq("media_id", p.id).maybeSingle()
+        .then(({ data }) => { if (alive && data && data.gps) setGps(data.gps); }, () => {});
+      return () => { alive = false; };
+    }, [p.id, parent]);
+    const g = gps || (parent ? p.gps : null);
+    if (!p.place && !g) return null;
+    return <p className="photo-place">📍 {p.place || "찍은 곳"}{g && <a href={`https://maps.google.com/?q=${g.lat},${g.lng}`} target="_blank" rel="noopener" className="text-teal-500 ml-1 underline">지도</a>}</p>;
+  };
+
   const PhotoDetail = ({ list, index, setIndex, uid, saved, onClose }) => {
     const { user, isAdmin } = useAuth();
     const toast = useToast();
@@ -6688,7 +6704,7 @@
               <p>⬆️ 올림 {fmtDateTime(p.createdAt)} · {p.uploaderName}</p>
               <p>🗂 {catLabel}{ready && p.vis ? ` · 공개 범위: ${AL.VIS_LABEL[p.vis] || p.vis}` : ""}</p>
               {(p.people && p.people.length > 0) && <p>👨‍👩‍👧 함께: {p.people.join(", ")}</p>}
-              {p.place && <p>📍 {p.place}{p.gps && <a href={`https://maps.google.com/?q=${p.gps.lat},${p.gps.lng}`} target="_blank" rel="noopener" className="text-teal-500 ml-1 underline">지도</a>}</p>}
+              <PhotoPlace p={p} parent={parent} />
               {(p.tags && p.tags.length > 0) && (
                 <div className="photo-tags flex flex-wrap gap-1.5 pt-0.5">
                   {p.tags.map((t) => <span key={t} className="text-[12px] px-2 py-1 rounded-full bg-violet-50 dark:bg-violet-900/30 text-violet-600 dark:text-violet-300">#{t}</span>)}
@@ -8264,7 +8280,9 @@
     const pct = usage ? Math.min(100, usage.pct) : 0;
     const barCls = pct >= 90 ? "bg-rose-500" : pct >= 70 ? "bg-amber-400" : "bg-teal-500";
     // 옮길 수 있는 것: Supabase 에 원본이 있고 미리보기가 있는 사진
-    const movable = (rows || []).filter((p) => p.storagePath && !isDeskPath(p.storagePath) && p.previewPath && isValidDeskKey(p.storagePath));
+    // (가족 폴더가 아닌 아주 옛날 경로는 데스크탑이 받지 않으므로 세지 않는다)
+    const famDir = `${store.familyId()}/`;
+    const movable = (rows || []).filter((p) => p.storagePath && p.storagePath.startsWith(famDir) && !isDeskPath(p.storagePath) && p.previewPath && isValidDeskKey(p.storagePath));
     const noPreview = (rows || []).filter((p) => p.storagePath && !isDeskPath(p.storagePath) && !p.previewPath).length;
 
     const check = async () => {
@@ -8519,7 +8537,8 @@
           COL.users().get().catch(() => ({ docs: [] })),
           COL.albums().limit(200).get().catch(() => ({ docs: [] })),
         ]);
-        const metas = photoSnap.docs.map((d) => ({ id: d.id, ...d.data() }))
+        const gpsOf = new Map(((await sb.from("media_private").select("media_id,gps")).data || []).map((s) => [s.media_id, s.gps]));   // 찍은 위치 (부모만 읽는 표)
+        const metas = photoSnap.docs.map((d) => ({ id: d.id, ...d.data() })).map((p) => (gpsOf.has(p.id) ? { ...p, gps: gpsOf.get(p.id) } : p))
           .sort((a, b) => toDate(a.createdAt) - toDate(b.createdAt));
         const users = userSnap.docs.map((d) => ({ uid: d.id, ...d.data() }));
         const albums = albumSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -9883,7 +9902,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.8"></script>
+  <script src="vendor/app-compiled.js?v=9.9"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

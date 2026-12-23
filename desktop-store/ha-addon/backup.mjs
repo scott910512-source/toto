@@ -212,11 +212,18 @@ export function createBackup(cfg) {
 
       const fam = await fetchAll(token, "families", "select=*");
       if (!fam.length) throw new Error("백업 계정으로 가족 정보를 읽을 수 없어요 (승인된 가족 계정인지 확인)");
-      const [records, media, albums] = await Promise.all([
+      const [records, media, albums, spots] = await Promise.all([
         fetchAll(token, "records", "select=*&order=at.asc,id.asc"),
         fetchAll(token, "media", "select=*&order=uploaded_at.asc,id.asc"),
         fetchAll(token, "albums", "select=*&order=sort_order.asc,id.asc"),
+        // 사진 위치는 부모만 읽는 표에 따로 있다. 표가 없는 옛 DB 면 비운다 — 다른 오류는 백업 실패로 알린다
+        fetchAll(token, "media_private", "select=media_id,gps&order=media_id.asc").catch((e) => {
+          if (/media_private.*(schema cache|does not exist)/.test(String(e && e.message))) return [];
+          throw e;
+        }),
       ]);
+      const gpsOf = new Map(spots.map((s) => [s.media_id, s.gps]));
+      for (const m of media) if (gpsOf.has(m.id)) m.gps = gpsOf.get(m.id);
       counts.records = records.length; counts.media = media.length; counts.albums = albums.length;
       const family = fam[0];
 

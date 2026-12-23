@@ -1720,3 +1720,97 @@ begin
     execute 'drop policy if exists settings_write on public.settings';
   end if;
 end $stg$;
+
+-- ============================================================================
+-- 🔐 v9.9 보안 점검 — ① 초대 가족은 돌봄 기록을 못 읽는다 ② 기록 위조 막기 ③ 사진 위치
+-- ============================================================================
+-- ① 초대 가족(family·gallery_only)의 앱이 읽는 건 편지와 성장 기록(백일 카드)뿐이다.
+--    화면에서만 숨기던 수유·투약·메모 등을 DB 에서도 막는다. 자기가 쓴 것은 계속 보인다.
+drop policy if exists records_select on public.records;
+create policy records_select on public.records
+  for select using (
+    family_id = public.my_family_id() and public.can_view()
+    and (coalesce(data ->> 'vis', 'public') <> 'private'
+         or created_by = auth.uid() or public.is_admin())
+    and (public.can_upload() or created_by = auth.uid() or type in ('letter', 'growth'))
+  );
+
+-- ② 편지로 넣은 뒤 투약 기록으로 바꾸는 길을 막는다 (넣을 때와 같은 종류 제한을 고칠 때도)
+drop policy if exists records_update on public.records;
+create policy records_update on public.records
+  for update using (family_id = public.my_family_id() and (public.is_admin() or created_by = auth.uid()))
+  with check (
+    family_id = public.my_family_id() and (public.is_admin() or created_by = auth.uid())
+    and (public.can_upload() or (public.can_view() and type in ('letter', 'memo')))
+  );
+
+--    쓴 사람 이름은 서버가 적는다. 관리자(백업 가져오기)와 서버 작업(로그인 없음)은 그대로 둔다.
+create or replace function public.records_author_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null or public.is_admin() then return new; end if;
+  if tg_op = 'UPDATE' then
+    new.creator_name := old.creator_name;
+    new.created_by := old.created_by;
+  else
+    new.creator_name := coalesce((select nullif(trim(display_name), '') from public.profiles where id = auth.uid()), new.creator_name);
+  end if;
+  return new;
+end $$;
+revoke all on function public.records_author_guard() from public;
+drop trigger if exists records_author_guard_trg on public.records;
+create trigger records_author_guard_trg before insert or update on public.records
+  for each row execute function public.records_author_guard();
+
+-- ③ 사진을 찍은 위치(GPS)는 부모만 읽는 표로 옮긴다. media 행은 초대 가족도 읽기 때문이다.
+--    앱이 예전처럼 media.gps 로 보내도 아래 트리거가 옮겨 적고 비운다.
+create table if not exists public.media_private (
+  media_id  uuid primary key references public.media(id) on delete cascade deferrable initially deferred,
+  family_id uuid not null,
+  gps       jsonb not null
+);
+alter table public.media_private enable row level security;
+drop policy if exists media_private_select on public.media_private;
+create policy media_private_select on public.media_private
+  for select using (
+    family_id = public.my_family_id() and public.can_upload()
+    and exists (select 1 from public.media m where m.id = media_id)   -- 그 사진이 보이는 사람만 (media 의 RLS)
+  );
+do $mp$
+begin
+  revoke all on public.media_private from public;
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on public.media_private from anon, authenticated';
+    execute 'grant select on public.media_private to authenticated';
+  end if;
+end $mp$;
+
+create or replace function public.media_gps_move()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.gps is null then return new; end if;
+  if jsonb_typeof(new.gps) = 'object' and new.family_id is not null then
+    if tg_op = 'INSERT' then
+      insert into public.media_private (media_id, family_id, gps) values (new.id, new.family_id, new.gps)
+        on conflict (media_id) do nothing;     -- 남의 사진 번호로 넣어 덮어쓰지 못하게
+    else
+      insert into public.media_private (media_id, family_id, gps) values (new.id, new.family_id, new.gps)
+        on conflict (media_id) do update set gps = excluded.gps;
+    end if;
+  end if;
+  new.gps := null;
+  return new;
+end $$;
+revoke all on function public.media_gps_move() from public;
+drop trigger if exists media_gps_move_trg on public.media;
+create trigger media_gps_move_trg before insert or update of gps on public.media
+  for each row execute function public.media_gps_move();
+
+--    이미 있던 위치: 먼저 옮겨 적고, 옮겨진 것이 확인된 행만 비운다 (여러 번 돌려도 같다)
+insert into public.media_private (media_id, family_id, gps)
+  select id, family_id, gps from public.media
+   where gps is not null and jsonb_typeof(gps) = 'object' and family_id is not null
+  on conflict (media_id) do nothing;
+update public.media m set gps = null
+  from public.media_private p
+ where p.media_id = m.id and m.gps is not null and p.gps = m.gps;

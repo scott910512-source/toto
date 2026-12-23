@@ -187,6 +187,7 @@ export function stubScript(seed: Seed = {}): string {
     }],
     saved_photos: [],
     media_comments: (SEED.mediaComments || []).slice(),
+    media_private: (SEED.mediaPrivate || []).slice(),   // 📍 찍은 위치 — 부모만 (v9.9)
     settings: [{ id: "baby", data: {} }]
   };
   window.__E2E.db = DB;
@@ -203,6 +204,7 @@ export function stubScript(seed: Seed = {}): string {
         return m.vis !== "private" || m.uploaded_by === UID || isAdmin;
       });
     }
+    if (t === "media_private" && !(SEED.role === "admin" || SEED.role === "parent")) rows = [];
     if (!SEED.approved && (t === "media" || t === "records")) rows = [];
     return rows;
   }
@@ -285,7 +287,7 @@ export function stubScript(seed: Seed = {}): string {
       },
       updateUser: function (a) {
         window.__E2E.calls.push({ op: "updateUser", args: a });
-        if (a && a.password === "samesame") return Promise.resolve({ data: null, error: { message: "New password should be different from the old password." } });
+        if (a && a.password === "samesame12") return Promise.resolve({ data: null, error: { message: "New password should be different from the old password." } });
         return Promise.resolve({ data: { user: { id: UID } }, error: null });
       },
       signInWithPassword: function (a) {

@@ -6,7 +6,9 @@ import { serveVendorLocally } from "./fixtures/offline";
 /* 📅 하루·주간·월간 통계와 AI 에게 보여줄 내려받기.
    내려받은 글에는 메모·병원·약·이름이 없어야 한다. */
 
-const ago = (h: number) => new Date(Date.now() - h * 3600000).toISOString();
+// 자정 직후에 돌려도 "30분 전" 이 오늘이도록 시각을 못박는다
+const NOW = Date.parse("2026-12-15T03:00:00Z");
+const ago = (h: number) => new Date(NOW - h * 3600000).toISOString();
 const rec = (id: string, type: string, hours: number, data: Record<string, unknown>) => ({ id, type, at: ago(hours), created_at: ago(hours), data });
 
 const extraRecords = [
@@ -21,6 +23,7 @@ const extraRecords = [
 ];
 
 async function openStats(page: Page) {
+  await page.clock.setFixedTime(NOW);
   await serveVendorLocally(page);
   await page.route("**/supabase-config.js", (r) =>
     r.fulfill({ contentType: "application/javascript", body: stubScript({ birthDate: "2026-12-01", records: 0, extraRecords }) }));
@@ -61,7 +64,7 @@ test("날짜를 골라 전체 기록을 받는다", async ({ page }) => {
   expect(all.text).toContain("분유 90mL");
   expect(all.text).not.toMatch(/비밀|777|또또/);
 
-  const d = new Date(Date.now() - 49 * 3600000);
+  const d = new Date(NOW - 49 * 3600000);
   const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   await page.getByLabel("시작 날짜").fill(day);
   await page.getByLabel("끝 날짜").fill(day);

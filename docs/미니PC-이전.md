@@ -85,6 +85,8 @@ Invoke-WebRequest "$u/backup.mjs" -OutFile backup.mjs
 `http://localhost:8787/health` 의 `version` 이 바뀌었으면 끝.
 - **1.3.0** 부터: 크게 보는 사진(미리보기)을 이 PC 가 내준다 → Supabase 전송량(월 5GB) 절약.
   옛 버전이어도 앱은 그대로 되고, 그때는 Supabase 에서 받는다.
+- **1.3.1**: 보안 점검 반영 (끊긴 업로드·받기가 서버를 막던 것, 지운 사진 미리보기, 이름만 영상인 파일).
+  사진 찍은 위치도 이 버전부터 백업에 들어간다 — 1.3.0 의 새 백업에는 위치가 비어 있다 (DB 에는 그대로 있음).
 
 ### 1-5. 밖에서 들어올 https 주소 — Tailscale Funnel (무료)
 1. https://tailscale.com/download 설치 · 로그인

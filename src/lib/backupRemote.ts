@@ -126,15 +126,19 @@ export async function buildBackup(c: RemoteConfig, o: BuildOptions): Promise<Bac
   if (!family) throw new Error("이 계정으로는 가족 정보를 읽을 수 없어요 (승인된 가족 계정인지 확인).");
   const baby = ((family.baby as BabyInfo) || {}) as BabyInfo;
 
-  const [rec, med, alb, usr] = await Promise.all([
+  const [rec, med, alb, usr, spot] = await Promise.all([
     fetchAllRows(c, token, "records", "select=*&order=at.asc"),
     fetchAllRows(c, token, "media", "select=*&order=uploaded_at.asc"),
     fetchAllRows(c, token, "albums", "select=*&order=sort_order.asc"),
     fetchAllRows(c, token, "profiles", "select=*").catch(() => ({ rows: [] as Row[], total: 0 })),
+    // 사진 위치는 부모만 읽는 표에 따로 있다 (없는 옛 DB 면 비운다)
+    fetchAllRows(c, token, "media_private", "select=media_id,gps").catch(() => ({ rows: [] as Row[], total: 0 })),
   ]);
 
   // 매퍼는 느슨한 Row 를 주므로 한 번 unknown 을 거쳐 앱 타입으로 본다
   const records = rec.rows.map((r) => MAPPERS.records!.fromDb(r)) as unknown as BackupFile["records"];
+  const gpsOf = new Map(spot.rows.map((s) => [s.media_id, s.gps]));
+  for (const m of med.rows) if (gpsOf.has(m.id)) m.gps = gpsOf.get(m.id);
   const metas = med.rows.map((r) => MAPPERS.photos!.fromDb(r)) as unknown as Photo[];
   const albums = alb.rows.map((r) => MAPPERS.albums!.fromDb(r)) as unknown as BackupFile["albums"];
   const users = usr.rows.map((r) => MAPPERS.users!.fromDb(r)) as unknown as BackupFile["users"];

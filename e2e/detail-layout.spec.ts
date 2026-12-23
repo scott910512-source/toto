@@ -33,3 +33,23 @@ test("기본 화면은 간단하고, ⓘ·⋯ 를 누르면 펼치고, 다음 �
   await d.getByRole("button", { name: "좋아요", exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__E2E.calls.some((c: any) => c.op === "rpc" && c.fn === "toggle_like"))).toBe(true);
 });
+
+/* 📍 찍은 위치는 부모만 읽는 표에서 온다 (v9.9) */
+for (const role of ["admin", "viewer"] as const) {
+  test(`사진 정보의 지도 링크 — ${role === "admin" ? "부모에게는 보인다" : "초대 가족에게는 안 보이고 묻지도 않는다"}`, async ({ page }) => {
+    await serveVendorLocally(page);
+    await page.route("**/supabase-config.js", (r) =>
+      r.fulfill({ contentType: "application/javascript", body: stubScript({ role: role === "admin" ? "admin" : "gallery_only", albumReady: true, photos: 1, privatePhotos: 0, mediaPatch: { m0: { place: "제주" } }, mediaPrivate: [{ media_id: "m0", gps: { lat: 37.5, lng: 127 } }] } as any) }));
+    await page.goto("/app.html#/gallery", { waitUntil: "load" });
+    await page.locator('button[aria-label$="사진 열기"]').first().click();
+    const d = page.getByRole("dialog", { name: "사진 상세" });
+    await d.getByRole("button", { name: "사진 정보" }).click();
+    await expect(d.locator(".photo-place")).toContainText("제주");
+    const link = d.locator(".photo-place a");
+    if (role === "admin") await expect(link).toHaveAttribute("href", "https://maps.google.com/?q=37.5,127");
+    else {
+      await expect(link).toHaveCount(0);
+      expect(await page.evaluate(() => (window as any).__E2E.reads.some((x: any) => x.t === "media_private"))).toBe(false);
+    }
+  });
+}

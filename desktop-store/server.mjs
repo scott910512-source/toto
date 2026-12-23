@@ -32,9 +32,10 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { execFile } from "node:child_process";
+import { pipeline } from "node:stream";
 import { createBackup } from "./backup.mjs";
 
-export const VERSION = "1.3.0";
+export const VERSION = "1.3.1";
 
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*(\/[A-Za-z0-9][A-Za-z0-9_-]*)*\.[a-z0-9]{1,5}$/;
 const RESERVED_TOP = new Set(["mirror", "backups"]);   // /data 안의 백업 폴더 — 키로 못 쓴다
@@ -86,12 +87,13 @@ export function createServer(cfg) {
   };
 
   /* ── 영상 첫 장면 (ffmpeg) ─────────────────────────────────────────
-     셸을 거치지 않고(execFile) 검증된 파일 경로만 넘긴다. 20초·8MB 제한, 동시에 4개까지. */
+     셸을 거치지 않고(execFile) 검증된 파일 경로만 넘긴다. 20초·8MB 제한, 동시에 4개까지.
+     형식을 mov/mp4 로 못박는다 — 이름만 .mp4 인 재생목록이 이 컴퓨터의 다른 파일을 열지 못하게. */
   const ffmpegPath = cfg.ffmpegPath || "ffmpeg";
   let framing = 0;
   const grab = cfg.frameFn || ((file, side, q, at) => new Promise((ok, no) => {
     const vf = `scale='if(gt(iw,ih),min(${side},iw),-2)':'if(gt(iw,ih),-2,min(${side},ih))'`;
-    execFile(ffmpegPath, ["-v", "error", "-nostdin", "-ss", String(at), "-i", file, "-frames:v", "1", "-vf", vf, "-q:v", q, "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
+    execFile(ffmpegPath, ["-v", "error", "-nostdin", "-ss", String(at), "-protocol_whitelist", "file", "-f", "mov", "-i", file, "-frames:v", "1", "-vf", vf, "-q:v", q, "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
       { encoding: "buffer", maxBuffer: 8 * 1024 * 1024, timeout: 20000, windowsHide: true }, (e, out) => (e ? no(e) : ok(out)));
   }));
   async function frameOf(file, kind) {
@@ -104,18 +106,24 @@ export function createServer(cfg) {
   /* ── 토큰 → 가족 확인 (1분 캐시, 실패도 잠깐 기억) ───────────────────
      차단된 계정이 캐시 덕에 오래 버티지 않도록 짧게 둔다. 가짜 토큰을 계속
      보내 Supabase 조회를 반복시키지 못하게 실패도 20초 기억한다. */
-  const who = new Map(); // tokenHash → { at, user|null, exp }
+  const who = new Map(); // tokenHash → { at, user, exp } — 확인된 사람
+  const bad = new Map(); // 같은 모양, 실패한 토큰 — 따로 둬서 가짜가 몰려와도 진짜 가족이 안 밀려난다
+  const asking = new Map(); // tokenHash → Promise (같은 토큰은 한 번만 묻는다)
+  const maxAsking = Math.max(1, Number(cfg.maxLookups || 20));
+  const askMs = Math.max(50, Number(cfg.lookupMs || 5000));
   const WHO_TTL = 60 * 1000;
   const WHO_FAIL_TTL = 20 * 1000;
   const remember = (h, user, exp) => {
-    who.set(h, { at: Date.now(), user, exp });
-    if (who.size > 500) { const k = who.keys().next().value; who.delete(k); }
+    const m = user ? who : bad;
+    (user ? bad : who).delete(h);
+    m.delete(h); m.set(h, { at: Date.now(), user, exp });
+    if (m.size > 500) m.delete(m.keys().next().value);
     return user;
   };
   async function identify(token) {
     if (!token) return null;
     const h = tokenHash(token);
-    const c = who.get(h);
+    const c = who.get(h) || bad.get(h);
     if (c) {
       const ttl = c.user ? WHO_TTL : WHO_FAIL_TTL;
       if (Date.now() - c.at < ttl && !(c.exp && c.exp * 1000 < Date.now())) return c.user;
@@ -129,9 +137,18 @@ export function createServer(cfg) {
       if (exp && exp * 1000 < Date.now()) return null;
     } catch { return remember(h, null, 0); }
     if (!uid) return remember(h, null, 0);
-    // 토큰으로 직접 조회 — 토큰이 가짜면 Supabase 가 401, 남의 행은 RLS 가 숨긴다
+    const same = asking.get(h);
+    if (same) return same;
+    if (asking.size >= maxAsking) throw Object.assign(new Error("busy"), { status: 503 });
+    const p = lookUp(token, h, uid, exp).finally(() => asking.delete(h));
+    asking.set(h, p);
+    return p;
+  }
+  /** 토큰으로 직접 조회 — 토큰이 가짜면 Supabase 가 401, 남의 행은 RLS 가 숨긴다 */
+  async function lookUp(token, h, uid, exp) {
     const res = await doFetch(`${supabaseUrl}/rest/v1/profiles?select=id,approved,role,family_id,disabled&id=eq.${encodeURIComponent(uid)}`, {
       headers: { apikey: anonKey, Authorization: `Bearer ${token}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(askMs),   // Supabase 가 멈춰도 요청이 쌓이지 않게
     });
     if (!res.ok) return remember(h, null, exp);
     const rows = await res.json().catch(() => []);
@@ -177,6 +194,7 @@ export function createServer(cfg) {
     if (c && Date.now() - c.at < c.ttl) return c.ok;
     const res = await doFetch(`${supabaseUrl}/rest/v1/media?select=id,uploaded_by,vis&or=${mediaFilter(key)}`, {
       headers: { apikey: anonKey, Authorization: `Bearer ${user.token}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(askMs),
     });
     if (!res.ok) return false;   // Supabase 오류는 캐시하지 않는다
     const rows = await res.json().catch(() => null);
@@ -194,6 +212,8 @@ export function createServer(cfg) {
   /* ── 미리보기 (GET /p/<키>_p.jpg) ───────────────────────────────────
      Supabase 전송량을 아끼려고, 크게 보는 사진을 집에서 내준다 (1.3.0).
      · 볼 수 있는 사람은 Supabase 와 같다: 그 사람 토큰으로 media 행이 보여야 한다 (RLS).
+       승인 대기 사진은 안 준다 (1.3.1) — 예전 사진의 경로를 적은 대기 행으로 지운 사진을
+       다시 꺼내지 못하게. 올린 사람의 대기 사진은 앱이 Supabase 에서 받는다.
        그래서 초대 가족도 자기에게 보이는 사진의 미리보기는 받는다. 원본은 여전히 부모만.
      · 파일은 매일 백업이 받아 둔 /data/mirror 사본. 아직 없으면 그 사람 토큰으로
        Supabase 에서 한 번만 받아 같은 자리에 둔다 (다음 백업은 이미 있음으로 건너뛴다). */
@@ -205,8 +225,9 @@ export function createServer(cfg) {
     const ck = `${user.th}\np:${key}`;
     const c = decisions.get(ck);
     if (c && Date.now() - c.at < c.ttl) return c.ok;
-    const res = await doFetch(`${supabaseUrl}/rest/v1/media?select=id&limit=1&preview_path=eq.${encodeURIComponent(key)}`, {
+    const res = await doFetch(`${supabaseUrl}/rest/v1/media?select=id&limit=1&preview_path=eq.${encodeURIComponent(key)}&or=(vis.is.null,vis.neq.pending)`, {
       headers: { apikey: anonKey, Authorization: `Bearer ${user.token}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(askMs),
     });
     if (!res.ok) return false;   // Supabase 오류는 캐시하지 않는다
     const rows = await res.json().catch(() => null);
@@ -327,6 +348,12 @@ export function createServer(cfg) {
     return p.startsWith(dataDir + path.sep) ? p : null;
   };
   const insideData = (real) => real === realDataDir || real.startsWith(realDataDir + path.sep);
+  /** 실제 파일이 /data 안에 있고, 이름이 대소문자까지 키와 같은가.
+      Windows 는 대소문자를 안 가려서, 권한은 다른 이름으로 묻고 파일은 원래 것을 여는 틈이 생긴다 */
+  async function exactFile(file, key) {
+    const real = await fsp.realpath(file);
+    return insideData(real) && real.endsWith(path.sep + key.split("/").join(path.sep));
+  }
   /** 이미 있는 가장 깊은 조상 폴더의 실제 경로가 /data 안인가 (심볼릭 링크 탈출 방지) */
   async function realParentOk(file) {
     let d = path.dirname(file);
@@ -361,14 +388,17 @@ export function createServer(cfg) {
     try {
       await fsp.mkdir(path.dirname(file), { recursive: true });
       if (!(await realParentOk(file))) return send(res, 400, { error: "bad key" });
+      if (req.destroyed) throw new Error("aborted");   // 폴더를 만드는 사이 끊겼다 — 끝나는 신호가 다시 안 온다
       await new Promise((ok, no) => {
         const ws = fs.createWriteStream(tmp, { flags: "wx" });
         /* 폰이 중간에 멈추면(화면 꺼짐·회선 끊김) 연결이 남아 업로드 자리를 계속 차지한다 → 끊는다 */
         let idle = null;
         const arm = () => { clearTimeout(idle); idle = setTimeout(() => req.destroy(new Error("stalled")), idleMs); };
-        const fail = (e) => { clearTimeout(idle); ws.destroy(); no(e); };
+        /* 임시 파일이 닫힌 다음에 끝낸다 — 그래야 뒤에서 지울 때 남지 않는다 */
+        const fail = (e) => { clearTimeout(idle); ws.destroy(); if (ws.closed) no(e); else ws.once("close", () => no(e)); };
         arm();
         req.on("data", (c) => { arm(); n += c.length; if (n > maxBytes && !over) { over = true; req.destroy(); } });
+        req.on("close", () => { if (!req.complete) fail(new Error("aborted")); });
         req.on("error", fail); ws.on("error", fail); ws.on("finish", () => { clearTimeout(idle); ok(); });
         req.pipe(ws);
       });
@@ -403,7 +433,7 @@ export function createServer(cfg) {
   async function serveFile(req, res, key, file) {
     let st;
     try {
-      if (!insideData(await fsp.realpath(file))) return send(res, 404, { error: "no such photo" });
+      if (!(await exactFile(file, key))) return send(res, 404, { error: "no such photo" });
       st = await fsp.stat(file);
     } catch { return send(res, 404, { error: "no such photo" }); }
     if (!st.isFile()) return send(res, 404, { error: "no such photo" });
@@ -423,12 +453,12 @@ export function createServer(cfg) {
       }
       res.writeHead(206, { ...head, "Content-Length": end - start + 1, "Content-Range": `bytes ${start}-${end}/${st.size}` });
       if (req.method === "HEAD") return res.end();
-      fs.createReadStream(file, { start, end }).on("error", () => res.destroy()).pipe(res);
+      pipeline(fs.createReadStream(file, { start, end }), res, () => {});   // 받다 끊기면 파일도 닫는다
       return;
     }
     res.writeHead(200, { ...head, "Content-Length": st.size });
     if (req.method === "HEAD") return res.end();
-    fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+    pipeline(fs.createReadStream(file), res, () => {});
   }
 
   async function handle(req, res) {
@@ -488,7 +518,7 @@ export function createServer(cfg) {
       if (req.method !== "POST") return send(res, 405, { error: "method not allowed" });
       if (!isVideo) return send(res, 400, { error: "video only" });
       if (!(await canReadOriginal(user, key, file))) return send(res, 403, { error: "not visible" });
-      try { if (!insideData(await fsp.realpath(file)) || !(await fsp.stat(file)).isFile()) throw new Error("x"); }
+      try { if (!(await exactFile(file, key)) || !(await fsp.stat(file)).isFile()) throw new Error("x"); }
       catch { return send(res, 404, { error: "no such photo" }); }
       const s = makeSigned(key);
       return send(res, 200, { path: `/o/${key}?st=${s.st}`, expiresAt: s.exp });
@@ -501,7 +531,7 @@ export function createServer(cfg) {
       const kind = url.searchParams.get("frame");
       if (kind != null) {
         if (req.method !== "GET" || !isVideo || !FRAME[kind]) return send(res, 400, { error: "bad frame request" });
-        try { if (!insideData(await fsp.realpath(file)) || !(await fsp.stat(file)).isFile()) throw new Error("x"); }
+        try { if (!(await exactFile(file, key)) || !(await fsp.stat(file)).isFile()) throw new Error("x"); }
         catch { return send(res, 404, { error: "no such photo" }); }
         if (framing >= 4) return send(res, 429, { error: "busy" }, { "Retry-After": "2" });
         framing++;
@@ -521,7 +551,7 @@ export function createServer(cfg) {
     if (req.method === "DELETE") {
       if (!(await canDelete(user, file))) return send(res, 403, { error: "not yours" });
       let st = null;
-      try { st = await fsp.lstat(file); } catch { return send(res, 404, { error: "no such photo" }); }
+      try { st = await fsp.lstat(file); if (!st.isSymbolicLink() && !(await exactFile(file, key))) throw new Error("x"); } catch { return send(res, 404, { error: "no such photo" }); }
       if (!st.isFile()) return send(res, 404, { error: "no such photo" });
       await fsp.unlink(file);
       await fsp.rm(metaOf(file), { force: true }).catch(() => {});
@@ -535,7 +565,13 @@ export function createServer(cfg) {
   }
 
   const server = http.createServer((req, res) => {
-    handle(req, res).catch((e) => { log("오류", e && e.message); if (!res.headersSent) send(res, 500, { error: "server error" }); else res.destroy(); });
+    handle(req, res).catch((e) => {
+      const busy = e && (e.status === 503 || e.name === "TimeoutError");
+      if (!busy) log("오류", e && e.message);
+      if (res.headersSent) res.destroy();
+      else if (busy) send(res, 503, { error: "busy" }, { "Retry-After": "2" });
+      else send(res, 500, { error: "server error" });
+    });
   });
   server.requestTimeout = 10 * 60 * 1000;   // 큰 원본을 느린 회선으로 올릴 수 있게
   server.backup = backup;
@@ -561,7 +597,8 @@ export function startFromEnv(env = process.env) {
     },
   });
   const port = Number(env.PORT || 8787);
-  server.listen(port, () => {
+  // HOST=127.0.0.1 이면 이 컴퓨터 안(테일스케일)에서만 받는다. 비우면 예전처럼 전부 (도커·애드온)
+  server.listen(port, env.HOST || undefined, () => {
     console.log(`또또 데스크탑 저장소 v${VERSION} · 포트 ${port} · 폴더 ${env.DATA_DIR || env.PHOTO_DIR || "/data"}`);
     const b = server.backup.status();
     console.log(b.enabled ? `백업 켜짐 · 매일 ${b.at} · ${b.keepDays}일 보관 · 다음 ${b.nextRunAt}` : "백업 꺼짐 (TOTO_BACKUP_EMAIL/PASSWORD 없음)");

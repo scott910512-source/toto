@@ -28,10 +28,10 @@ test("1) 재설정 링크로 들어오면 토큰으로 로그인하고 '새 비�
   const c = await calls(page);
   expect(c.find((x) => x.op === "setSession")?.args).toMatchObject({ access_token: "tok123", refresh_token: "ref456" });
 
-  await dlg.getByLabel("새 비밀번호 (6자 이상)").fill("newpass1");
-  await dlg.getByLabel("새 비밀번호 확인").fill("newpass1");
+  await dlg.getByLabel("새 비밀번호 (10자 이상)").fill("newpass123");
+  await dlg.getByLabel("새 비밀번호 확인").fill("newpass123");
   await dlg.getByRole("button", { name: "비밀번호 저장" }).click();
-  await expect.poll(async () => (await calls(page)).find((x) => x.op === "updateUser")?.args).toEqual({ password: "newpass1" });
+  await expect.poll(async () => (await calls(page)).find((x) => x.op === "updateUser")?.args).toEqual({ password: "newpass123" });
   await expect(dlg).toHaveCount(0);
   await expect(page.getByText(/비밀번호를 바꿨어요/)).toBeVisible();
   // 로그인된 앱 화면에 와 있다
@@ -42,10 +42,10 @@ test("2) 짧거나 서로 다른 비밀번호는 보내지 않고 알려준다",
   await boot(page, { loggedOut: true }, RECOVERY);
   const dlg = page.getByRole("dialog", { name: /새 비밀번호 설정/ });
   await expect(dlg).toBeVisible({ timeout: 20_000 });
-  await dlg.getByLabel("새 비밀번호 (6자 이상)").fill("abc");
+  await dlg.getByLabel("새 비밀번호 (10자 이상)").fill("abc");
   await dlg.getByRole("button", { name: "비밀번호 저장" }).click();
-  await expect(dlg.getByRole("alert")).toContainText("6자 이상");
-  await dlg.getByLabel("새 비밀번호 (6자 이상)").fill("abcdef");
+  await expect(dlg.getByRole("alert")).toContainText("10자 이상");
+  await dlg.getByLabel("새 비밀번호 (10자 이상)").fill("abcdefghij");
   await dlg.getByLabel("새 비밀번호 확인").fill("abcdeg");
   await dlg.getByRole("button", { name: "비밀번호 저장" }).click();
   await expect(dlg.getByRole("alert")).toContainText("서로 달라요");
@@ -56,8 +56,8 @@ test("3) 서버가 거절하면(예전과 같은 비밀번호) 한국어로 보�
   await boot(page, { loggedOut: true }, RECOVERY);
   const dlg = page.getByRole("dialog", { name: /새 비밀번호 설정/ });
   await expect(dlg).toBeVisible({ timeout: 20_000 });
-  await dlg.getByLabel("새 비밀번호 (6자 이상)").fill("samesame");
-  await dlg.getByLabel("새 비밀번호 확인").fill("samesame");
+  await dlg.getByLabel("새 비밀번호 (10자 이상)").fill("samesame12");
+  await dlg.getByLabel("새 비밀번호 확인").fill("samesame12");
   await dlg.getByRole("button", { name: "비밀번호 저장" }).click();
   await expect(dlg.getByRole("alert")).toContainText("예전 비밀번호와 같아요");
   await expect(dlg).toBeVisible();
@@ -74,10 +74,10 @@ test("5) 더보기 → 내 계정에서도 비밀번호를 바꿀 수 있다", a
   await boot(page, {}, "#/more/settings");
   await page.getByRole("button", { name: /비밀번호 변경/ }).click();
   const dlg = page.getByRole("dialog", { name: /비밀번호 변경/ });
-  await dlg.getByLabel("새 비밀번호 (6자 이상)").fill("another1");
-  await dlg.getByLabel("새 비밀번호 확인").fill("another1");
+  await dlg.getByLabel("새 비밀번호 (10자 이상)").fill("another123");
+  await dlg.getByLabel("새 비밀번호 확인").fill("another123");
   await dlg.getByRole("button", { name: "비밀번호 저장" }).click();
-  await expect.poll(async () => (await calls(page)).find((x) => x.op === "updateUser")?.args).toEqual({ password: "another1" });
+  await expect.poll(async () => (await calls(page)).find((x) => x.op === "updateUser")?.args).toEqual({ password: "another123" });
   await expect(dlg).toHaveCount(0);
 });
 

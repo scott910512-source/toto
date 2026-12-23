@@ -133,7 +133,7 @@ var TotoCoreBundle = function(exports) {
     [/Invalid login credentials/i, "이메일 또는 비밀번호가 올바르지 않아요."],
     [/Email not confirmed/i, "이메일 인증이 아직 완료되지 않았어요."],
     [/User already registered|already been registered/i, "이미 가입된 이메일이에요."],
-    [/Password should be at least/i, "비밀번호는 6자 이상이어야 해요."],
+    [/Password should be at least/i, "비밀번호는 10자 이상이어야 해요."],
     [/New password should be different|same_password/i, "예전 비밀번호와 같아요. 다른 비밀번호를 정해주세요."],
     [/otp_expired|link is invalid or has expired|Token has expired/i, "재설정 링크가 만료됐거나 이미 쓴 링크예요. 다시 요청해주세요."],
     [/Auth session missing/i, "로그인 정보가 없어요. 재설정 메일의 링크로 다시 들어와주세요."],

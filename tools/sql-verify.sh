@@ -625,6 +625,51 @@ expect "다른집은 차단된 채 남아 있다"                   "$(run -At -
 expect "로그인 전(anon)은 못 부른다"                    "$(askq "" "select public.my_families()" anon)" ERR:42501
 expect "로그인 전(anon)은 들어가기 못 한다"             "$(askq "" "select public.join_family('AAAAAA')" anon)" ERR:42501
 
+echo "▶ v9.9 · 초대 가족은 돌봄 기록을 못 읽고, 기록을 꾸며내지 못한다"
+one() { run -At -d "$DB" -c "$1"; }
+RM=$(one "insert into public.records (type, family_id, created_by, creator_name, data) values ('med', '$FA', '$A_PARENT', '엄마', jsonb_build_object('name', '비타민D')) returning id")
+RO=$(one "insert into public.records (type, family_id, created_by, creator_name, data) values ('memo', '$FA', '$A_FAMILY', '고모', '{}') returning id")
+RL=$(one "insert into public.records (type, family_id, created_by, creator_name, data) values ('letter', '$FA', '$A_FAMILY', '고모', jsonb_build_object('body', '안녕')) returning id")
+upd() { echo "with u as (update public.records set $2 where id = '$1' returning 1) select count(*) from u"; }
+expect "친척은 투약 기록을 못 읽는다"                 "$(askq "$A_FAMILY" "select count(*) from public.records where id = '$RM'")" 0
+expect "친척에게 보이는 남의 기록은 편지·성장뿐"      "$(askq "$A_FAMILY" "select count(*) from public.records where created_by is distinct from '$A_FAMILY' and type not in ('letter','growth')")" 0
+expect "친척은 성장 기록은 계속 본다 (백일 카드)"      "$(askq "$A_FAMILY" "select count(*) from public.records where id = '$REC'")" 1
+expect "친척은 자기가 쓴 메모는 본다"                 "$(askq "$A_FAMILY" "select count(*) from public.records where id = '$RO'")" 1
+expect "조부모도 공개 편지는 본다"                    "$(askq "$A_GRAND" "select count(*) from public.records where id = '$RL'")" 1
+expect "엄마는 투약 기록을 본다"                      "$(askq "$A_PARENT" "select count(*) from public.records where id = '$RM'")" 1
+expect "아빠도 투약 기록을 본다"                      "$(askq "$A_ADMIN" "select count(*) from public.records where id = '$RM'")" 1
+expect "친척은 자기 편지를 고칠 수 있다"              "$(askq "$A_FAMILY" "$(upd $RL "data = jsonb_build_object('body', '또 안녕')")")" 1
+expect "친척은 편지를 투약 기록으로 못 바꾼다"        "$(askq "$A_FAMILY" "$(upd $RL "type = 'med'")")" ERR:42501
+expect "친척이 이름을 바꿔 적어도 그대로"             "$(askq "$A_FAMILY" "with u as (update public.records set creator_name = '유건이아빠' where id = '$RL' returning creator_name) select creator_name from u")" 고모
+expect "새 편지의 이름은 서버가 적는다"               "$(askq "$A_FAMILY" "with i as (insert into public.records (type, family_id, created_by, creator_name, data) values ('letter', '$FA', '$A_FAMILY', '유건이아빠', '{}') returning creator_name) select creator_name = (select display_name from public.profiles where id = '$A_FAMILY') from i")" true
+expect "엄마는 자기 기록을 고칠 수 있다"              "$(askq "$A_PARENT" "$(upd $RM "data = jsonb_build_object('name', '철분')")")" 1
+expect "관리자는 가져오기에서 원래 이름을 살린다"     "$(askq "$A_ADMIN" "with i as (insert into public.records (type, family_id, created_by, creator_name, data) values ('memo', '$FA', '$A_ADMIN', '비서', '{}') returning creator_name) select creator_name from i")" 비서
+one "delete from public.records where id in ('$RM', '$RO', '$RL')" >/dev/null
+
+echo "▶ v9.9 · 사진 위치(GPS)는 부모만"
+GP=f9000000-0000-0000-0000-000000000001; GS=f9000000-0000-0000-0000-000000000002
+gins() { echo "with i as (insert into public.media (id, family_id, storage_path, type, bytes, vis, uploaded_by, gps) values ('$1', '$2', '$2/2026/12/$1_o.jpg', 'image', 1024, '$3', '$4', jsonb_build_object('lat', 37.5, 'lng', 127.0)) returning gps) select coalesce(gps::text, 'null') from i"; }
+gsee() { echo "select count(*) from public.media_private where media_id = '$1'"; }
+expect "엄마가 올린 사진 행에는 위치가 안 남는다"      "$(askq "$A_PARENT" "$(gins $GP "$FA" public "$A_PARENT")" authenticated commit)" null
+expect "부모는 위치를 읽는다"                         "$(askq "$A_ADMIN" "select gps ->> 'lat' from public.media_private where media_id = '$GP'")" 37.5
+expect "친척은 사진은 보지만"                         "$(askq "$A_FAMILY" "$(seen $GP)")" 1
+expect "→ 위치는 못 읽는다"                           "$(askq "$A_FAMILY" "$(gsee $GP)")" 0
+expect "조부모도 못 읽는다"                           "$(askq "$A_GRAND" "$(gsee $GP)")" 0
+expect "다른집 관리자도 못 읽는다"                    "$(askq "$B_ADMIN" "$(gsee $GP)")" 0
+expect "로그인 전에는 표를 못 연다"                   "$(askq "" "$(gsee $GP)" anon)" ERR:42501
+expect "부모도 표에 직접 못 쓴다"                     "$(askq "$A_PARENT" "with u as (update public.media_private set gps = '{}' returning 1) select count(*) from u")" ERR:42501
+askq "$A_ADMIN" "$(gins $GS "$FA" private "$A_ADMIN")" authenticated commit >/dev/null
+expect "아빠의 나만보기 위치는 엄마에게 안 보인다"     "$(askq "$A_PARENT" "$(gsee $GS)")" 0
+FB9=$(one "select family_id from public.profiles where id = '$B_ADMIN'")
+expect "남의 사진 번호로 위치를 덮어쓰지 못한다"       "$(askq "$B_ADMIN" "with i as (insert into public.media (id, family_id, storage_path, type, bytes, vis, uploaded_by, gps) values ('$GP', '$FB9', '$FB9/2026/12/x_o.jpg', 'image', 1, 'public', '$B_ADMIN', jsonb_build_object('lat', 1)) on conflict (id) do nothing returning 1) select count(*) from i" authenticated commit >/dev/null; one "select gps ->> 'lat' from public.media_private where media_id = '$GP'")" 37.5
+expect "위치를 고치면 옮겨 적힌다"                    "$(askq "$A_PARENT" "with u as (update public.media set gps = jsonb_build_object('lat', 35) where id = '$GP' returning gps) select coalesce(gps::text, 'null') from u" authenticated commit) $(one "select gps ->> 'lat' from public.media_private where media_id = '$GP'")" "null 35"
+one "delete from public.media where id in ('$GP', '$GS')" >/dev/null
+expect "사진을 지우면 위치도 지워진다"                "$(one "select count(*) from public.media_private where media_id in ('$GP', '$GS')")" 0
+# 이미 있던 위치 옮기기: 트리거를 잠시 끄고 옛 행을 흉내 낸 뒤 006 을 다시 실행한다 (아래 휴대폰용 SQL 이 그 역할)
+one "alter table public.media disable trigger media_gps_move_trg" >/dev/null
+one "insert into public.media (id, family_id, storage_path, type, bytes, vis, uploaded_by, gps) values ('$GP', '$FA', '$FA/2026/12/old9_o.jpg', 'image', 1024, 'public', '$A_ADMIN', jsonb_build_object('lat', 33))" >/dev/null
+one "alter table public.media enable trigger media_gps_move_trg" >/dev/null
+
 echo "▶ 006 · 휴대폰용 짧은 SQL 도 같은 결과인지 (006-compact · 조각을 차례로 다시 실행)"
 runf supabase/migrations/006-compact.sql
 for f in supabase/migrations/mobile/006-*.sql; do runf "$f"; done
@@ -634,6 +679,7 @@ expect "다시 실행한 뒤에도 친척은 공개 원본을 못 받는다"    
 expect "다시 실행한 뒤에도 경로 위조는 막힌다" "$(askq "$B_ADMIN" "$(ins $B_ADMIN image 1024 null public "$OLD")")" ERR:42501
 expect "다시 실행한 뒤에도 album_features 가 있다" "$(askq "" "select public.album_features() ->> 'version'" anon)" 7
 expect "다시 실행한 뒤에도 관람자 사진은 승인 대기" "$(askq "$A_GRAND" "insert into public.media (id, storage_path, type, bytes, vis, uploaded_by) values (gen_random_uuid(), '$FA/2026/12/v9_o.jpg', 'image', 1024, 'public', '$A_GRAND') returning vis")" pending
+expect "예전에 저장된 위치도 옮겨지고 비워진다" "$(one "select coalesce(m.gps::text, 'null') || ' ' || (p.gps ->> 'lat') from public.media m join public.media_private p on p.media_id = m.id where m.id = '$GP'")" "null 33"
 
 echo
 if [ "$FAILED" -gt 0 ]; then echo "❌ ${FAILED}건 실패 (${PASSED}건 통과)"; exit 1; fi

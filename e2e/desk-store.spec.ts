@@ -257,6 +257,11 @@ test.describe("원본 옮기기", () => {
     expect(seq).toEqual(["update", "removeFiles", "update", "removeFiles"]);
   });
 
+  test("9-b) 가족 폴더가 아닌 옛 경로는 옮길 수 있는 것으로 세지 않는다", async ({ page }) => {
+    await open(page, { role: "admin", photos: 3, privatePhotos: 0, deskUrl: DESK, deskEnabled: true, mediaPatch: { m0: { storage_path: "2026/06/old_o.jpg" } } }, "#/more/storage", {});
+    await expect(page.locator(".storage-migrate")).toContainText("옮길 수 있는 원본 2장");
+  });
+
   test("10) 데스크탑이 꺼져 있으면 옮기기 버튼이 막혀 있다", async ({ page }) => {
     await open(page, { role: "admin", photos: 2, privatePhotos: 0, deskUrl: DESK, deskEnabled: true }, "#/more/storage", { down: true });
     const mig = page.locator(".storage-migrate");

@@ -39,6 +39,7 @@ const PREVIEWS = [
   { id: "v-new", preview_path: "fam-1/2026/12/new_p.jpg", visibleTo: ALL },
   { id: "v-par", preview_path: "fam-1/2026/12/par_p.jpg", visibleTo: ["u-dad", "u-mom"] },
   { id: "v-gone", preview_path: "fam-1/2026/12/gone_p.jpg", visibleTo: ALL, gone: true },
+  { id: "v-wait", preview_path: "fam-1/2026/12/wait_p.jpg", visibleTo: ["u-dad", "u-view"], vis: "pending" },
 ];
 
 /* 백업 계정이 보는 자료 */
@@ -50,6 +51,7 @@ const BACKUP = {
     { id: "p2", type: "image", storage_path: "fam-1/2026/12/p2_o.jpg", preview_path: "fam-1/2026/12/p2_p.jpg", thumb_path: "fam-1/2026/12/p2_t.jpg", vis: "public", uploaded_at: "2026-12-03T00:00:00Z", uploaded_by: "u-dad" },
     { id: "p3", type: "video", storage_path: "fam-1/2026/12/p3_o.mp4", preview_path: "fam-1/2026/12/p3_p.jpg", thumb_path: "fam-1/2026/12/broken_t.jpg", vis: "public", uploaded_at: "2026-12-04T00:00:00Z", uploaded_by: "u-dad" },
   ],
+  media_private: [{ media_id: "p2", gps: { lat: 37.5, lng: 127 } }],
   albums: [{ id: "a1", title: "첫 목욕", sort_order: 1, created_at: "2026-12-05T00:00:00Z" }],
 };
 const FILES = {
@@ -97,7 +99,8 @@ before(async () => {
     let rows = [];
     if (table === "media" && u.searchParams.get("preview_path")) {
       const k = u.searchParams.get("preview_path").replace(/^eq\./, "");
-      return json(200, PREVIEWS.filter((m) => m.preview_path === k && m.visibleTo.includes(sub)).map(({ id }) => ({ id })));
+      const noPending = u.searchParams.get("or") === "(vis.is.null,vis.neq.pending)";
+      return json(200, PREVIEWS.filter((m) => m.preview_path === k && !(noPending && m.vis === "pending") && m.visibleTo.includes(sub)).map(({ id }) => ({ id })));
     }
     if (table === "profiles") rows = PROFILES[sub] ? [PROFILES[sub]] : [];
     else if (table === "media" && sub !== "u-bak") {
@@ -441,6 +444,7 @@ test("백업 실행: 날짜 폴더 JSON + manifest + 미러, desk: 건너뜀, �
   assert.equal(app.version, 3); assert.equal(app.records.length, 5); assert.equal(app.records[0].ml, 100);
   assert.equal(app.photos.length, 3); assert.equal(app.photos[0].url, ""); assert.equal(app.photos[0].storagePath, "desk:fam-1/2026/12/p1_o.jpg");
   assert.equal(app.baby.name, "또또");
+  assert.deepEqual(app.photos.find((p) => p.id === "p2").gps, { lat: 37.5, lng: 127 });   // 위치는 따로 있는 표에서 합친다
   const man = await read("manifest.json");
   assert.deepEqual(man.counts, { records: 5, media: 3, albums: 1, files: 8, downloaded: 7, skipped: 0, failed: 1 });
   assert.ok(man.startedAt && man.finishedAt && man.app.includes("toto-desktop-store"));
@@ -676,4 +680,98 @@ test("미리보기: _p.jpg 만, 읽기만, 폴더 밖으로 못 나간다", asyn
   for (const k of ["fam-1/2026/12/shared_o.jpg", "fam-1/2026/12/x_t.jpg", "fam-1%2F..%2F..%2Fx_p.jpg", "mirror/fam-1/2026/12/pub_p.jpg", "backups/x_p.jpg"])
     assert.equal((await req("GET", `/p/${k}`, { token: TOK.dad })).status, 400, k);
   for (const m of ["PUT", "DELETE", "POST"]) assert.equal((await req(m, "/p/fam-1/2026/12/pub_p.jpg", { token: TOK.dad })).status, 405);
+});
+
+/* ── 1.3.1 보안 점검 ───────────────────────────────────────────────── */
+const extra = async (cfg, fn) => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), "toto-131-"));
+  const s = createServer({ dataDir: d, supabaseUrl: `http://127.0.0.1:${supa.address().port}`, anonKey: "anon", minFreeMb: 0, log: () => {}, ...cfg });
+  await new Promise((ok) => s.listen(0, ok));
+  try { await fn(reqAt(`http://127.0.0.1:${s.address().port}`), d, s.address().port); }
+  finally { s.closeAllConnections?.(); s.close(); await fs.rm(d, { recursive: true, force: true }); }
+};
+
+test("미리보기: 승인 대기 사진은 사본이 있어도 안 준다 (지운 사진 다시 꺼내기 막기)", async () => {
+  await fs.writeFile(path.join(dir, "mirror/fam-1/2026/12/wait_p.jpg"), "OLD-DELETED");
+  for (const token of [TOK.dad, TOK.viewer]) assert.equal((await req("GET", "/p/fam-1/2026/12/wait_p.jpg", { token })).status, 403);
+});
+
+test("업로드를 시작하자마자 끊어도 자리가 새지 않고 임시 파일도 안 남는다", async () => {
+  await extra({ maxPutsPerUser: 2, idleMs: 60000 }, async (r, d, port) => {
+    for (let i = 0; i < 24; i++) {
+      await new Promise((ok) => {
+        const c = http.request({ host: "127.0.0.1", port, method: "PUT", path: `/o/fam-1/2026/12/cut${i}_o.jpg`, headers: { Authorization: `Bearer ${TOK.dad}`, "Content-Length": 1000, "Content-Type": "image/jpeg" } });
+        c.on("error", ok); c.on("close", ok);
+        c.write("x"); setTimeout(() => c.destroy(), i % 6);
+      });
+    }
+    await pause(200);
+    const rs = await Promise.all([1, 2].map((n) => r("PUT", `/o/fam-1/2026/12/ok${n}_o.jpg`, { token: TOK.dad, body: Buffer.from("x") })));
+    assert.deepEqual(rs.map((x) => x.status), [201, 201]);
+    const left = await fs.readdir(path.join(d, "fam-1/2026/12"));
+    assert.deepEqual(left.filter((f) => f.startsWith("cut") || f.endsWith(".part")), []);
+  });
+});
+
+test("받다가 끊으면 파일을 닫는다", { skip: process.platform !== "linux" }, async () => {
+  await extra({ maxMb: 20 }, async (r, d, port) => {
+    assert.equal((await r("PUT", "/o/fam-1/2026/12/big_o.jpg", { token: TOK.dad, body: Buffer.alloc(16 * 1024 * 1024) })).status, 201);
+    const open = async () => {
+      let n = 0;
+      for (const f of await fs.readdir("/proc/self/fd")) if ((await fs.readlink(`/proc/self/fd/${f}`).catch(() => "")).includes("big_o.jpg")) n++;
+      return n;
+    };
+    for (const range of [null, null, "bytes=0-", "bytes=5-"]) {
+      await new Promise((ok) => {
+        const c = http.get({ host: "127.0.0.1", port, path: "/o/fam-1/2026/12/big_o.jpg", headers: { Authorization: `Bearer ${TOK.dad}`, ...(range ? { Range: range } : {}) } }, (res) => { res.once("data", () => { c.destroy(); ok(); }); res.on("error", () => {}); });
+        c.on("error", () => {});
+      });
+    }
+    await pause(200);
+    assert.equal(await open(), 0);
+  });
+});
+
+test("실제 파일 이름이 키와 다르면(윈도우 대소문자) 안 준다", async () => {
+  await extra({}, async (r, d) => {
+    const at = path.join(d, "fam-1/2026/12");
+    assert.equal((await r("PUT", "/o/fam-1/2026/12/real_o.mov", { token: TOK.dad, body: Buffer.from("x"), headers: { "Content-Type": "video/quicktime" } })).status, 201);
+    // 리눅스는 대소문자를 가리므로, 다른 이름이 같은 파일을 여는 상황을 폴더 안 링크로 흉내 낸다
+    await fs.symlink(path.join(at, "real_o.mov"), path.join(at, "REAL_o.mov"));
+    await fs.copyFile(path.join(at, "real_o.mov.meta.json"), path.join(at, "REAL_o.mov.meta.json"));
+    assert.equal((await r("GET", "/o/fam-1/2026/12/real_o.mov", { token: TOK.dad })).status, 200);
+    assert.equal((await r("GET", "/o/fam-1/2026/12/REAL_o.mov", { token: TOK.dad })).status, 404);
+    assert.equal((await r("GET", "/o/fam-1/2026/12/REAL_o.mov?frame=t", { token: TOK.dad })).status, 404);
+    assert.equal((await r("POST", "/sign/fam-1/2026/12/REAL_o.mov", { token: TOK.dad })).status, 404);
+  });
+});
+
+test("Supabase 가 멈춰도 요청이 쌓이지 않는다 — 넘치면 503, 진짜 가족은 가짜에 안 밀린다", async () => {
+  let hang = false;
+  const fetchFn = (u, o) => (hang ? new Promise((_, no) => o.signal.addEventListener("abort", () => no(o.signal.reason))) : fetch(u, o));
+  await extra({ fetchFn, maxLookups: 3, lookupMs: 200 }, async (r) => {
+    assert.equal((await r("HEAD", "/o/fam-1/2026/12/none.jpg", { token: TOK.aunt })).status, 403);
+    for (let i = 0; i < 510; i += 3) await Promise.all([0, 1, 2].map((k) => r("HEAD", "/o/fam-1/2026/12/none.jpg", { token: jwt(`fake-${i + k}`) })));
+    hang = true;
+    assert.equal((await r("HEAD", "/o/fam-1/2026/12/none.jpg", { token: TOK.aunt })).status, 403);   // 아직 기억한다
+    const st = (await Promise.all(Array.from({ length: 8 }, (_, i) => r("HEAD", "/o/fam-1/2026/12/none.jpg", { token: jwt(`slow-${i}`) })))).map((x) => x.status);
+    assert.deepEqual(st, Array(8).fill(503));
+    hang = false;
+    assert.equal((await r("HEAD", "/o/fam-1/2026/12/none.jpg", { token: jwt("later") })).status, 401);   // 풀리면 다시 묻는다
+  });
+});
+
+test("첫 장면: 진짜 mp4 는 되고, 이름만 mp4 인 재생목록은 다른 파일을 못 연다", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  try { execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); } catch { return t.skip("ffmpeg 없음"); }
+  await extra({ maxMb: 20 }, async (r, d) => {
+    const real = path.join(d, "src.mp4");
+    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=320x240:rate=10", "-pix_fmt", "yuv420p", real]);
+    const put = (k, body) => r("PUT", `/o/fam-1/2026/12/${k}`, { token: TOK.dad, body, headers: { "Content-Type": "video/mp4" } });
+    assert.equal((await put("good_o.mp4", await fs.readFile(real))).status, 201);
+    assert.equal((await r("GET", "/o/fam-1/2026/12/good_o.mp4?frame=t", { token: TOK.dad })).status, 200);
+    await put("evil_o.mp4", Buffer.from(`ffconcat version 1.0\nfile good_o.mp4\n`));
+    await put("evil2_o.mp4", Buffer.from(`#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n${real}\n#EXT-X-ENDLIST\n`));
+    for (const k of ["evil_o.mp4", "evil2_o.mp4"]) assert.equal((await r("GET", `/o/fam-1/2026/12/${k}?frame=t`, { token: TOK.dad })).status, 422, k);
+  });
 });

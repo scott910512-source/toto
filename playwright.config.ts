@@ -1,6 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
 /* 가족이 실제로 쓰는 환경 = 아이폰 Safari 와 아이패드가 우선이다. */
+// 언어 설정이 비어 있는 컴퓨터에서는 크로미움이 한글 파일 이름을 "download" 로 바꾼다
+process.env.LC_ALL ||= "C.UTF-8";
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: true,

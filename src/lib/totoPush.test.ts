@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { b64u, unb64u, importVapid, vapidJwt, encryptPayload, handle, REPLY_DELAY_MS, type Env } from "../../supabase/functions/toto-push/index";
 
