@@ -58,14 +58,17 @@ ALLOWED_ORIGINS=https://scott910512-source.github.io
 
 ### 1-4. 실행 · 확인
 **Docker 없이 (지금 이 PC)**
-1. 탐색기에서 `D:\toto-src\desktop-store\windows\start-toto-store.bat` 더블클릭
-   → 검은 창에 `또또 데스크탑 저장소 v… · 포트 8787 · 폴더 D:/toto-photos` 가 보이면 성공. **이 창은 닫지 말고 최소화.**
-   (서버가 죽으면 5초 뒤 알아서 다시 켠다)
-2. 확인: 브라우저에서 `http://localhost:8787/health` → `{"ok":true,"version":"1.1.0"}`
-3. **켤 때 자동 시작**: `Win + R` → `shell:startup` 입력 → 열린 폴더에
-   `start-toto-store.bat` 의 **바로가기**를 만들어 넣기 (파일을 오른쪽 클릭 → 바로 가기 만들기 → 그 바로가기를 옮기기)
-   - 윈도우가 로그인돼 있어야 돈다 (홈어시스턴트 때문에 어차피 켜 두는 PC).
-   - 윈도우 방화벽이 물으면 **허용** (Tailscale 이 이 PC 안에서 붙으므로 "개인 네트워크"만 허용해도 된다).
+PowerShell 에 붙여넣기 — 창 없이 뒤에서 돌고, 윈도우에 로그인할 때마다 저절로 켜진다.
+```powershell
+cd D:\toto-src\desktop-store
+Invoke-WebRequest "https://raw.githubusercontent.com/scott910512-source/toto/claude/baby-care-firebase-app-QPyK0/desktop-store/windows/setup-auto.ps1" -OutFile windows\setup-auto.ps1 -UseBasicParsing
+powershell -ExecutionPolicy Bypass -File windows\setup-auto.ps1
+```
+→ 초록색 `[toto] OK - version …` 이면 성공. (서버가 죽으면 5초 뒤 알아서 다시 켠다)
+- 확인: `http://localhost:8787/health` · 기록: `D:\toto-src\desktop-store\toto-store.log`
+- 끄기: `powershell -ExecutionPolicy Bypass -File windows\setup-auto.ps1 -Remove`
+- 윈도우가 **로그인돼 있고 절전이 아니어야** 돈다. 방화벽이 물으면 허용(개인 네트워크).
+- 창을 보며 켜고 싶으면(문제 찾을 때) 먼저 위의 끄기 → `windows\start-toto-store.bat` 더블클릭.
 
 **Docker 로 (윈도우 업데이트 후 · 또는 다른 PC)**
 ```powershell
@@ -75,13 +78,7 @@ Invoke-WebRequest http://localhost:8787/health | Select -Expand Content
 컴퓨터를 껐다 켜도 Docker 가 다시 띄운다 (`restart: unless-stopped`). 둘을 **동시에 켜지는 말 것** (포트 8787 충돌).
 
 ### 1-4-b. 서버 새 버전으로 바꾸기 (Docker 없이)
-PowerShell 에 붙여넣기 → 검은 창을 닫고 `start-toto-store.bat` 다시 더블클릭. 사진·`.env` 는 그대로다.
-```powershell
-$u = "https://raw.githubusercontent.com/scott910512-source/toto/claude/baby-care-firebase-app-QPyK0/desktop-store"
-cd D:\toto-src\desktop-store
-Invoke-WebRequest "$u/server.mjs" -OutFile server.mjs
-Invoke-WebRequest "$u/backup.mjs" -OutFile backup.mjs
-```
+1-4 의 명령을 그대로 한 번 더. 새 파일을 받고, 옛 서버를 끄고, 다시 켠다. 사진·`.env` 는 그대로다.
 `http://localhost:8787/health` 의 `version` 이 바뀌었으면 끝.
 - **1.3.0** 부터: 크게 보는 사진(미리보기)을 이 PC 가 내준다 → Supabase 전송량(월 5GB) 절약.
   옛 버전이어도 앱은 그대로 되고, 그때는 Supabase 에서 받는다.
