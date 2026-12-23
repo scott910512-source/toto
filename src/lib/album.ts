@@ -202,6 +202,13 @@ export type KindFilter = "all" | "image" | "video";
 
 export const isVideo = (p: { type?: unknown } | null | undefined): boolean => !!p && p.type === "video";
 
+/** 라이브 포토를 '비디오로 저장'한 것처럼 아주 짧은 영상 — 사진처럼 두고 꾹 누르면 움직인다 */
+export const LIVE_MAX_SEC = 3.5;
+export function isLive(p: { type?: unknown; durationSec?: unknown } | null | undefined): boolean {
+  const n = p ? Number(p.durationSec) : NaN;
+  return isVideo(p) && p!.durationSec != null && n > 0 && n <= LIVE_MAX_SEC;
+}
+
 export function filterByKind<T extends { type?: unknown }>(list: T[], kind: KindFilter): T[] {
   if (kind === "video") return list.filter((p) => isVideo(p));
   if (kind === "image") return list.filter((p) => !isVideo(p));

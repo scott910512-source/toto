@@ -32,6 +32,9 @@ const MEDIA = [
   { id: "m-shared", storage_path: "desk:fam-1/2026/12/shared_o.jpg", uploaded_by: "u-dad", vis: "public", visibleTo: ALL },
   { id: "m-hidden", storage_path: "desk:fam-1/2026/12/hidden_o.jpg", uploaded_by: "u-dad", vis: "private", visibleTo: ["u-dad"] },
   { id: "m-plain", storage_path: "fam-1/2026/12/plain_o.jpg", uploaded_by: "u-dad", vis: "parents", visibleTo: ["u-dad", "u-mom"] },
+  ...[["vpub", "public", ALL], ["vpar", "parents", ["u-dad", "u-mom"]], ["vwait", "pending", ["u-dad", "u-view"]], ["vodd", "public", ALL]].map(([n, vis, visibleTo]) => (
+    { id: "m-" + n, type: "video", storage_path: `desk:fam-1/2026/12/${n}_o.mov`, uploaded_by: "u-dad", vis, visibleTo })),
+  { id: "m-fake", type: "image", storage_path: "desk:fam-1/2026/12/vimg_o.mov", uploaded_by: "u-dad", vis: "public", visibleTo: ALL },
 ];
 
 const PREVIEWS = [
@@ -108,7 +111,7 @@ before(async () => {
       const or = u.searchParams.get("or") || "";
       const wanted = [...or.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
       rows = MEDIA.filter((m) => wanted.includes(m.storage_path) && m.visibleTo.includes(sub))
-        .map(({ id, uploaded_by, vis }) => ({ id, uploaded_by, vis }));
+        .map(({ id, uploaded_by, vis, type }) => ({ id, uploaded_by, vis, type }));
     } else if (sub === "u-bak" && BACKUP[table]) {
       const all = BACKUP[table];
       const [from, to] = (req.headers.range || `0-${all.length - 1}`).split("-").map(Number);
@@ -774,5 +777,89 @@ test("첫 장면: 진짜 mp4 는 되고, 이름만 mp4 인 재생목록은 다�
     await put("evil_o.mp4", Buffer.from(`ffconcat version 1.0\nfile good_o.mp4\n`));
     await put("evil2_o.mp4", Buffer.from(`#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n${real}\n#EXT-X-ENDLIST\n`));
     for (const k of ["evil_o.mp4", "evil2_o.mp4"]) assert.equal((await r("GET", `/o/fam-1/2026/12/${k}?frame=t`, { token: TOK.dad })).status, 422, k);
+  });
+});
+
+/* ── 초대 가족 영상 (1.4.0) ─────────────────────────────────────────── */
+const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+const box = (type, ...body) => { const b = Buffer.concat(body.map((x) => (typeof x === "string" ? Buffer.from(x, "latin1") : x))); return Buffer.concat([u32(b.length + 8), Buffer.from(type, "latin1"), b]); };
+const GPS = "+37.5665+126.9780/";
+/** 아이폰 영상 흉내: 목차가 뒤에 있고, 위치가 moov/meta · moov/udta · 시간별 정보 줄 · 맨 바깥 uuid 에 들어 있다 */
+function iphoneMov() {
+  const ftyp = box("ftyp", "qt  ", u32(0), "qt  ");
+  const media = "PICTURE-AND-SOUND";
+  const mdat = box("mdat", media, `TIMED${GPS}`, "TAIL");
+  const at = ftyp.length + 8;
+  const trak = (kind, off, size, extra = []) => box("trak", box("tkhd", "TKHD"), box("mdia", box("mdhd", "MDHD"), box("hdlr", u32(0), "mhlr", kind, u32(0)),
+    box("minf", box("stbl", box("stsz", u32(0), u32(0), u32(1), u32(size)), box("stsc", u32(0), u32(1), u32(1), u32(1), u32(1)), box("stco", u32(0), u32(1), u32(off))))), ...extra);
+  const moov = box("moov", box("mvhd", "MVHD"), trak("vide", at, media.length, [box("udta", `t${GPS}`)]), trak("meta", at + media.length, 5 + GPS.length),
+    box("udta", box("\xa9xyz", GPS)), box("meta", `com.apple.quicktime.location.ISO6709${GPS}Apple iPhone`));
+  return Buffer.concat([ftyp, mdat, moov, box("uuid", `xmp${GPS}`)]);
+}
+const putMov = (r, n, body) => r("PUT", `/o/fam-1/2026/12/${n}_o.mov`, { token: TOK.dad, body, headers: { "Content-Type": "video/quicktime" } });
+
+test("초대 가족 영상: 보이는 것만 재생하고, 찍은 위치는 가려서 준다", async () => {
+  await extra({}, async (r, d, port) => {
+    const b = `http://127.0.0.1:${port}`;
+    const src = iphoneMov();
+    for (const n of ["vpub", "vpar", "vwait", "vimg"]) assert.equal((await putMov(r, n, src)).status, 201);
+    const sign = (n, token) => r("POST", `/sign/fam-1/2026/12/${n}_o.mov`, { token });
+    for (const token of [TOK.aunt, TOK.viewer]) {
+      const j = await (await sign("vpub", token)).json();
+      assert.match(j.path, /\?st=g\d{13}\./);
+      const got = Buffer.from(await (await fetch(b + j.path)).arrayBuffer());
+      assert.equal(got.length, src.length);
+      assert.ok(!got.includes("37.5665") && !got.includes("iPhone"));
+      for (const keep of ["PICTURE-AND-SOUND", "TAIL", "MVHD", "TKHD", "stco"]) assert.ok(got.includes(keep), keep);
+      // 어디서 잘라 받아도 같은 내용 — 조각으로 위치를 꺼낼 수 없다
+      const parts = [];
+      for (let i = 0; i < src.length; i += 7) parts.push(Buffer.from(await (await fetch(b + j.path, { headers: { Range: `bytes=${i}-${Math.min(i + 6, src.length - 1)}` } })).arrayBuffer()));
+      assert.deepEqual(Buffer.concat(parts), got);
+      // 'g' 를 떼어 원본 주소로 바꿀 수 없다
+      assert.equal((await fetch(b + j.path.replace("?st=g", "?st="))).status, 403);
+      assert.equal((await sign("vpar", token)).status, 403);     // 부모만
+      assert.equal((await sign("vwait", token)).status, 403);    // 승인 대기
+      assert.equal((await sign("vimg", token)).status, 403);     // 영상 행이 아님
+      for (const m of ["GET", "HEAD", "DELETE"]) assert.equal((await r(m, "/o/fam-1/2026/12/vpub_o.mov", { token })).status, 403, m);   // 원본은 여전히 부모만
+      assert.equal((await r("GET", "/o/fam-1/2026/12/vpub_o.mov?frame=p", { token })).status, 403);
+      assert.equal((await r("POST", "/sign/fam-1/2026/12/shared_o.jpg", { token })).status, 400);
+    }
+    for (const token of [TOK.other]) assert.equal((await sign("vpub", token)).status, 403);
+    for (const token of [undefined, TOK.pending, TOK.expired]) assert.equal((await sign("vpub", token)).status, 401);
+    // 부모는 예전처럼 원본 그대로
+    const p = await (await sign("vpub", TOK.mom)).json();
+    assert.deepEqual(Buffer.from(await (await fetch(b + p.path)).arrayBuffer()), src);
+    assert.deepEqual(await fs.readFile(path.join(d, "fam-1/2026/12/vpub_o.mov")), src);   // 파일은 그대로
+  });
+});
+
+test("초대 가족 영상: 구조를 알 수 없으면 주지 않는다", async () => {
+  const good = iphoneMov();
+  for (const bad of [Buffer.from("not a video"), good.subarray(0, good.length - 5), Buffer.concat([box("ftyp", "qt  "), box("mdat", GPS)]), box("moov", box("cmov", GPS))]) {
+    await extra({}, async (r) => {
+      assert.equal((await putMov(r, "vodd", bad)).status, 201);
+      assert.equal((await r("POST", "/sign/fam-1/2026/12/vodd_o.mov", { token: TOK.aunt })).status, 422);
+      assert.equal((await r("POST", "/sign/fam-1/2026/12/vodd_o.mov", { token: TOK.dad })).status, 200);
+    });
+  }
+});
+
+test("초대 가족 영상: 진짜 mov 를 가려도 화면·소리가 똑같다", async (t) => {
+  const { execFileSync } = await import("node:child_process");
+  try { execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); } catch { return t.skip("ffmpeg 없음"); }
+  await extra({ maxMb: 20 }, async (r, d, port) => {
+    const b = `http://127.0.0.1:${port}`;
+    const real = path.join(d, "src.mov"), out = path.join(d, "out.mov");
+    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=15", "-f", "lavfi", "-i", "sine=duration=2", "-pix_fmt", "yuv420p",
+      "-metadata", `com.apple.quicktime.location.ISO6709=${GPS}`, "-metadata", `location=${GPS}`, "-movflags", "use_metadata_tags", real]);
+    const src = await fs.readFile(real);
+    assert.ok(src.includes("37.5665"));
+    await putMov(r, "vpub", src);
+    const j = await (await r("POST", "/sign/fam-1/2026/12/vpub_o.mov", { token: TOK.viewer })).json();
+    const got = Buffer.from(await (await fetch(b + j.path)).arrayBuffer());
+    assert.ok(!got.includes("37.5665"));
+    await fs.writeFile(out, got);
+    const md5 = (f) => execFileSync("ffmpeg", ["-v", "error", "-i", f, "-map", "0:v", "-map", "0:a", "-f", "md5", "-"]).toString();
+    assert.equal(md5(out), md5(real));
   });
 });

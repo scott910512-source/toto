@@ -91,12 +91,12 @@ test("6) 부모(관리자 아님)에겐 가리기·승인 버튼이 없다", asy
   await expect(page.locator(".pending-banner")).toHaveCount(0);
 });
 
-/* 동영상은 전송량이 커서 관람자는 재생하지 않는다 — 첫 장면만 (Storage 정책도 원본을 막는다) */
-test("7) 관람자는 동영상을 재생하지 않고 안내만 본다 (원본 주소를 요청하지 않는다)", async ({ page }) => {
+/* 영상은 집 서버가 틀어 준다 (live-photo.spec). 집 서버가 없으면 첫 장면만 — Storage 정책도 원본을 막는다 */
+test("7) 집 서버가 없으면 관람자는 첫 장면과 안내만 본다 (원본 주소를 요청하지 않는다)", async ({ page }) => {
   await boot(page, { role: "family", mediaPatch: { m0: { type: "video", duration_sec: 12 } } });
   await page.getByRole("button", { name: /님의 영상 열기/ }).first().click();
   const dlg = page.getByRole("dialog", { name: "사진 상세" });
-  await expect(dlg.locator(".viewer-video-note")).toContainText("동영상 보기는 추후 제공될 예정입니다");
+  await expect(dlg.locator(".viewer-video-note")).toContainText("지금은 첫 장면만 볼 수 있어요");
   await expect(dlg.locator("video")).toHaveCount(0);
 });
 

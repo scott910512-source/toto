@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.10"></script>
+  <script src="vendor/toto-core.js?v=9.11"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.10"></script>
+  <script src="vendor/toto-sql.js?v=9.11"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.10" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.11" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -522,7 +522,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.10";
+  const APP_VERSION = "v9.11";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -4951,6 +4951,7 @@
             </button>
           </div>
           <p className="text-[12px] text-slate-400 text-center">한 번에 {MAX_ALBUM_FILES}개 · 사진 20MB · 영상(mp4·mov) 100MB·1분까지</p>
+          <p className="live-tip text-[12px] text-slate-400 text-center">◉ 라이브포토는 아이폰 사진 앱에서 ⋯ → <b>비디오로 저장</b>한 뒤, 그 영상을 올려 주세요</p>
           {reading && <p className="text-[12px] text-slate-400 text-center" role="status">파일을 읽는 중… {readCount.done}/{readCount.total}</p>}
 
           {items.some((it) => it.dup && it.status !== "done") && (
@@ -5202,7 +5203,7 @@
             : <span className="w-full aspect-square rounded-xl bg-slate-100 dark:bg-slate-700 flex items-center justify-center text-3xl" aria-hidden="true">{video ? "🎬" : "🖼️"}</span>}
           {video && (
             <span className="video-badge absolute inset-0 flex items-center justify-center pointer-events-none" aria-hidden="true">
-              <span className="w-10 h-10 rounded-full bg-black/40 text-white text-base flex items-center justify-center">▶</span>
+              {!AL.isLive(photo) && <span className="w-10 h-10 rounded-full bg-black/40 text-white text-base flex items-center justify-center">▶</span>}
             </span>
           )}
           {cs.n > 0 && (
@@ -5213,7 +5214,7 @@
             </span>
           )}
           <LimitedFrame photo={photo} />
-          {video && photo.durationSec != null && <span className="video-len absolute bottom-1 left-1 text-[12px] bg-black/55 text-white rounded-full px-1.5 tabular-nums">{AL.fmtDuration(photo.durationSec)}</span>}
+          {video && photo.durationSec != null && <span className="video-len absolute bottom-1 left-1 text-[12px] bg-black/55 text-white rounded-full px-1.5 tabular-nums">{AL.isLive(photo) ? "◉ 라이브포토" : AL.fmtDuration(photo.durationSec)}</span>}
         </button>
         {!picking && (
           /* 겉보기는 작게, 누르는 자리는 44px */
@@ -5949,10 +5950,15 @@
     const [vsrc, setVsrc] = useState(null);
     useEffect(() => {
       setVsrc(null);
-      if (!cur || !curIsVideo || !parent || !cur.storagePath) return;
+      if (!cur || !curIsVideo || !cur.storagePath) return;
       let alive = true, objUrl = null;
       (async () => {
         try {
+          if (!parent) {   // 초대 가족 — 집 서버가 위치 정보를 가려 틀어 준다. 안 되면 첫 장면
+            const su = home ? await home.streamUrl(deskKey(cur.storagePath)) : null;
+            if (alive && su) setVsrc(su);
+            return;
+          }
           if (isDeskPath(cur.storagePath)) {
             const su = desk.client ? await desk.client.streamUrl(deskKey(cur.storagePath)) : null;
             if (su) { if (alive) setVsrc(su); return; }
@@ -5967,7 +5973,7 @@
         } catch (e) { /* 첫 장면만 보여 준다 */ }
       })();
       return () => { alive = false; if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (e) {} } };
-    }, [cur && cur.id, curIsVideo, parent, desk.client]);
+    }, [cur && cur.id, curIsVideo, parent, desk.client, home]);
     const playingVideo = curIsVideo && !!vsrc;
 
     // 그날 나이 (출생 전이면 D-, 출생 후면 "생후 N일" — 갤러리 카드와 같은 글자)
@@ -6167,7 +6173,7 @@
           <div className="ss-vignette" />
           <div className="ss-photowrap">
             {playingVideo ? (
-              <video key={cur.id} src={vsrc} poster={curSrc || undefined} autoPlay muted={muted} playsInline
+              <video key={cur.id} src={vsrc} onError={() => setVsrc(null)} poster={curSrc || undefined} autoPlay muted={muted} playsInline
                 onEnded={() => { if (playing) go(1); }}
                 className={`ss-photo ss-enter${fit === "cover" ? " ss-fill" : ""}`} aria-label={cur.caption || "영상"} />
             ) : (
@@ -6434,6 +6440,47 @@
     return <p className="photo-place">📍 {p.place || "찍은 곳"}{g && <a href={`https://maps.google.com/?q=${g.lat},${g.lng}`} target="_blank" rel="noopener" className="text-teal-500 ml-1 underline">지도</a>}</p>;
   };
 
+  /* ◉ 라이브 — 3.5초 이하 영상(라이브 포토를 '비디오로 저장'한 것)은 사진처럼 두고,
+     꾹 누르는 동안(또는 라이브포토 단추를 누르면 한 번) 움직인다. 옆으로 밀면 평소처럼 넘어간다. */
+  const LiveLayer = ({ src, onFail, label }) => {
+    const v = useRef(null), hold = useRef(null), want = useRef(false);
+    const [on, setOn] = useState(false);
+    const stop = () => {
+      clearTimeout(hold.current); hold.current = null; want.current = false;
+      const el = v.current;
+      if (el) { el.pause(); try { el.currentTime = 0; } catch (e) {} }
+      setOn(false);
+    };
+    const play = () => {
+      const el = v.current;
+      if (!el) return;
+      want.current = true; el.muted = false;
+      const go = () => Promise.resolve(el.play());
+      // 꾹 누르기만으로는 소리를 못 켜는 폰이 있다(아이폰) → 소리 없이 다시
+      go().catch((e) => { if (e && e.name === "NotAllowedError" && want.current) { el.muted = true; return go(); } throw e; })
+        .catch(() => { if (want.current) stop(); });
+    };
+    useEffect(() => () => clearTimeout(hold.current), []);
+    const down = useRef(null);
+    return (
+      <>
+        <video ref={v} src={src} playsInline preload="auto" aria-hidden="true" tabIndex={-1}
+          onPlaying={() => { if (want.current) setOn(true); }} onEnded={stop} onError={onFail}
+          className="live-video absolute inset-0 w-full h-full object-contain pointer-events-none" style={{ opacity: on ? 1 : 0 }} />
+        <div className="live-hold absolute inset-0" style={{ touchAction: "pinch-zoom", WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none" }}
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={(e) => { if (!e.isPrimary) return stop(); down.current = [e.clientX, e.clientY]; clearTimeout(hold.current); hold.current = setTimeout(play, 220); }}
+          onPointerMove={(e) => { const d = down.current; if (d && !want.current && Math.hypot(e.clientX - d[0], e.clientY - d[1]) > 10) { clearTimeout(hold.current); down.current = null; } }}
+          onPointerUp={() => { if (down.current) stop(); down.current = null; }}
+          onPointerCancel={() => { down.current = null; stop(); }} onPointerLeave={() => { if (down.current) stop(); down.current = null; }} />
+        <button type="button" onClick={() => (want.current ? stop() : play())} aria-pressed={on} aria-label={`${label} 움직여 보기`}
+          className="live-btn absolute top-0 left-3 min-h-[44px] flex items-center z-10">
+          <span className="flex items-center gap-1 text-[12px] font-bold text-white bg-black/50 rounded-full px-2.5 py-1">◉ 라이브포토</span>
+        </button>
+      </>
+    );
+  };
+
   const PhotoDetail = ({ list, index, setIndex, uid, saved, onClose }) => {
     const { user, isAdmin } = useAuth();
     const toast = useToast();
@@ -6453,17 +6500,24 @@
     const ready = useAlbumReady();
     const deskForVideo = useDesk();
     /* 영상 재생 — 원본은 부모만 받는다(§2). Storage 면 서명 URL, 데스크탑이면
-       받아서 blob 주소로. 초대 가족은 첫 프레임 미리보기만 본다. */
+       받아서 blob 주소로. 초대 가족은 집 서버(1.4.0+)가 위치 정보를 가려 틀어 준다 (v9.11).
+       서버가 꺼졌거나 옛 버전이면 첫 장면만 보인다. */
+    const home = useHomeClient();
     const [videoSrc, setVideoSrc] = useState(null);
     const [videoErr, setVideoErr] = useState(null);
     const [noStream, setNoStream] = useState(null);   // 바로 재생이 안 된 영상 id → 통째로 받아서 튼다
     const isVid = !!p && AL.isVideo(p);
     useEffect(() => {
       setVideoSrc(null); setVideoErr(null);
-      if (!p || !isVid || !parent || !p.storagePath) return;
+      if (!p || !isVid || !p.storagePath) return;
       let alive = true, objUrl = null;
       (async () => {
         try {
+          if (!parent) {
+            const su = home && noStream !== p.id ? await home.streamUrl(deskKey(p.storagePath)) : null;
+            if (alive) { if (su) setVideoSrc(su); else setVideoErr("none"); }
+            return;
+          }
           if (isDeskPath(p.storagePath)) {
             /* 데스크탑 영상 — 다 받을 때까지 기다리지 않게 10분짜리 주소로 바로 튼다 (옛 서버면 null) */
             const su = deskForVideo.client && noStream !== p.id ? await deskForVideo.client.streamUrl(deskKey(p.storagePath)) : null;
@@ -6480,7 +6534,7 @@
         } catch (e) { if (alive) setVideoErr(errMsg(e)); }
       })();
       return () => { alive = false; if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (e) {} } };
-    }, [p && p.id, isVid, parent, deskForVideo.client, noStream]);
+    }, [p && p.id, isVid, parent, deskForVideo.client, home, noStream]);
     /* 👀 조회수 — 사진을 1초 넘게 보면 센다 (DB 가 10분 안에 다시 연 것은 한 번으로).
        관리자는 누가 몇 번 봤는지 본다. 006 11장이 없으면 조용히 넘어간다. */
     const [views, setViews] = useState(null);
@@ -6509,7 +6563,6 @@
     const [drag, setDrag] = useState(0);
     const [visBusy, setVisBusy] = useState(false);
     const preloads = useRef([]);
-    const home = useHomeClient();
     const bigSrc = usePreviewSrc(p, home);
     useEffect(() => {
       preloads.current = [index + 1, index - 1]   // 둘만 — 안 넘기면 전송량만 쓴다
@@ -6662,9 +6715,9 @@
         </div>
         <div className="flex-1 min-h-0 flex items-center justify-center relative overflow-hidden" onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
           <button onClick={prev} aria-label="이전 사진" disabled={index === 0} className="absolute left-2 text-white text-4xl w-12 h-12 disabled:opacity-20 z-10">‹</button>
-          {isVid && videoSrc ? (
+          {isVid && videoSrc && !(AL.isLive(p) && p.url) ? (
             <video key={p.id} src={videoSrc} poster={p.url || undefined} controls playsInline preload="metadata"
-              onError={() => { if (!String(videoSrc).startsWith("blob:") && isDeskPath(p.storagePath) && noStream !== p.id) setNoStream(p.id); }}
+              onError={() => { if (!String(videoSrc).startsWith("blob:") && (!parent || isDeskPath(p.storagePath)) && noStream !== p.id) setNoStream(p.id); }}
               className="max-h-full max-w-full" aria-label={p.caption || "영상"} />
           ) : p.url ? (
             <div className="absolute inset-0" style={{ transform: drag ? `translateX(${drag}px)` : undefined, transition: drag ? "none" : "transform .18s ease-out" }}>
@@ -6675,6 +6728,8 @@
                 ref={(el) => { if (el && el.complete && el.naturalWidth && !full) markLoaded(); }}
                 onLoad={markLoaded}
                 className="absolute inset-0 w-full h-full object-contain" />
+              {isVid && videoSrc && <LiveLayer key={p.id + videoSrc} src={videoSrc} label={p.caption || "라이브 사진"}
+                onFail={() => { if (!String(videoSrc).startsWith("blob:") && noStream !== p.id) setNoStream(p.id); }} />}
             </div>
           ) : (
             <span className="text-5xl" aria-hidden="true">{isVid ? "🎬" : "🖼️"}</span>
@@ -6729,7 +6784,8 @@
               {canEdit && <button onClick={() => { setPanel(null); remove(); }} aria-label="🗑️ 삭제" className="w-full min-h-[48px] px-4 flex items-center gap-3 text-sm text-rose-600 dark:text-rose-400 border-t border-slate-100 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-900/20"><Ico n="trash" size={20} />사진 삭제</button>}
             </div>
           )}
-          {isVid && !parent && <p className="viewer-video-note text-[12px] text-slate-400">🎬 동영상 보기는 추후 제공될 예정입니다. 지금은 첫 장면만 보여요.</p>}
+          {isVid && !parent && videoErr && <p className="viewer-video-note text-[12px] text-slate-400">🎬 지금은 첫 장면만 볼 수 있어요. 잠시 뒤 다시 열어 주세요.</p>}
+          {isVid && videoSrc && AL.isLive(p) && <p className="live-note text-[12px] text-slate-400">◉ 사진을 꾹 누르면 움직여요. ◉ 라이브포토를 누르면 한 번 재생돼요.</p>}
           {isVid && parent && videoErr && <p className="text-[12px] text-rose-500">🎬 {videoErr}</p>}
           {flagged && isAdmin && (
             <div className="flag-review rounded-xl bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800 p-3 space-y-2" role="region" aria-label="가리기 요청 처리">
@@ -9969,7 +10025,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.10"></script>
+  <script src="vendor/app-compiled.js?v=9.11"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

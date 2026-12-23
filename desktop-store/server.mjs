@@ -32,15 +32,149 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { execFile } from "node:child_process";
-import { pipeline } from "node:stream";
+import { pipeline, Transform } from "node:stream";
 import { createBackup } from "./backup.mjs";
 
-export const VERSION = "1.3.2";
+export const VERSION = "1.4.0";
 
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*(\/[A-Za-z0-9][A-Za-z0-9_-]*)*\.[a-z0-9]{1,5}$/;
 const RESERVED_TOP = new Set(["mirror", "backups"]);   // /data 안의 백업 폴더 — 키로 못 쓴다
 const PARENT_ROLES = new Set(["admin", "parent"]);
 const isParent = (u) => !!u && PARENT_ROLES.has(u.role);
+const GUEST_ROLES = new Set(["family", "gallery_only"]);   // 초대 가족 — 영상 재생만 (위치 정보를 가린 것)
+
+/* 영상 파일(mov·mp4)에서 찍은 위치·기기 정보를 가리고 내보내기 (1.4.0)
+   아이폰 영상에는 찍은 곳의 좌표가 들어 있다 → 초대 가족에게는 이걸 지운 것만 보낸다.
+   원본 파일은 건드리지 않는다. 보낼 때 그 자리만 0 으로 덮는다 — 길이가 그대로라 화면·소리 위치도,
+   부분 전송(Range)도 맞는다. 구조를 모르겠으면 null → 부르는 쪽이 보내지 않는다. */
+
+const KEEP_TOP = new Set(["ftyp", "moov", "mdat", "free", "skip", "wide", "moof", "mfra", "sidx", "styp", "pdin"]);
+const KEEP_MOOV = new Set(["mvhd", "trak", "mvex", "iods", "free", "skip", "clip", "ctab"]);
+const KEEP_MDIA = new Set(["mdhd", "hdlr", "minf", "elng", "free", "skip"]);
+const KEEP_TRAK = new Set(["tkhd", "tapt", "edts", "tref", "mdia", "load", "clip", "matt", "imap", "txas", "free", "skip"]);
+
+/** 가릴 상자들 [{ at, body, end }] — at: 상자 시작, body: 내용 시작. 구조가 이상하면 null */
+export async function findPrivateBoxes(file) {
+  const fh = await fsp.open(file, "r");
+  try {
+    const total = (await fh.stat()).size;
+    const out = [];
+    let count = 0, sawMoov = false;
+    const read = async (at, n) => {
+      const b = Buffer.alloc(n);
+      const { bytesRead } = await fh.read(b, 0, n, at);
+      return bytesRead === n ? b : null;
+    };
+    const boxes = async (from, to) => {
+      const list = [];
+      let at = from;
+      while (at < to) {
+        if (++count > 20000) throw new Error("too many boxes");
+        if (to - at < 8) {
+          const rest = await read(at, to - at);
+          if (rest && rest.every((x) => x === 0)) break;   // QuickTime 은 끝에 0 네 바이트를 붙이기도 한다
+          throw new Error("short box");
+        }
+        const h = await read(at, 8);
+        if (!h) throw new Error("short read");
+        let size = h.readUInt32BE(0), head = 8;
+        const type = h.toString("latin1", 4, 8);
+        if (size === 1) {
+          const big = await read(at + 8, 8);
+          if (!big) throw new Error("short read");
+          size = Number(big.readBigUInt64BE(0)); head = 16;
+        } else if (size === 0) size = to - at;             // 끝까지
+        if (!Number.isSafeInteger(size) || size < head || at + size > to) throw new Error("bad size");
+        list.push({ type, at, body: at + head, end: at + size });
+        at += size;
+      }
+      return list;
+    };
+    const handlerOf = async (trak) => {
+      const mdia = (await boxes(trak.body, trak.end)).find((b) => b.type === "mdia");
+      const hdlr = mdia && (await boxes(mdia.body, mdia.end)).find((b) => b.type === "hdlr");
+      const v = hdlr && hdlr.end - hdlr.body >= 12 ? await read(hdlr.body + 8, 4) : null;
+      return v ? v.toString("latin1") : null;
+    };
+    for (const top of await boxes(0, total)) {
+      if (!KEEP_TOP.has(top.type)) { out.push(top); continue; }
+      if (top.type !== "moov") continue;
+      sawMoov = true;
+      for (const b of await boxes(top.body, top.end)) {
+        if (b.type === "cmov") return null;                // 압축된 목차 — 들여다볼 수 없다
+        if (!KEEP_MOOV.has(b.type)) { out.push(b); continue; }
+        if (b.type !== "trak") continue;
+        const kind = await handlerOf(b);
+        if (kind !== "vide" && kind !== "soun") {
+          /* 화면·소리가 아닌 줄(아이폰의 시간별 정보)은 목차와 내용 조각을 모두 덮는다 */
+          for (const s of await samplesOf(b, boxes, read)) {
+            if (s.end > total) return null;
+            out.push({ raw: true, at: s.at, body: s.at, end: s.end });
+          }
+          out.push(b);
+          continue;
+        }
+        for (const c of await boxes(b.body, b.end)) {
+          if (!KEEP_TRAK.has(c.type)) out.push(c);
+          else if (c.type === "mdia") for (const d of await boxes(c.body, c.end)) if (!KEEP_MDIA.has(d.type)) out.push(d);
+        }
+      }
+    }
+    return sawMoov ? out.sort((a, b) => a.at - b.at) : null;
+  } catch { return null; }
+  finally { await fh.close().catch(() => {}); }
+}
+
+/** 한 줄(trak)의 내용 조각들이 파일 어디에 있나 — stco/co64 · stsc · stsz */
+async function samplesOf(trak, boxes, read) {
+  const inside = async (b, type) => b && (await boxes(b.body, b.end)).find((x) => x.type === type);
+  const stbl = await inside(await inside(await inside(trak, "mdia"), "minf"), "stbl");
+  if (!stbl) return [];
+  const kids = await boxes(stbl.body, stbl.end);
+  const body = async (t) => {
+    const b = kids.find((x) => x.type === t);
+    if (!b) return null;
+    if (b.end - b.body > 8 * 1024 * 1024) throw new Error("too big");
+    return read(b.body, b.end - b.body);
+  };
+  const [stsz, stsc, stco, co64] = [await body("stsz"), await body("stsc"), await body("stco"), await body("co64")];
+  const offs = stco || co64;
+  if (!stsz || !stsc || !offs) throw new Error("no sample table");
+  const fixed = stsz.readUInt32BE(4), n = stsz.readUInt32BE(8);
+  const chunks = offs.readUInt32BE(4), runs = stsc.readUInt32BE(4);
+  const out = [];
+  let s = 0, run = 0;
+  for (let c = 0; c < chunks && s < n; c++) {
+    while (run + 1 < runs && stsc.readUInt32BE(8 + (run + 1) * 12) <= c + 1) run++;
+    const per = stsc.readUInt32BE(8 + run * 12 + 4);
+    const at = co64 && !stco ? Number(offs.readBigUInt64BE(8 + c * 8)) : offs.readUInt32BE(8 + c * 4);
+    let len = 0;
+    for (let i = 0; i < per && s < n; i++, s++) len += fixed || stsz.readUInt32BE(12 + s * 4);
+    if (len) out.push({ at, end: at + len });
+  }
+  return out;
+}
+
+/** start 부터 흘러가는 내용 위에 가림막을 덮는다 */
+export function maskStream(list, start) {
+  let pos = start;
+  const FREE = Buffer.from("free", "latin1");
+  return new Transform({
+    transform(chunk, _enc, cb) {
+      const from = pos, to = pos + chunk.length;
+      pos = to;
+      let out = chunk;
+      for (const b of list) {
+        if (b.at >= to || b.end <= from) continue;
+        if (out === chunk) out = Buffer.from(chunk);
+        if (!b.raw) for (let i = 0; i < 4; i++) { const p = b.at + 4 + i; if (p >= from && p < to) out[p - from] = FREE[i]; }
+        const a = Math.max(b.body, from), z = Math.min(b.end, to);
+        if (z > a) out.fill(0, a - from, z - from);
+      }
+      cb(null, out);
+    },
+  });
+}
 const OWN_PUT_TTL = 30 * 60 * 1000;
 const META_SUFFIX = ".meta.json";
 const MIME = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", heic: "image/heic", heif: "image/heif", webp: "image/webp", gif: "image/gif", mp4: "video/mp4", mov: "video/quicktime" };
@@ -75,16 +209,28 @@ export function createServer(cfg) {
      짧은 주소를 준다. 비밀값은 켤 때마다 새로 만들고 어디에도 적지 않는다. */
   const signSecret = crypto.randomBytes(32);
   const signTtl = Math.max(1, Number(cfg.signTtlSec || 600)) * 1000;
-  const signOf = (key, exp) => crypto.createHmac("sha256", signSecret).update(`${key}\n${exp}`).digest("base64url");
-  const makeSigned = (key) => { const exp = Date.now() + signTtl; return { st: `${exp}.${signOf(key, exp)}`, exp }; };
+  /* g = 초대 가족용 주소 (위치 정보를 가리고 보낸다). 서명에 들어 있어 떼어 낼 수 없다 */
+  const signOf = (key, exp, g) => crypto.createHmac("sha256", signSecret).update(`${g ? "guest" : "full"}\n${key}\n${exp}`).digest("base64url");
+  const makeSigned = (key, g) => { const exp = Date.now() + signTtl; return { st: `${g ? "g" : ""}${exp}.${signOf(key, exp, g)}`, exp }; };
+  /** null: 안 통함 · { guest } */
   const signedOk = (key, st) => {
-    const m = /^(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(String(st || ""));
-    if (!m) return false;
-    const exp = Number(m[1]), t = Date.now();
-    if (!(exp > t) || exp > t + signTtl + 1000) return false;
-    const a = Buffer.from(m[2]), b = Buffer.from(signOf(key, exp));
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
+    const m = /^(g?)(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(String(st || ""));
+    if (!m) return null;
+    const exp = Number(m[2]), t = Date.now(), guest = m[1] === "g";
+    if (!(exp > t) || exp > t + signTtl + 1000) return null;
+    const a = Buffer.from(m[3]), b = Buffer.from(signOf(key, exp, guest));
+    return a.length === b.length && crypto.timingSafeEqual(a, b) ? { guest } : null;
   };
+  const masks = new Map();   // key → { mtimeMs, size, list }
+  async function maskFor(key, file) {
+    const st = await fsp.stat(file);
+    const c = masks.get(key);
+    if (c && c.mtimeMs === st.mtimeMs && c.size === st.size) return c.list;
+    const list = await findPrivateBoxes(file);
+    masks.delete(key); masks.set(key, { mtimeMs: st.mtimeMs, size: st.size, list });
+    if (masks.size > 300) masks.delete(masks.keys().next().value);
+    return list;
+  }
 
   /* ── 영상 첫 장면 (ffmpeg) ─────────────────────────────────────────
      셸을 거치지 않고(execFile) 검증된 파일 경로만 넘긴다. 20초·8MB 제한, 동시에 4개까지.
@@ -232,6 +378,22 @@ export function createServer(cfg) {
     if (!res.ok) return false;   // Supabase 오류는 캐시하지 않는다
     const rows = await res.json().catch(() => null);
     const ok = Array.isArray(rows) && rows.length > 0;
+    decisions.set(ck, { at: Date.now(), ok, ttl: ok ? 60_000 : 10_000 });
+    if (decisions.size > 2000) decisions.delete(decisions.keys().next().value);
+    return ok;
+  }
+  /** 초대 가족이 그 영상을 봐도 되나 — 그 사람 토큰으로 영상 행이 보이고, 승인 대기가 아니어야 한다 */
+  async function canSeeVideo(user, key) {
+    const ck = `${user.th}\nv:${key}`;
+    const c = decisions.get(ck);
+    if (c && Date.now() - c.at < c.ttl) return c.ok;
+    const res = await doFetch(`${supabaseUrl}/rest/v1/media?select=id,type,vis&or=${mediaFilter(key)}`, {
+      headers: { apikey: anonKey, Authorization: `Bearer ${user.token}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(askMs),
+    });
+    if (!res.ok) return false;
+    const rows = await res.json().catch(() => null);
+    const ok = Array.isArray(rows) && rows.some((r) => r && r.type === "video" && r.vis !== "pending");
     decisions.set(ck, { at: Date.now(), ok, ttl: ok ? 60_000 : 10_000 });
     if (decisions.size > 2000) decisions.delete(decisions.keys().next().value);
     return ok;
@@ -430,7 +592,10 @@ export function createServer(cfg) {
   }
 
   /** 파일 내보내기 — 부분 전송(Range) 지원. 영상은 이게 있어야 다 받기 전에 재생된다 */
-  async function serveFile(req, res, key, file) {
+  async function serveFile(req, res, key, file, mask = null) {
+    const flow = (opt) => (mask && mask.length
+      ? pipeline(fs.createReadStream(file, opt), maskStream(mask, (opt && opt.start) || 0), res, () => {})
+      : pipeline(fs.createReadStream(file, opt), res, () => {}));   // 받다 끊기면 파일도 닫는다
     let st;
     try {
       if (!(await exactFile(file, key))) return send(res, 404, { error: "no such photo" });
@@ -453,12 +618,12 @@ export function createServer(cfg) {
       }
       res.writeHead(206, { ...head, "Content-Length": end - start + 1, "Content-Range": `bytes ${start}-${end}/${st.size}` });
       if (req.method === "HEAD") return res.end();
-      pipeline(fs.createReadStream(file, { start, end }), res, () => {});   // 받다 끊기면 파일도 닫는다
+      flow({ start, end });
       return;
     }
     res.writeHead(200, { ...head, "Content-Length": st.size });
     if (req.method === "HEAD") return res.end();
-    pipeline(fs.createReadStream(file), res, () => {});
+    flow();
   }
 
   async function handle(req, res) {
@@ -503,24 +668,31 @@ export function createServer(cfg) {
     const st = isSign ? null : url.searchParams.get("st");
     if (st != null) {
       if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: "method not allowed" });
-      if (!isVideo || !signedOk(key, st)) return send(res, 403, { error: "bad link" });
+      const ok = isVideo ? signedOk(key, st) : null;
+      if (!ok) return send(res, 403, { error: "bad link" });
       if (!(await realParentOk(file))) return send(res, 400, { error: "bad key" });
-      return serveFile(req, res, key, file);
+      if (!ok.guest) return serveFile(req, res, key, file);
+      const mask = await exactFile(file, key).then((e) => (e ? maskFor(key, file) : null)).catch(() => null);
+      if (!mask) return send(res, 404, { error: "no such photo" });
+      return serveFile(req, res, key, file, mask);
     }
 
     const user = await identify(bearer(req));
     if (!user) return send(res, 401, { error: "login required" });
     if (!key.startsWith(user.familyId + "/")) return send(res, 403, { error: "not your family" });
-    if (!isParent(user)) return send(res, 403, { error: "parents only" });
+    if (!isParent(user) && !(isSign && GUEST_ROLES.has(user.role))) return send(res, 403, { error: "parents only" });
     if (!(await realParentOk(file))) return send(res, 400, { error: "bad key" });
 
     if (isSign) {
       if (req.method !== "POST") return send(res, 405, { error: "method not allowed" });
       if (!isVideo) return send(res, 400, { error: "video only" });
-      if (!(await canReadOriginal(user, key, file))) return send(res, 403, { error: "not visible" });
+      const guest = !isParent(user);
+      if (!(await (guest ? canSeeVideo(user, key) : canReadOriginal(user, key, file)))) return send(res, 403, { error: "not visible" });
       try { if (!(await exactFile(file, key)) || !(await fsp.stat(file)).isFile()) throw new Error("x"); }
       catch { return send(res, 404, { error: "no such photo" }); }
-      const s = makeSigned(key);
+      // 위치 정보를 가릴 수 없는 파일이면 초대 가족에게는 주지 않는다
+      if (guest && !(await maskFor(key, file).catch(() => null))) return send(res, 422, { error: "cannot clean" });
+      const s = makeSigned(key, guest);
       return send(res, 200, { path: `/o/${key}?st=${s.st}`, expiresAt: s.exp });
     }
 

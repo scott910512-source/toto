@@ -1663,6 +1663,11 @@ var TotoCoreBundle = function(exports) {
     return out;
   }
   const isVideo = (p) => !!p && p.type === "video";
+  const LIVE_MAX_SEC = 3.5;
+  function isLive(p) {
+    const n = p ? Number(p.durationSec) : NaN;
+    return isVideo(p) && p.durationSec != null && n > 0 && n <= LIVE_MAX_SEC;
+  }
   function filterByKind(list, kind) {
     if (kind === "video") return list.filter((p) => isVideo(p));
     if (kind === "image") return list.filter((p) => !isVideo(p));
@@ -1747,6 +1752,7 @@ var TotoCoreBundle = function(exports) {
     __proto__: null,
     ALBUM_ACCEPT,
     INVITE_RE,
+    LIVE_MAX_SEC,
     MIB,
     PENDING_VERSION,
     PHOTO_MAX_BYTES,
@@ -1769,6 +1775,7 @@ var TotoCoreBundle = function(exports) {
     inviteFromSearch,
     inviteLink,
     isDuplicateKey,
+    isLive,
     isMissingFunction,
     isParent,
     isVideo,
