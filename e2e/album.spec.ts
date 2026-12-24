@@ -142,7 +142,7 @@ test.describe("올리기 (006 있음)", () => {
     const rows = await mediaInserts(page);
     expect(rows).toHaveLength(2);
     const days = await page.evaluate((rs) => rs.map((r: any) => { const d = new Date(r.captured_at); return `${d.getDate()} ${d.getHours()}:${d.getMinutes()}`; }), rows);
-    expect(days).toEqual([`${daysAgo(1).getDate()} 10:0`, `${born.getDate()} 9:30`]);
+    expect(days.sort()).toEqual([`${daysAgo(1).getDate()} 10:0`, `${born.getDate()} 9:30`].sort());   // 여러 장을 같이 올려서 순서는 바뀔 수 있다
   });
 
   test("4) 영상: 길이를 읽고 첫 장면을 미리보기·썸네일로, 원본은 type=video · duration_sec · mime 과 함께", async ({ page }) => {

@@ -46,11 +46,11 @@ test("3) 쓰던 편지는 바깥을 눌러도 그대로 · × 는 물어본다 �
   await box.fill("길게 쓴 편지");
   await page.mouse.click(5, 5);
   await expect(box).toHaveValue("길게 쓴 편지");
-  await page.getByRole("button", { name: "닫기" }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "닫기" }).first().click();
   await expect(page.getByText("쓰던 편지가 있어요")).toBeVisible();
   await page.getByRole("button", { name: "취소" }).click();
   await expect(box).toHaveValue("길게 쓴 편지");
-  await page.getByRole("button", { name: "닫기" }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "닫기" }).first().click();
   await page.getByRole("dialog").last().getByRole("button", { name: "닫기" }).last().click();
   await expect(box).toHaveCount(0);
 });

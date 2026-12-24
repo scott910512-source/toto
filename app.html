@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.15"></script>
+  <script src="vendor/toto-core.js?v=9.16"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.15"></script>
+  <script src="vendor/toto-sql.js?v=9.16"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.15" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.16" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -406,7 +406,8 @@
        type 이 text/plain 이라 브라우저는 실행하지 않습니다. -->
   <script type="text/plain" id="toto-source" data-presets="react">
   /* global React, ReactDOM, Recharts, BABY_DEFAULTS */
-  const { useState, useEffect, useRef, useMemo, useCallback, createContext, useContext } = React;
+  const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, createContext, useContext } = React;
+  /* 창을 열 때 칸을 비우는 일은 useLayoutEffect 로 — 화면이 보인 뒤에 비우면 그 사이 적은 글이 지워진다 (v9.16) */
   /* ── 차트 라이브러리(Recharts 487kB)는 차트가 처음 그려질 때만 받는다 ──────
      첫 로딩 때 받는 외부 파일 중 가장 큰데, 출산 전 홈은 차트를 하나도 안
      그리고 출산 뒤에도 기록 탭 몇 개와 통계 모달에서만 쓴다.
@@ -525,7 +526,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.15";
+  const APP_VERSION = "v9.16";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1606,7 +1607,7 @@
     const toast = useToast();
     const [name, setName] = useState("");
     const [busy, setBusy] = useState(false);
-    useEffect(() => { if (open) setName((profile && profile.name) || ""); }, [open, profile && profile.name]);
+    useLayoutEffect(() => { if (open) setName((profile && profile.name) || ""); }, [open, profile && profile.name]);
     const save = async () => {
       const n = name.trim();
       if (!n) { toast("닉네임을 입력해주세요.", "error"); return; }
@@ -1634,7 +1635,7 @@
     const [pw2, setPw2] = useState("");
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState(null);
-    useEffect(() => { if (open) { setPw(""); setPw2(""); setErr(null); setBusy(false); } }, [open]);
+    useLayoutEffect(() => { if (open) { setPw(""); setPw2(""); setErr(null); setBusy(false); } }, [open]);
     const save = async () => {
       if (pw.length < 10) { setErr("비밀번호는 10자 이상이어야 해요."); return; }
       if (pw !== pw2) { setErr("두 비밀번호가 서로 달라요."); return; }
@@ -1900,7 +1901,7 @@
     const toast = useToast();
     const [text, setText] = useState("");
     const [busy, setBusy] = useState(false);
-    useEffect(() => { if (open) setText(""); }, [open]);
+    useLayoutEffect(() => { if (open) setText(""); }, [open]);
     const save = async () => {
       if (!text.trim()) { toast("메모를 입력하세요.", "error"); return; }
       setBusy(true);
@@ -1939,7 +1940,7 @@
     const [amount, setAmount] = useState("");
     const [dur, setDur] = useState("");
     const [busy, setBusy] = useState(false);
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (!open) return;
       setKind(last && last.kind ? last.kind : "breast");
       setSide(isPump ? (last && last.side) || "both" : suggestSide);
@@ -2214,7 +2215,7 @@
     const [head, setHead] = useState("");
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState(null);
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (!open) return;
       const n = new Date();
       setDate(baby.birthDate || ymd(n));
@@ -4473,7 +4474,7 @@
     const inputRef = useRef();
     const camRef = useRef();
 
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (!open) return;
       setFiles(captured ? [captured] : []); setShareOriginal(false); setRetry(false); setAlbumId(null); setCaption(""); setCategory(defaultCategory); setProgress(null);
       setPeople([]); setPersonInput(""); setPlace(""); setTakenAt(toLocalInput(new Date())); setVis("public");
@@ -4890,7 +4891,7 @@
       if (list.length > MAX_ALBUM_FILES) toast(`한 번에 ${MAX_ALBUM_FILES}개까지예요. 앞의 ${MAX_ALBUM_FILES}개만 골랐어요.`, "info");
     };
 
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (!open) return;
       setItems([]); setCategory(defaultCategory); setCaption(""); setTags([]); setVis(AL.defaultVis(true));
       setAlbumId(null); setPlace(""); setShareOriginal(false); setBusy(false);
@@ -7355,7 +7356,7 @@
     const fileRef = useRef();
     const camRef = useRef();
 
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (!open) return;
       setTitle((letter && letter.title) || "");
       setBody((letter && letter.body) || "");
@@ -10137,7 +10138,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.15"></script>
+  <script src="vendor/app-compiled.js?v=9.16"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
