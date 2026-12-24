@@ -779,12 +779,22 @@ language sql stable security definer set search_path = public as $$
        and m.family_id = public.my_family_id()
        and public.can_see_media_vis(m.vis, m.uploaded_by));
 $$;
+create or replace function public.can_see_comment(p_media uuid, p_author uuid, p_fam uuid)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(
+    p_author = auth.uid()
+    or public.can_upload()
+    or exists (select 1 from public.family_members a
+                where a.user_id = p_author and a.family_id = p_fam and a.approved and not a.disabled and a.role in ('admin', 'parent'))
+    or exists (select 1 from public.media m where m.id = p_media and m.uploaded_by = auth.uid()), false);
+$$;
 drop policy if exists media_comments_select on public.media_comments;
 drop policy if exists media_comments_insert on public.media_comments;
 drop policy if exists media_comments_update on public.media_comments;
 drop policy if exists media_comments_delete on public.media_comments;
 create policy media_comments_select on public.media_comments
-  for select using (public.can_see_media(media_id));
+  for select using (public.can_see_media(media_id) and public.can_see_comment(media_id, user_id, family_id));
 create policy media_comments_insert on public.media_comments
   for insert with check (public.can_see_media(media_id));
 create policy media_comments_update on public.media_comments

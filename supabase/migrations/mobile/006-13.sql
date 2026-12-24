@@ -3,6 +3,17 @@
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
 
+do $pss$
+declare r text;
+begin
+  foreach r in array array['anon', 'authenticated'] loop
+    if exists (select 1 from pg_roles where rolname = r) then
+      execute format('revoke all on public.push_secret from %I', r);
+      execute format('revoke execute on function public.push_from_server() from %I', r);
+    end if;
+  end loop;
+end $pss$;
+
 create or replace function public.push_subscribe(p_endpoint text, p_p256dh text, p_auth text, p_prefs jsonb default '{}'::jsonb)
 returns boolean
 language plpgsql volatile security definer set search_path = public as $$

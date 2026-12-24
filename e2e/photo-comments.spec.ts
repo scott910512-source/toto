@@ -104,3 +104,12 @@ test("6) 사진을 빨리 넘겨도 앞 사진의 댓글이 다음 사진에 붙
   await expect(d.getByText("첫 댓글을 남겨 보세요")).toBeVisible();
   await expect(d.getByText("아이고 예뻐라")).toHaveCount(0);
 });
+
+test("7) 친척에게는 누가 내 댓글을 보는지 알려 주고, 관리자에게는 안 보인다", async ({ page, context }) => {
+  const d = await openPhoto(page, { role: "family", mediaComments: [] });
+  await expect(d.locator(".cmt-who")).toBeVisible();
+  const p2 = await context.newPage();
+  const d2 = await openPhoto(p2, { role: "admin", mediaComments: [] });
+  await expect(d2.locator(".photo-comments")).toBeVisible();
+  await expect(d2.locator(".cmt-who")).toHaveCount(0);
+});

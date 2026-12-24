@@ -3,6 +3,30 @@
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
 
+create or replace function public.usage_add(p_bytes bigint)
+returns void
+language plpgsql volatile security definer set search_path = public as $$
+declare v_fam uuid := public.my_family_id();
+begin
+  if auth.uid() is null or v_fam is null or not public.can_view() then return; end if;
+  if p_bytes is null or p_bytes <= 0 then return; end if;
+  insert into public.usage_meter as u (family_id, cycle_start, bytes)
+  values (v_fam, public.usage_cycle_start(), least(p_bytes, 524288000))   -- 한 번에 500MB 까지만
+  on conflict (family_id, cycle_start) do update
+    set bytes = u.bytes + excluded.bytes, updated_at = now();
+end;
+$$;
+
+create or replace function public.usage_info()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when not public.is_admin() then null else jsonb_build_object(
+    'cycle_start', public.usage_cycle_start(),
+    'bytes', coalesce((select u.bytes from public.usage_meter u
+                        where u.family_id = public.my_family_id() and u.cycle_start = public.usage_cycle_start()), 0),
+    'limit', 5368709120) end;
+$$;
+
 revoke execute on function public.usage_cycle_start() from public;
 
 revoke execute on function public.usage_add(bigint) from public;
@@ -85,14 +109,3 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 revoke execute on function public.push_from_server() from public;
-
-do $pss$
-declare r text;
-begin
-  foreach r in array array['anon', 'authenticated'] loop
-    if exists (select 1 from pg_roles where rolname = r) then
-      execute format('revoke all on public.push_secret from %I', r);
-      execute format('revoke execute on function public.push_from_server() from %I', r);
-    end if;
-  end loop;
-end $pss$;

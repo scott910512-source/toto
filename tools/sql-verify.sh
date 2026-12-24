@@ -352,11 +352,18 @@ expect "조회 기록을 직접 넣을 수 없다"                "$(askq "$A_FA
 expect "로그인 전(anon)은 부를 수 없다"               "$(askq "" "select public.media_view('$PUB')" anon)" ERR:42501
 
 echo "▶ 006 · 💬 사진 댓글"
+one() { run -At -d "$DB" -c "$1"; }
 cmt() { askq "$1" "insert into public.media_comments (media_id, body, user_id, author_name) values ('$2', '$3', '$B_ADMIN', '가짜') returning author_name || '|' || (user_id = '$1')::text" authenticated commit; }
 ncmt() { askq "$1" "select count(*) from public.media_comments where media_id = '$2'"; }
 expect "할머니가 공개 사진에 댓글 (이름·작성자는 DB 가 채운다)" "$(cmt "$A_GRAND" "$PUB" "너무 예쁘다")" "$(run -At -d "$DB" -c "select display_name from public.profiles where id = '$A_GRAND'")|true"
 expect "아빠도 댓글"                                  "$(cmt "$A_ADMIN" "$PUB" "고마워요")" "$(run -At -d "$DB" -c "select display_name from public.profiles where id = '$A_ADMIN'")|true"
-expect "친척은 댓글 두 개를 본다"                     "$(ncmt "$A_FAMILY" "$PUB")" 2
+expect "친척은 할머니 댓글을 못 보고 아빠 댓글만 본다" "$(askq "$A_FAMILY" "select string_agg(body, ',') from public.media_comments where media_id = '$PUB'")" "고마워요"
+expect "할머니는 자기 댓글과 아빠 댓글을 본다"         "$(ncmt "$A_GRAND" "$PUB")" 2
+expect "엄마·아빠는 전부 본다"                         "$(ncmt "$A_PARENT" "$PUB")|$(ncmt "$A_ADMIN" "$PUB")" "2|2"
+UPB=$(one "select uploaded_by from public.media where id = '$PUB'")
+one "update public.media set uploaded_by = '$A_FAMILY' where id = '$PUB'" >/dev/null
+expect "자기가 올린 사진에 달린 댓글은 친척도 본다"     "$(ncmt "$A_FAMILY" "$PUB")" 2
+one "update public.media set uploaded_by = '$UPB' where id = '$PUB'" >/dev/null
 expect "다른집 관리자는 댓글을 못 본다"               "$(ncmt "$B_ADMIN"  "$PUB")" 0
 expect "다른집 관리자는 댓글을 못 단다"               "$(cmt "$B_ADMIN" "$PUB" "침입")" ERR:42501
 expect "친척은 부모만 사진에 댓글을 못 단다"          "$(cmt "$A_FAMILY" "$PAR" "몰래")" ERR:42501

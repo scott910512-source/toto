@@ -990,12 +990,24 @@ language sql stable security definer set search_path = public as $$
        and public.can_see_media_vis(m.vis, m.uploaded_by));
 $$;
 
+-- 🙈 v9.18 친척끼리는 서로의 댓글을 볼 수 없다. 보이는 것:
+--    엄마·아빠(관리자·부모)는 전부 · 친척은 자기 댓글, 엄마·아빠 댓글, 자기가 올린 사진에 달린 댓글
+create or replace function public.can_see_comment(p_media uuid, p_author uuid, p_fam uuid)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(
+    p_author = auth.uid()
+    or public.can_upload()
+    or exists (select 1 from public.family_members a
+                where a.user_id = p_author and a.family_id = p_fam and a.approved and not a.disabled and a.role in ('admin', 'parent'))
+    or exists (select 1 from public.media m where m.id = p_media and m.uploaded_by = auth.uid()), false);
+$$;
 drop policy if exists media_comments_select on public.media_comments;
 drop policy if exists media_comments_insert on public.media_comments;
 drop policy if exists media_comments_update on public.media_comments;
 drop policy if exists media_comments_delete on public.media_comments;
 create policy media_comments_select on public.media_comments
-  for select using (public.can_see_media(media_id));
+  for select using (public.can_see_media(media_id) and public.can_see_comment(media_id, user_id, family_id));
 create policy media_comments_insert on public.media_comments
   for insert with check (public.can_see_media(media_id));
 create policy media_comments_update on public.media_comments

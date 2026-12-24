@@ -13,6 +13,17 @@ language sql stable security definer set search_path = public as $$
        and public.can_see_media_vis(m.vis, m.uploaded_by));
 $$;
 
+create or replace function public.can_see_comment(p_media uuid, p_author uuid, p_fam uuid)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(
+    p_author = auth.uid()
+    or public.can_upload()
+    or exists (select 1 from public.family_members a
+                where a.user_id = p_author and a.family_id = p_fam and a.approved and not a.disabled and a.role in ('admin', 'parent'))
+    or exists (select 1 from public.media m where m.id = p_media and m.uploaded_by = auth.uid()), false);
+$$;
+
 drop policy if exists media_comments_select on public.media_comments;
 
 drop policy if exists media_comments_insert on public.media_comments;
@@ -22,7 +33,7 @@ drop policy if exists media_comments_update on public.media_comments;
 drop policy if exists media_comments_delete on public.media_comments;
 
 create policy media_comments_select on public.media_comments
-  for select using (public.can_see_media(media_id));
+  for select using (public.can_see_media(media_id) and public.can_see_comment(media_id, user_id, family_id));
 
 create policy media_comments_insert on public.media_comments
   for insert with check (public.can_see_media(media_id));
@@ -86,28 +97,4 @@ language sql stable security definer set search_path = public as $$
               then (date_trunc('month', today) + (day - 1) * interval '1 day')::date
               else (date_trunc('month', today) - interval '1 month' + (day - 1) * interval '1 day')::date end
     from d;
-$$;
-
-create or replace function public.usage_add(p_bytes bigint)
-returns void
-language plpgsql volatile security definer set search_path = public as $$
-declare v_fam uuid := public.my_family_id();
-begin
-  if auth.uid() is null or v_fam is null or not public.can_view() then return; end if;
-  if p_bytes is null or p_bytes <= 0 then return; end if;
-  insert into public.usage_meter as u (family_id, cycle_start, bytes)
-  values (v_fam, public.usage_cycle_start(), least(p_bytes, 524288000))   -- 한 번에 500MB 까지만
-  on conflict (family_id, cycle_start) do update
-    set bytes = u.bytes + excluded.bytes, updated_at = now();
-end;
-$$;
-
-create or replace function public.usage_info()
-returns jsonb
-language sql stable security definer set search_path = public as $$
-  select case when not public.is_admin() then null else jsonb_build_object(
-    'cycle_start', public.usage_cycle_start(),
-    'bytes', coalesce((select u.bytes from public.usage_meter u
-                        where u.family_id = public.my_family_id() and u.cycle_start = public.usage_cycle_start()), 0),
-    'limit', 5368709120) end;
 $$;
