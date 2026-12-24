@@ -74,3 +74,33 @@ test("5) DB 에 댓글 표가 없으면(006 재실행 전) 댓글 칸을 숨긴�
   await expect(d.locator(".detail-cmt-toggle")).toHaveCount(0);
   await expect(d.locator(".photo-comments")).toHaveCount(0);
 });
+
+/* m0 의 댓글만 늦게 도착하게 — 느린 인터넷에서 사진을 빨리 넘길 때 */
+const SLOW = `;(() => { const make = window.supabase.createClient;
+  window.supabase.createClient = (...a) => { const c = make(...a), from = c.from.bind(c);
+    c.from = (t) => { const q = from(t); if (t !== "media_comments") return q;
+      const eq = q.eq, then = q.then; let slow = false;
+      q.eq = function (k, v) { if (k === "media_id" && v === "m0") slow = true; return eq.call(this, k, v); };
+      q.then = function (ok, no) { return slow ? new Promise((z) => setTimeout(z, 700)).then(() => then.call(this, ok, no)) : then.call(this, ok, no); };
+      return q; };
+    return c; }; })();`;
+
+test("6) 사진을 빨리 넘겨도 앞 사진의 댓글이 다음 사진에 붙지 않는다", async ({ page }) => {
+  await serveVendorLocally(page);
+  await page.route("**/supabase-config.js", (r) => r.fulfill({ contentType: "application/javascript",
+    body: stubScript({ albumReady: true, photos: 2, privatePhotos: 0, role: "family", mediaComments: OLD }) + SLOW }));
+  await page.goto("/app.html#/gallery", { waitUntil: "load" });
+  await page.locator('button[aria-label$="사진 열기"]').first().click({ timeout: 20_000 });
+  const d = page.getByRole("dialog", { name: "사진 상세" });
+  await d.locator(".detail-cmt-toggle").click();
+  await expect(d.getByText("아이고 예뻐라")).toBeVisible();          // 느려도 제 사진에는 나온다
+  const next = d.getByRole("button", { name: "다음 사진" }), prev = d.getByRole("button", { name: "이전 사진" });
+  await next.click();
+  await prev.click();                                             // 댓글 있는 사진 (늦게 온다)
+  await next.click();                                             // 바로 다음 사진
+  await page.waitForTimeout(1200);
+  await expect(next).toBeDisabled();
+  if (await d.locator(".photo-comments").count() === 0) await d.locator(".detail-cmt-toggle").click();
+  await expect(d.getByText("첫 댓글을 남겨 보세요")).toBeVisible();
+  await expect(d.getByText("아이고 예뻐라")).toHaveCount(0);
+});
