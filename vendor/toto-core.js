@@ -2401,6 +2401,7 @@ var TotoCoreBundle = function(exports) {
     medalProgress,
     newMedals,
     accessSummary,
+    ACCESS_HIDDEN,
     timeAgo,
     // 기념일 (한 달 · 50일 · 100일 …)
     milestoneDates,

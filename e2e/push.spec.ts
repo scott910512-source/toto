@@ -204,3 +204,37 @@ test("11) 켜면 ❤️ 좋아요 · 🍼 또또 답장도 고를 수 있다", a
   const subs = await page.evaluate(() => (window as unknown as { __E2E: { pushSubs: Record<string, unknown> } }).__E2E.pushSubs);
   expect(subs["https://web.push.apple.com/e2e-device"]).toEqual({ like: false });
 });
+
+/* 🌙 밤에는 알림 안 보내기 (v9.23) — 실제로 안 보내는 건 DB (tools/sql-verify.sh) */
+const QUIET = { enabled: true, from: 22, to: 8, mine: false, people: [
+  { id: "aunt", name: "이모", night: false, on: true }, { id: "uncle", name: "삼촌", night: false, on: false }] };
+const quietDb = (page: Page) => page.evaluate(() => (window as any).__E2E.db.quiet);
+
+test("🌙 관리자: 시간을 바꾸고, 교대근무하는 사람만 밤에도 받게 한다", async ({ page }) => {
+  await boot(page, { push: "ok", role: "admin", quiet: QUIET }, "#/more/push");
+  const box = page.locator(".quiet-hours");
+  await expect(box).toContainText("밤 10시 ~ 아침 8시");
+  await expect(box).toContainText("삼촌 · 알림을 안 켠 분");
+  await box.getByLabel("이모").check();
+  await expect(box.getByLabel("이모")).toBeChecked();
+  await expect(box.getByLabel("삼촌")).not.toBeChecked();
+  await box.getByLabel("다시 시작").selectOption("7");
+  await expect(box).toContainText("밤 10시 ~ 아침 7시");
+  await box.getByLabel("다시 시작").selectOption("22");      // 시작과 같은 시각은 안 된다
+  await expect(page.getByText("시작과 끝 시각을 다르게")).toBeVisible();
+  await box.getByLabel(/밤에는 쉬기/).uncheck();
+  await expect(box.locator(".quiet-people")).toHaveCount(0);
+  const db = await quietDb(page);
+  expect([db.enabled, db.from, db.to, db.people[0].night]).toEqual([false, 22, 7, true]);
+});
+
+test("🌙 친척: 내 것만 켜고 끈다 · 다른 사람 목록은 안 보인다", async ({ page }) => {
+  await boot(page, { push: "ok", role: "family", quiet: QUIET });
+  await page.locator("nav").getByRole("button", { name: /메달/ }).click();
+  const box = page.locator(".quiet-hours");
+  await expect(box).toContainText("밤 10시 ~ 아침 8시에는 알림이 오지 않아요");
+  await expect(box.getByRole("checkbox")).toHaveCount(1);
+  await box.getByLabel("나는 밤에도 받을래요").check();
+  await expect(box.getByLabel("나는 밤에도 받을래요")).toBeChecked();
+  expect((await quietDb(page)).mine).toBe(true);
+});

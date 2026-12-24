@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.22"></script>
+  <script src="vendor/toto-core.js?v=9.23"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.22"></script>
+  <script src="vendor/toto-sql.js?v=9.23"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.22" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.23" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -535,7 +535,7 @@
     SV, isSV, applySV, isoOf,
     MAPPERS, FIELD_COL, ROLE_TO_DB, ROLE_FROM_DB,
     canSeePhoto, canSeeLetter, likeCountOf, likedByMe, isGiftFor,
-    MEDALS, medalStats, earnedMedals, newMedals, accessSummary, timeAgo,
+    MEDALS, medalStats, earnedMedals, newMedals, accessSummary, ACCESS_HIDDEN, timeAgo,
     milestoneNow, dayCount,
     tempStage, fhrCheck, crlGuide, roleLabel,
     createDbHealth, isAuthExpired,
@@ -548,7 +548,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.22";
+  const APP_VERSION = "v9.23";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -5352,7 +5352,7 @@
     useEffect(() => {
       if (!on || !sb) return;
       let alive = true;
-      sb.rpc("gift_people").then(({ data, error }) => { if (alive) setPeople(!error && Array.isArray(data) ? data : false); }, () => { if (alive) setPeople(false); });
+      sb.rpc("gift_people").then(({ data, error }) => { if (alive) setPeople(!error && Array.isArray(data) ? data.filter((x) => !ACCESS_HIDDEN.has(x.id)) : false); }, () => { if (alive) setPeople(false); });
       return () => { alive = false; };
     }, [on]);
     return people;
@@ -8434,6 +8434,71 @@
     );
   };
 
+  /* 🌙 밤에는 알림 안 보내기 (v9.23) — 시간은 관리자가, 사람별 '밤에도 받기' 는 관리자나 본인이 (교대근무) */
+  const hourL = (h) => (h === 0 ? "밤 12시" : h < 6 ? `새벽 ${h}시` : h < 12 ? `아침 ${h}시` : h === 12 ? "낮 12시" : h < 18 ? `낮 ${h - 12}시` : h < 21 ? `저녁 ${h - 12}시` : `밤 ${h - 12}시`);
+  const QuietHours = () => {
+    const { user, isAdmin } = useAuth();
+    const toast = useToast();
+    const [q, setQ] = useState(null);      // null=읽는 중·없음
+    const [busy, setBusy] = useState(false);
+    const load = async () => {
+      try {
+        const { data, error } = await sb.rpc("push_quiet_info");
+        if (!error && data && typeof data === "object") setQ(data);
+      } catch (e) { /* 준비 전이면 안 보인다 */ }
+    };
+    useEffect(() => { if (sb) load(); }, []);
+    if (!q) return null;
+    const call = async (fn, args) => {
+      setBusy(true);
+      try { const { error } = await sb.rpc(fn, args); if (error) throw error; await load(); }
+      catch (e) { toast(errMsg(e), "error"); }
+      setBusy(false);
+    };
+    const set = (patch) => {
+      const n = { ...q, ...patch };
+      if (n.from === n.to) { toast("시작과 끝 시각을 다르게 골라 주세요.", "error"); return; }
+      call("push_quiet_set", { p_enabled: n.enabled, p_from: n.from, p_to: n.to });
+    };
+    const person = (id, night) => call("push_quiet_person", { p_user: id, p_night: night });
+    const span = `${hourL(q.from)} ~ ${hourL(q.to)}`;
+    const row = "flex items-center gap-3 min-h-[44px] text-sm text-slate-700 dark:text-slate-200";
+    const sel = (label, k) => (
+      <label className="flex-1 min-w-0 text-[12px] text-slate-500 dark:text-slate-300">{label}
+        <select className={inputCls + " mt-1"} value={q[k]} disabled={busy} onChange={(e) => set({ [k]: Number(e.target.value) })}>
+          {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourL(h)}</option>)}
+        </select>
+      </label>
+    );
+    return (
+      <div className="quiet-hours rounded-xl bg-slate-50 dark:bg-slate-900 p-3 space-y-2">
+        <h4 className="text-sm font-bold text-slate-800 dark:text-white">🌙 밤에는 알림 안 보내기</h4>
+        {isAdmin ? (
+          <>
+            <label className={row}><input type="checkbox" className="w-5 h-5 accent-teal-600" checked={q.enabled} disabled={busy} onChange={(e) => set({ enabled: e.target.checked })} />밤에는 쉬기{q.enabled ? ` (${span})` : " — 꺼짐, 밤에도 와요"}</label>
+            {q.enabled && (
+              <>
+                <div className="flex gap-2">{sel("쉬기 시작", "from")}{sel("다시 시작", "to")}</div>
+                <p className="text-[12px] text-slate-500 dark:text-slate-300 pt-1">교대근무처럼 <b>밤에도 받을 사람</b>을 켜 주세요.</p>
+                <ul className="quiet-people">
+                  {(q.people || []).filter((x) => !ACCESS_HIDDEN.has(x.id)).map((x) => (
+                    <li key={x.id}><label className={row}><input type="checkbox" className="w-5 h-5 accent-teal-600" checked={!!x.night} disabled={busy} onChange={(e) => person(x.id, e.target.checked)} /><span>{x.name}{x.on ? "" : <span className="text-[12px] text-slate-400"> · 알림을 안 켠 분</span>}</span></label></li>
+                  ))}
+                </ul>
+                <p className="text-[12px] text-slate-500 dark:text-slate-300">🚩 가리기 요청과 🙋 가입 승인 요청은 관리자에게 밤에도 와요.</p>
+              </>
+            )}
+          </>
+        ) : q.enabled ? (
+          <>
+            <p className="text-[12px] text-slate-500 dark:text-slate-300">{span}에는 알림이 오지 않아요.</p>
+            <label className={row}><input type="checkbox" className="w-5 h-5 accent-teal-600" checked={!!q.mine} disabled={busy} onChange={(e) => person(user.uid, e.target.checked)} />나는 밤에도 받을래요</label>
+          </>
+        ) : <p className="text-[12px] text-slate-500 dark:text-slate-300">지금은 꺼져 있어서 밤에도 알림이 와요.</p>}
+      </div>
+    );
+  };
+
   const PushCard = () => {
     const toast = useToast();
     const { isAdmin } = useAuth();
@@ -8492,6 +8557,7 @@
             <Btn className="w-full" onClick={on} disabled={busy}>{busy ? "켜는 중…" : "🔔 이 기기로 알림 받기"}</Btn>
           </>
         )}
+        <QuietHours />
         {lastErr && <p className="push-error text-[12px] text-rose-500">{lastErr}</p>}
         {isAdmin && (lastErr || "").includes("알림 키") && <VapidMaker />}
         {isAdmin && !(lastErr || "").includes("알림 키") && (
@@ -10372,7 +10438,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.22"></script>
+  <script src="vendor/app-compiled.js?v=9.23"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

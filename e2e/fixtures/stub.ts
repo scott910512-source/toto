@@ -72,6 +72,8 @@ export type Seed = {
   mediaComments?: Array<Record<string, unknown>>;
   /** 좋아요 누른 사람 이름 (관리자만) */
   likeNames?: string[];
+  /** 🌙 밤 알림 설정 (null = DB 에 아직 없음) */
+  quiet?: { enabled: boolean; from: number; to: number; mine: boolean; people: { id: string; name: string; night: boolean; on: boolean }[] } | null;
   /** 🎁 지정할 수 있는 가족 */
   giftPeople?: { id: string; name: string }[];
   /** 로그인한 사람의 접속 날짜(login_days)·마지막 접속 */
@@ -93,7 +95,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], likeNames: [], giftPeople: [], loginDays: [], lastLogin: "", egress: { bytes: 0 }, push: "none", kids: null, kidOthers: [],
+    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], likeNames: [], giftPeople: [], quiet: null, loginDays: [], lastLogin: "", egress: { bytes: 0 }, push: "none", kids: null, kidOthers: [],
     ...seed,
   };
 
@@ -322,6 +324,16 @@ export function stubScript(seed: Seed = {}): string {
         return Promise.resolve({ data: { count: pc }, error: null });
       }
       /* 006 11장 — 사진 조회수 (같은 사람은 한 번만 센다고 보고 단순하게) */
+      if (fn.indexOf("push_quiet_") === 0) {   // 🌙 밤 알림
+        if (!SEED.quiet) return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn } });
+        var QT = DB.quiet = DB.quiet || JSON.parse(JSON.stringify(SEED.quiet));
+        if (fn === "push_quiet_set") { QT.enabled = args.p_enabled; QT.from = args.p_from; QT.to = args.p_to; }
+        if (fn === "push_quiet_person") {
+          QT.people.forEach(function (x) { if (x.id === args.p_user) x.night = args.p_night; });
+          if (args.p_user === UID) QT.mine = args.p_night;
+        }
+        return Promise.resolve({ data: fn === "push_quiet_info" ? Object.assign({}, QT, { people: SEED.role === "admin" ? QT.people : null }) : null, error: null });
+      }
       if (fn === "gift_people") {   // 🎁 부모만
         return Promise.resolve({ data: SEED.role === "admin" || SEED.role === "parent" ? SEED.giftPeople : null, error: null });
       }

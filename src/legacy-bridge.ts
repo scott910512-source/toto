@@ -32,7 +32,7 @@ import { createStore } from "@/repositories/legacyStore";
 import { createStorage } from "@/lib/storage";
 import { canSeePhoto, canSeeLetter, likeCountOf, likedByMe, isGiftFor } from "@/lib/visibility";
 import { MEDALS, medalStats, earnedMedals, medalProgress, newMedals } from "@/lib/medals";
-import { accessSummary, timeAgo } from "@/lib/access";
+import { accessSummary, timeAgo, ACCESS_HIDDEN } from "@/lib/access";
 import { milestoneDates, milestoneNow, dayCount } from "@/lib/milestones";
 import { tempStage, fhrCheck, crlGuide, roleLabel, ROLE_LABEL } from "@/lib/guides";
 import { createDbHealth, isAuthExpired } from "@/lib/dbHealth";
@@ -74,7 +74,7 @@ export const TotoCore = {
   Report,
   // 메달
   MEDALS, medalStats, earnedMedals, medalProgress, newMedals,
-  accessSummary, timeAgo,
+  accessSummary, ACCESS_HIDDEN, timeAgo,
   // 기념일 (한 달 · 50일 · 100일 …)
   milestoneDates, milestoneNow, dayCount,
   // 참고 안내 · 등급 이름

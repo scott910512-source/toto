@@ -425,6 +425,7 @@ expect "승인 대기자가 관리자 기기를 못 꺼낸다"         "$(HK= as
 expect "열쇠 표는 못 읽는다"                           "$(askq "$A_ADMIN" "select hash from public.push_secret")" ERR:42501
 expect "옛 settings 표는 다른 가족 관리자가 못 읽는다"  "$(askq "$B_ADMIN" "select count(*) from public.settings")" 0
 expect "우리 가족도 안 읽는다 (안 쓰는 표) · 자료는 남아 있다" "$(askq "$A_ADMIN" "select count(*) from public.settings")|$(run -At -d "$DB" -c "select count(*) from public.settings")" "0|1"
+one "insert into public.push_quiet (family_id, enabled) select id, false from public.families on conflict (family_id) do update set enabled = false" >/dev/null   # 검사가 밤에 돌아도 같은 결과
 HK=test-key    # 여기부터는 알림 함수가 부르는 것처럼
 KEY_P=$(printf 'B%.0s' $(seq 1 87)); KEY_A=$(printf 'a%.0s' $(seq 1 22))
 psub() { askq "$1" "select public.push_subscribe('$EP/$2', '$KEY_P', '$KEY_A', ${3:-jsonb_build_object()})" authenticated commit; }
@@ -550,6 +551,37 @@ runf supabase/migrations/006_album.sql
 expect "Supabase 기본 권한이 있어도 anon 은 알림 함수를 못 부른다" "$(askq "" "select public.push_self()" anon)" ERR:42501
 expect "〃 전송량 함수도"                                         "$(askq "" "select public.usage_info()" anon)" ERR:42501
 expect "push_can_see 는 내부용 (로그인해도 못 부른다)"            "$(askq "$A_ADMIN" "select public.push_can_see('$A_ADMIN', '$FA', 'public', null, null)")" ERR:42501
+
+echo "▶ 006 · 🌙 밤에는 알림 안 보내기"
+one "delete from public.push_quiet where family_id = '$FA'" >/dev/null
+qat() { one "select string_agg(case when public.push_is_quiet('$FA', '$A_GRAND', ('2026-12-24 ' || t || '+09')::timestamptz) then 'X' else 'O' end, '' order by o) from unnest(array['21:59','22:00','23:59','00:00','07:59','08:00','12:00']) with ordinality x(t, o)"; }
+expect "기본은 밤 10시 ~ 아침 8시 (한국 시각)"          "$(qat)" OXXXXOO
+qset() { askq "$1" "select public.push_quiet_set($2, $3, $4)::text" authenticated commit; }
+qper() { askq "$1" "select public.push_quiet_person('$2', $3)::text" authenticated commit; }
+expect "시간은 관리자만 바꾼다"                         "$(qset "$A_PARENT" false 1 2)|$(qset "$A_FAMILY" false 1 2)" "ERR:42501|ERR:42501"
+expect "같은 시각은 안 된다"                            "$(qset "$A_ADMIN" true 5 5)" ERR:23514
+expect "낮 시간대도 된다 (12시~13시)"                   "$(qset "$A_ADMIN" true 12 13)|$(qat)" "|OOOOOOX"
+expect "남의 설정은 못 바꾼다 · 다른집 관리자도 못 한다" "$(qper "$A_FAMILY" "$A_GRAND" true)|$(qper "$B_ADMIN" "$A_FAMILY" true)" "ERR:42501|ERR:42501"
+expect "표는 직접 못 본다 · 로그인 전엔 못 부른다"      "$(askq "$A_ADMIN" "select count(*) from public.push_quiet")|$(askq "" "select public.push_quiet_info()" anon)" "ERR:42501|ERR:42501"
+expect "사람 목록은 관리자에게만"                       "$(askq "$A_FAMILY" "select coalesce(public.push_quiet_info() ->> 'people', 'null')")|$(askq "$A_ADMIN" "select (jsonb_array_length(public.push_quiet_info() -> 'people') >= 4)::text")" "null|true"
+# 지금 시각이 들어가는 시간대로 맞춰 실제로 안 가는지 본다
+HN=$(one "select extract(hour from now() at time zone 'Asia/Seoul')::int")
+qset "$A_ADMIN" true $HN $(((HN + 2) % 24)) >/dev/null
+psub "$A_FAMILY" family >/dev/null; psub "$A_GRAND" grand >/dev/null; psub "$A_ADMIN" admin >/dev/null   # 앞 검사에서 지운 기기 다시 켜기
+MQ1=c1000000-0000-0000-0000-0000000000b1; MQ2=c1000000-0000-0000-0000-0000000000b2; MQ3=c1000000-0000-0000-0000-0000000000b3
+newm $MQ1 "$A_PARENT" public; newm $MQ2 "$A_PARENT" public; newm $MQ3 "$A_PARENT" public
+one "update public.push_log set at = now() - interval '5 minutes'" >/dev/null
+expect "쉬는 시간에는 아무에게도 안 간다"               "$(claim "$A_PARENT" media $MQ1)" 0
+expect "할머니만 '밤에도 받기' (관리자가 켬)"           "$(qper "$A_ADMIN" "$A_GRAND" true)" ""
+one "update public.push_log set at = now() - interval '5 minutes'" >/dev/null
+expect "→ 할머니에게만 간다"                            "$(claimt "$A_PARENT" media $MQ2)" "$EP/grand"
+expect "본인이 직접 켜고 끈다 (친척 켬 · 할머니 끔)"    "$(qper "$A_FAMILY" "$A_FAMILY" true)$(qper "$A_GRAND" "$A_GRAND" false)$(askq "$A_FAMILY" "select public.push_quiet_info() ->> 'mine'")" true
+one "update public.push_log set at = now() - interval '5 minutes'" >/dev/null
+expect "→ 이번에는 친척에게만 간다"                     "$(claimt "$A_PARENT" media $MQ3)" "$EP/family"
+askq "$A_GRAND" "select public.media_flag('$MQ3')" authenticated commit >/dev/null
+expect "🚩 가리기 요청은 밤에도 관리자에게 간다"        "$(claimt "$A_GRAND" flag $MQ3)" "$EP/admin"
+one "delete from public.media where id in ('$MQ1', '$MQ2', '$MQ3')" >/dev/null
+one "update public.push_quiet set enabled = false, night = '{}'" >/dev/null
 
 echo "▶ 006 · 🙋 가입 승인 요청 알림"
 expect "승인 대기 중인 사람이 자기 가입을 알린다 → 아빠 1명" "$(claim "$A_PENDING" signup $A_PENDING)" 1

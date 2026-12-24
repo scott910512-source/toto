@@ -1,88 +1,103 @@
--- 또또 006 앨범 · 17/22 조각
+-- 또또 006 앨범 · 17/23 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
 
-create or replace function public.media_pending_guard()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
+drop function if exists public.push_can_see(uuid, uuid, text, uuid);   -- 🎁 가 없던 때의 판
+create or replace function public.push_self()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]'::jsonb)
+    from public.push_subs s where s.user_id = auth.uid() and public.can_view();
+$$;
+
+create or replace function public.push_gone(p_endpoint text)
+returns void
+language sql volatile security definer set search_path = public as $$
+  delete from public.push_subs s where s.endpoint = p_endpoint and public.push_from_server() and public.can_view()
+     and exists (select 1 from public.family_members m where m.user_id = s.user_id and m.family_id = public.my_family_id());
+$$;
+
+revoke execute on function public.push_subscribe(text, text, text, jsonb) from public;
+
+revoke execute on function public.push_unsubscribe(text) from public;
+
+revoke execute on function public.push_mine(text) from public;
+
+revoke execute on function public.push_can_see(uuid, uuid, text, uuid, uuid[]) from public;
+
+revoke execute on function public.push_claim(text, uuid, int) from public;
+
+revoke execute on function public.push_self() from public;
+
+revoke execute on function public.push_gone(text) from public;
+
+do $psg$
 begin
-  if auth.uid() is null then
-    return new;                 -- 대시보드·백업 복원
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke execute on function public.push_subscribe(text, text, text, jsonb) from anon';
+    execute 'revoke execute on function public.push_unsubscribe(text) from anon';
+    execute 'revoke execute on function public.push_mine(text) from anon';
+    execute 'revoke execute on function public.push_can_see(uuid, uuid, text, uuid, uuid[]) from anon';
+    execute 'revoke execute on function public.push_claim(text, uuid, int) from anon';
+    execute 'revoke execute on function public.push_self() from anon';
+    execute 'revoke execute on function public.push_gone(text) from anon';
   end if;
-  if tg_op = 'INSERT' then
-    if not public.can_upload() then
-      new.vis := 'pending';     -- 관람자 사진은 앱이 뭘 보내든 승인 대기
-      new.album_id := null;     -- 앨범은 부모가 정한다
-      new.gift_to := null;      -- 받을 사람도 부모만 정한다
-    elsif new.vis = 'pending' then
-      raise exception '승인 대기는 관람자가 올린 사진에만 씁니다.' using errcode = 'insufficient_privilege';
-    end if;
-    new.flag_by := null; new.flag_name := null; new.flag_note := null; new.flag_prev := null; new.flag_at := null;
-    if new.vis = 'gift' then
-      new.gift_to := public.gift_clean(new.family_id, new.gift_to);
-    else
-      new.gift_to := null;
-    end if;
-    return new;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke execute on function public.push_can_see(uuid, uuid, text, uuid, uuid[]) from authenticated';
+    execute 'grant execute on function public.push_subscribe(text, text, text, jsonb) to authenticated';
+    execute 'grant execute on function public.push_unsubscribe(text) to authenticated';
+    execute 'grant execute on function public.push_mine(text) to authenticated';
+    execute 'grant execute on function public.push_claim(text, uuid, int) to authenticated';
+    execute 'grant execute on function public.push_self() to authenticated';
+    execute 'grant execute on function public.push_gone(text) to authenticated';
   end if;
-  if old.vis = 'gift' and coalesce(new.vis, 'public') = 'public' and new.gift_to is not distinct from old.gift_to then
-    new.vis := 'gift';
-  end if;
-  if new.vis = 'gift' then
-    if new.gift_to is distinct from old.gift_to or old.vis not in ('gift', 'pending') or new.gift_to is null then
-      new.gift_to := public.gift_clean(new.family_id, new.gift_to);
-    end if;
-  elsif new.vis = 'pending' then
-    new.gift_to := old.gift_to;                 -- 🚩 가리기 요청 → 다시 보이기 때 그대로 돌아온다
-  else
-    new.gift_to := null;
-  end if;
-  if (new.flag_by, new.flag_at, new.flag_note, new.flag_prev, new.flag_name)
-     is distinct from (old.flag_by, old.flag_at, old.flag_note, old.flag_prev, old.flag_name)
-     and coalesce(current_setting('toto.flagging', true), '') <> 'on'
-     and not (public.is_admin() and new.flag_at is null) then
-    raise exception '가리기 요청 기록은 직접 바꿀 수 없습니다.' using errcode = 'insufficient_privilege';
-  end if;
-  if new.vis is distinct from old.vis then
-    if old.vis = 'pending' and not public.is_admin() then
-      raise exception '관람자 사진 승인은 관리자만 할 수 있습니다.' using errcode = 'insufficient_privilege';
-    end if;
-    if new.vis = 'pending' and coalesce(current_setting('toto.flagging', true), '') <> 'on' then
-      raise exception '승인 대기로 되돌릴 수 없습니다.' using errcode = 'insufficient_privilege';
-    end if;
-  end if;
-  return new;
+end $psg$;
+
+alter table public.media add column if not exists flag_by   uuid;
+
+alter table public.media add column if not exists flag_name text;
+
+alter table public.media add column if not exists flag_note text;
+
+alter table public.media add column if not exists flag_prev text;
+
+alter table public.media add column if not exists flag_at   timestamptz;
+
+create or replace function public.gift_clean(p_fam uuid, p_to uuid[])
+returns uuid[]
+language plpgsql stable security definer set search_path = public as $$
+declare v uuid[];
+begin
+  select array_agg(m.user_id order by m.user_id) into v from public.family_members m
+   where m.family_id = p_fam and m.approved and not m.disabled and m.user_id = any(coalesce(p_to, '{}'));
+  if v is null then raise exception '사진을 받을 사람을 골라 주세요.' using errcode = 'check_violation'; end if;
+  return v;
 end;
 $$;
 
-create or replace function public.media_flag(p_media uuid, p_note text default null)
-returns boolean
-language plpgsql volatile security definer set search_path = public as $$
-declare
-  v_uid uuid := auth.uid();
-  v_fam uuid := public.my_family_id();
-  v_n int;
-begin
-  if v_uid is null or v_fam is null or not public.can_view() then return false; end if;
-  select count(*) into v_n from public.media
-   where flag_by = v_uid and flag_at > now() - interval '1 day';
-  if v_n >= 30 then
-    raise exception '가리기 요청은 하루 30장까지예요.' using errcode = 'check_violation';
-  end if;
-  perform set_config('toto.flagging', 'on', true);
-  update public.media m
-     set flag_prev = m.vis, vis = 'pending', flag_by = v_uid, flag_at = now(),
-         flag_name = (select coalesce(nullif(display_name, ''), '가족') from public.profiles where id = v_uid),
-         flag_note = nullif(left(btrim(coalesce(p_note, '')), 200), '')
-   where m.id = p_media and m.family_id = v_fam
-     and m.vis in ('public', 'parents', 'gift')
-     and public.can_see_media_vis(m.vis, m.uploaded_by, m.gift_to);
-  get diagnostics v_n = row_count;
-  perform set_config('toto.flagging', 'off', true);
-  return v_n = 1;
-end;
+revoke execute on function public.gift_clean(uuid, uuid[]) from public;
+
+create or replace function public.gift_people()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when not public.can_upload() then null
+         else coalesce((
+           select jsonb_agg(jsonb_build_object('id', m.user_id, 'name', coalesce(nullif(p.display_name, ''), '이름없음')) order by p.display_name, m.user_id)
+             from public.family_members m join public.profiles p on p.id = m.user_id
+            where m.family_id = public.my_family_id() and m.approved and not m.disabled and m.role not in ('admin', 'parent')), '[]'::jsonb) end;
 $$;
+
+revoke execute on function public.gift_people() from public;
+
+do $gpg$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke execute on function public.gift_people() from anon';
+    execute 'revoke execute on function public.gift_clean(uuid, uuid[]) from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'grant execute on function public.gift_people() to authenticated';
+    execute 'revoke execute on function public.gift_clean(uuid, uuid[]) from authenticated';
+  end if;
+end $gpg$;
