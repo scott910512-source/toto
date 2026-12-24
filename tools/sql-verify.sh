@@ -689,6 +689,23 @@ expect "쓴 친척은 자기 편지 사진을 지울 수 있다"      "$(askw "$
 one "delete from public.media where id = '$GP'" >/dev/null
 one "delete from public.records where id in ('$LV', '$LW', '$MM')" >/dev/null
 
+echo "▶ v9.13 · 편지에 남의 사진 경로를 적을 수 없다"
+LX=$(one "select gen_random_uuid()")
+lins() { askq "$1" "insert into public.records (id, type, family_id, created_by, data) values ('$LX', '$2', '$FA', '$1', jsonb_build_object('vis', 'private', 'imagePath', '$3')) returning 'ok'"; }
+expect "친척: 자기 편지 폴더는 된다"                  "$(lins "$A_FAMILY" letter "$FA/letters/$LX/a_p.jpg")" ok
+expect "친척: 가족 사진 경로는 안 된다"               "$(lins "$A_FAMILY" letter "$FA/2026/12/a_o.jpg")" ERR:42501
+expect "친척: 다른 편지 폴더는 안 된다"               "$(lins "$A_FAMILY" letter "$FA/letters/$A_ADMIN/a_p.jpg")" ERR:42501
+expect "친척: .. 로 빠져나가지 못한다"                "$(lins "$A_FAMILY" letter "$FA/letters/$LX/../../2026/a_o.jpg")" ERR:42501
+expect "관리자도 가족 사진 경로는 못 적는다"          "$(lins "$A_ADMIN" letter "$FA/2026/12/a_o.jpg")" ERR:42501
+expect "편지가 아닌 기록에는 못 적는다"               "$(lins "$A_ADMIN" memo "$FA/letters/$LX/a_p.jpg")" ERR:42501
+one "insert into public.records (id, type, family_id, created_by, data) values ('$LX', 'letter', '$FA', '$A_FAMILY', jsonb_build_object('vis', 'private'))" >/dev/null
+lupd() { askq "$1" "with u as (update public.records set data = data || jsonb_build_object('imagePath', '$2') where id = '$LX' returning 1) select count(*) from u"; }
+expect "나중에 고쳐서 적는 것도 막는다"               "$(lupd "$A_FAMILY" "$FA/2026/12/a_o.jpg")" ERR:42501
+expect "나중에 자기 폴더로 적는 것은 된다"            "$(lupd "$A_FAMILY" "$FA/letters/$LX/m_p.jpg")" 1
+expect "관리자가 옛 편지 사진을 옮기는 것도 된다"     "$(lupd "$A_ADMIN" "$FA/letters/$LX/m_p.jpg")" 1
+one "delete from public.records where id = '$LX'" >/dev/null
+expect "사진 줄로 편지 사진을 가리킬 수 없다"         "$(askq "$A_ADMIN" "insert into public.media (family_id, storage_path, preview_path, type, bytes, vis, uploaded_by) values ('$FA', '$FA/2026/12/q_o.jpg', '$FA/letters/$LX/a_p.jpg', 'image', 1, 'public', '$A_ADMIN') returning 'ok'")" ERR:42501
+
 # 이미 있던 위치 옮기기: 트리거를 잠시 끄고 옛 행을 흉내 낸 뒤 006 을 다시 실행한다 (아래 휴대폰용 SQL 이 그 역할)
 one "alter table public.media disable trigger media_gps_move_trg" >/dev/null
 one "insert into public.media (id, family_id, storage_path, type, bytes, vis, uploaded_by, gps) values ('$GP', '$FA', '$FA/2026/12/old9_o.jpg', 'image', 1024, 'public', '$A_ADMIN', jsonb_build_object('lat', 33))" >/dev/null

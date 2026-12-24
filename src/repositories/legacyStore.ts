@@ -186,7 +186,10 @@ export function createStore(sb: MinimalClient, opts: StoreOptions = {}) {
   function docHandle(name: string, id: string) {
     const M = mapperOf(name);
     const readRow = async (): Promise<Row | null> => {
-      const { data } = await sb.from(M.table).select("*").eq("id", id).maybeSingle();
+      /* 못 읽었는데 '비어 있다' 로 치면, 고친 칸만 남고 나머지(수면 시작 시각·아기 정보…)가
+         통째로 지워진다. 읽기가 실패하면 쓰지 않고 멈춘다 (v9.13) */
+      const { data, error } = await sb.from(M.table).select("*").eq("id", id).maybeSingle();
+      if (error) throw error;
       return data || null;
     };
 

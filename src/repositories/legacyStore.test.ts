@@ -203,6 +203,26 @@ describe("한 건 수정 — 지금 값을 읽어서 반영한다", () => {
   });
 });
 
+describe("못 읽었으면 쓰지 않는다 — 나머지 칸이 지워지지 않게", () => {
+  const broken = () => {
+    const f = fakeClient({ records: [{ id: "s1", type: "sleep", data: { start: "A", naptype: "nap" } }] });
+    const from = f.client.from;
+    f.client.from = (t) => {
+      const q = from(t);
+      q.maybeSingle = () => Promise.resolve({ data: null, error: { message: "Failed to fetch" } });
+      return q;
+    };
+    return f;
+  };
+  it("update · 합쳐 쓰기 모두 멈춘다", async () => {
+    const { client, log } = broken();
+    const h = createStore(client).COL.records().doc("s1");
+    await expect(h.update({ end: "B" })).rejects.toMatchObject({ message: "Failed to fetch" });
+    await expect(h.set({ end: "B" }, { merge: true })).rejects.toBeTruthy();
+    expect(log.filter((l) => l.op === "update" || l.op === "upsert")).toEqual([]);
+  });
+});
+
 describe("합쳐 쓰기 (set merge)", () => {
   it("merge 면 data 의 기존 값을 남긴다", async () => {
     const f = fakeClient({ records: [{ id: "r1", type: "memo", data: { a: 1, b: 2 } }] });

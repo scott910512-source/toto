@@ -44,6 +44,9 @@ begin
       raise exception '우리 가족 폴더가 아닌 경로입니다 (%).', col
         using errcode = 'insufficient_privilege';
     end if;
+    if split_part(regexp_replace(newv, '^desk:', ''), '/', 2) = 'letters' then
+      raise exception '편지 사진은 사진첩에 넣을 수 없습니다 (%).', col using errcode = 'insufficient_privilege';
+    end if;
     if exists (
       select 1 from public.media m
        where m.id is distinct from new.id

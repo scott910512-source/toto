@@ -101,6 +101,9 @@ begin
       raise exception '우리 가족 폴더가 아닌 경로입니다 (%).', col
         using errcode = 'insufficient_privilege';
     end if;
+    if split_part(regexp_replace(newv, '^desk:', ''), '/', 2) = 'letters' then
+      raise exception '편지 사진은 사진첩에 넣을 수 없습니다 (%).', col using errcode = 'insufficient_privilege';
+    end if;
     if exists (
       select 1 from public.media m
        where m.id is distinct from new.id
@@ -1509,3 +1512,19 @@ create policy family_media_select on storage.objects
       )
     )
   );
+create or replace function public.records_image_path_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare p text := new.data->>'imagePath';
+begin
+  if auth.uid() is null or p is null then return new; end if;
+  if tg_op = 'UPDATE' and p is not distinct from old.data->>'imagePath' then return new; end if;
+  if new.type = 'letter' and p ~ '^[A-Za-z0-9_./-]+$' and position('..' in p) = 0
+     and left(p, length(new.family_id::text || '/letters/' || new.id::text || '/')) = new.family_id::text || '/letters/' || new.id::text || '/' then
+    return new;
+  end if;
+  raise exception '편지 사진 경로가 올바르지 않습니다.' using errcode = 'insufficient_privilege';
+end $$;
+revoke all on function public.records_image_path_guard() from public;
+drop trigger if exists records_image_path_guard_trg on public.records;
+create trigger records_image_path_guard_trg before insert or update on public.records
+  for each row execute function public.records_image_path_guard();

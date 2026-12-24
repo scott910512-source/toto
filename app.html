@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.12"></script>
+  <script src="vendor/toto-core.js?v=9.13"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.12"></script>
+  <script src="vendor/toto-sql.js?v=9.13"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.12" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.13" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -522,7 +522,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.12";
+  const APP_VERSION = "v9.13";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -1005,7 +1005,7 @@
     return ref;
   };
 
-  const Modal = ({ open, onClose, children, title, full }) => {
+  const Modal = ({ open, onClose, onBackdrop, children, title, full }) => {
     const boxRef = useFocusTrap(open, onClose);
     if (!open) return null;
     return (
@@ -1013,7 +1013,7 @@
         {/* 사진 전체화면(z-90) 위에서 열리는 확인창·수정창이 그 뒤에 숨지 않도록
             모달은 전체화면보다 위(100)에 둔다. 알림(120)·업데이트 배너(150)는 그 위. */}
         <div className="fixed inset-0 z-[100] bg-black/60 flex items-end sm:items-center justify-center fade-in"
-          onClick={onClose}>
+          onClick={onBackdrop || onClose}>
           <div ref={boxRef} tabIndex={-1} onClick={(e) => e.stopPropagation()}
             role="dialog" aria-modal="true"
             {...(title ? { "aria-labelledby": "modal-title" } : { "aria-label": "대화상자" })}
@@ -1173,6 +1173,9 @@
   /* 아기 정보가 DB 에서 한 번은 왔는지. 오기 전에는 기본값(임신 중)이라
      태어난 아기네도 홈이 잠깐 출산 전 화면을 그렸다가 바뀌었다. */
   const useBabyReady = () => useContext(BabyReadyCtx);
+  /* 아기 정보를 한 번도 못 받은 채 저장하면 기본값이 진짜 값을 덮는다 (생일이 오늘로 바뀌던 것) */
+  let babyLoaded = false;
+  const needBabyLoaded = () => { if (!babyLoaded) throw new Error("아기 정보를 아직 못 불러왔어요. 연결을 확인하고 다시 시도해 주세요."); };
   const BabyProvider = ({ children }) => {
     const [baby, setBaby] = useState(BABY_DEFAULTS);
     const [ready, setReady] = useState(false);
@@ -1181,8 +1184,8 @@
       const unsub = COL.settings().onSnapshot((s) => {
         w.ok();
         if (s.exists) setBaby({ ...BABY_DEFAULTS, ...s.data() });
-        setReady(true);
-      }, (e) => { w.fail(e); setReady(true); });   // 못 받으면 기본값으로라도 뜬다 (배너가 알린다)
+        babyLoaded = true; setReady(true);
+      }, (e) => { w.fail(e); setReady((r) => (r === true ? true : "failed")); });   // 한 번도 못 받았으면 기본값(임신 중)으로 그리지 않는다
       return () => unsub();
     }, [w.tick]);
     return <BabyCtx.Provider value={baby}><BabyReadyCtx.Provider value={ready}>{children}</BabyReadyCtx.Provider></BabyCtx.Provider>;
@@ -1941,7 +1944,7 @@
     const save = async () => {
       setBusy(true);
       try {
-        const amt = amount ? units.volToMl(amount) : null;
+        const amt = needAmount && amount ? units.volToMl(amount) : null;   // 직수는 양 칸이 숨어 있다 — 직전 분유량이 남지 않게
         const d = dur ? Number(dur) : null;
         if (isPump) {
           await addRecordUndoable("pump", { side, amount: amt, durationMin: d, at: d ? pumpStartAt(d) : TS() }, user, profile, toast, `유축 기록 추가${amt ? ` · ${units.fmtVol(amt)}` : ""}`);
@@ -2223,6 +2226,7 @@
       }
       setErr(null); setBusy(true);
       try {
+        needBabyLoaded();
         await COL.settings().set({ birthDate: date, birthTime: time || "" }, { merge: true });
         const bornAt = new Date(`${date}T${time && isValidHm(time) ? time : "00:00"}:00`);
         /* 출생 몸무게·키는 성장 기록의 첫 점(생후 0일)이다 — 따로 두면 성장
@@ -2273,6 +2277,14 @@
     const ready = useBabyReady();
     // 아기 정보가 오기 전에 고르면 태어난 아기네도 출산 전 홈이 잠깐 떴다
     if (!ready) return <Spinner label="불러오는 중..." />;
+    if (ready === "failed") return (
+      <div className="home-failed text-center py-16 px-6 space-y-4">
+        <p className="text-4xl" aria-hidden="true">📡</p>
+        <p className="text-base font-bold text-slate-700 dark:text-slate-200">아기 정보를 불러오지 못했어요</p>
+        <p className="text-sm text-slate-500 dark:text-slate-400">기록은 그대로 있어요. 인터넷이 연결되면 다시 불러올게요.</p>
+        <Btn onClick={() => dbHealth.retry()}>다시 시도</Btn>
+      </div>
+    );
     return ageInfo.mode === "born" ? <BornHome go={go} onCapture={onCapture} openUpload={openUpload} /> : <PregnantHome go={go} onCapture={onCapture} />;
   };
 
@@ -3392,8 +3404,11 @@
       return () => unsub();
     }, []);
     const toggleVac = async (name) => {
-      const next = { ...vacDone, [name]: !vacDone[name] };
-      try { await COL.settings().set({ vaccines: next }, { merge: true }); }
+      try {
+        // 화면에 못 불러왔을 수도 있으니 저장된 것을 읽어 그 위에 하나만 바꾼다 (못 읽으면 멈춘다)
+        const s = await COL.settings().get();
+        const next = { ...((s.data() && s.data().vaccines) || {}), [name]: !vacDone[name] };
+        await COL.settings().set({ vaccines: next }, { merge: true }); }
       catch (e) { toast(errMsg(e), "error"); }
     };
 
@@ -3648,7 +3663,7 @@
            D-day 와 홈은 아기 정보의 출생일로만 바뀐다 — 여기만 적고 왜
            D-day 가 그대로냐고 물었다 (2026-12-08). 이미 있으면 건드리지 않는다. */
         let extra = "";
-        if (slot && slot.key === "born" && isAdmin && !baby.birthDate && payload.at <= new Date()) {
+        if (slot && slot.key === "born" && isAdmin && babyLoaded && !baby.birthDate && payload.at <= new Date()) {
           const d = payload.at;
           await COL.settings().set({ birthDate: ymd(d), birthTime: `${pad2(d.getHours())}:${pad2(d.getMinutes())}` }, { merge: true });
           extra = " 출생일·시각도 아기 정보에 넣었어요 — 홈이 바뀌어요 🐣";
@@ -7047,6 +7062,12 @@
     if (!now.exists || now.data().image !== l.image) return;  // 그 사이 고쳤으면 건드리지 않는다
     await COL.records().doc(l.id).update({ image: null, imagePath: path });
   };
+  /* 지울 때는 그 편지 폴더의 파일만 — 누가 편지에 가족 사진 경로를 적어 두고 관리자가 지우게 하지 못하게 (v9.13) */
+  const removeLetterImg = (letterId, path) => {
+    const fam = store.familyId();
+    if (!path || !fam || !String(path).startsWith(`${fam}/letters/${letterId}/`)) return Promise.resolve();
+    return removeStorage([path]);
+  };
   const useLetterUrls = (list) => {
     const [urls, setUrls] = useState({});
     const key = (list || []).map((l) => (l.image ? "" : l.imagePath || "")).filter(Boolean).join("|");
@@ -7233,7 +7254,7 @@
               {(isAdmin || viewing.createdBy === user.uid) && (
                 <div className="flex gap-2 pt-2">
                   <Btn variant="lavender" className="flex-1 text-sm py-2.5" onClick={() => { const l = viewing; setViewing(null); openEdit(l); }}>✏️ 수정</Btn>
-                  <Btn variant="danger" className="flex-1 text-sm py-2.5" onClick={async () => { if (await confirm("이 편지를 삭제할까요?")) { const gone = viewing.imagePath; deleteRecord(viewing.id).then(() => gone && removeStorage([gone])).catch((e) => toast(errMsg(e), "error")); if (viewing.createdBy) COL.users().doc(viewing.createdBy).update({ letterCount: SV.increment(-1) }).catch(() => {}); setViewing(null); } }}>🗑️ 삭제</Btn>
+                  <Btn variant="danger" className="flex-1 text-sm py-2.5" onClick={async () => { if (await confirm("이 편지를 삭제할까요?")) { const gone = viewing; deleteRecord(gone.id).then(() => removeLetterImg(gone.id, gone.imagePath)).catch((e) => toast(errMsg(e), "error")); if (viewing.createdBy) COL.users().doc(viewing.createdBy).update({ letterCount: SV.increment(-1) }).catch(() => {}); setViewing(null); } }}>🗑️ 삭제</Btn>
                 </div>
               )}
             </div>
@@ -7250,6 +7271,7 @@
     const { user, profile } = useAuth();
     const toast = useToast();
     const baby = useBaby();
+    const confirm = useConfirm();
     const [title, setTitle] = useState("");
     const [body, setBody] = useState("");
     const [image, setImage] = useState(null); // 새로 고른 사진(dataURL)
@@ -7277,6 +7299,15 @@
       finally { setBusy(false); }
     };
 
+    // 쓰던 편지를 실수로 닫지 않게 — 바깥을 누르면 그대로 두고, × 는 물어본다
+    const dirty = open && (title !== ((letter && letter.title) || "") || body !== ((letter && letter.body) || "")
+      || image !== ((letter && letter.image) || null) || path !== ((letter && !letter.image && letter.imagePath) || null));
+    const close = async () => {
+      if (busy) return;
+      if (dirty && !(await confirm("쓰던 편지가 있어요. 닫으면 쓴 내용이 사라져요.", { title: "편지를 닫을까요?", ok: "닫기" }))) return;
+      onClose();
+    };
+
     const save = async () => {
       if (!body.trim() && !title.trim()) { toast("내용을 입력해주세요.", "error"); return; }
       setBusy(true);
@@ -7287,7 +7318,7 @@
         if (image) pic = await putLetterImg(id, image).then((p) => ({ image: null, imagePath: p }), () => ({ image, imagePath: null }));
         if (letter) {
           await COL.records().doc(letter.id).update({ title, body, ...pic, vis });
-          if (letter.imagePath && letter.imagePath !== pic.imagePath) removeStorage([letter.imagePath]);   // 바꾸거나 뺀 옛 사진
+          if (letter.imagePath && letter.imagePath !== pic.imagePath) removeLetterImg(letter.id, letter.imagePath);   // 바꾸거나 뺀 옛 사진
           toast("편지를 수정했어요.", "success");
         } else {
           const ref = await addRecord("letter", { title, body, ...pic, vis, at: TS() }, user, profile, id ? { id } : undefined);
@@ -7307,7 +7338,7 @@
     };
 
     return (
-      <Modal open={open} onClose={onClose} title={letter ? "✏️ 편지 수정" : "💌 편지 쓰기"}>
+      <Modal open={open} onClose={close} onBackdrop={dirty ? () => {} : null} title={letter ? "✏️ 편지 수정" : "💌 편지 쓰기"}>
         <div className="space-y-4">
           <ChipGroup label="공개 범위" value={vis} onChange={setVis}
             options={[{ value: "private", label: "🔒 나만보기" }, { value: "public", label: "🌐 전체공개" }]} />
@@ -8565,6 +8596,7 @@
 
     const saveBaby = async () => {
       try {
+        needBabyLoaded();
         const { unitsVol, ...rest } = babyForm;
         await COL.settings().set({ ...rest, units: { vol: unitsVol || "ml" } }, { merge: true });
         toast("아기 정보를 저장했어요.", "success");
@@ -10030,7 +10062,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.12"></script>
+  <script src="vendor/app-compiled.js?v=9.13"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

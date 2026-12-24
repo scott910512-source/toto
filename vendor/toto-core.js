@@ -545,7 +545,8 @@ var TotoCoreBundle = function(exports) {
     function docHandle(name, id) {
       const M = mapperOf(name);
       const readRow = async () => {
-        const { data } = await sb.from(M.table).select("*").eq("id", id).maybeSingle();
+        const { data, error } = await sb.from(M.table).select("*").eq("id", id).maybeSingle();
+        if (error) throw error;
         return data || null;
       };
       return {
