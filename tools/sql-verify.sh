@@ -387,7 +387,7 @@ expect "주기 시작일은 청구일(기본 20일)"               "$(askq "$A_A
 expect "로그인 전(anon)은 부를 수 없다"                "$(askq "" "select public.usage_add(1)" anon)" ERR:42501
 
 echo "▶ 006 · 📣 새 소식 알림"
-EP=https://push.example.com/send
+EP=https://web.push.apple.com/send
 expect "열쇠가 등록되기 전에는 닫혀 있다"              "$(HK=test-key askq "$A_ADMIN" "select public.push_claim('media', '$A_ADMIN', 1)")" ERR:42501
 run -At -d "$DB" -c "insert into public.push_secret (hash) values (encode(sha256(convert_to('test-key', 'UTF8')), 'hex')) on conflict (id) do update set hash = excluded.hash" >/dev/null
 expect "열쇠 없이(앱에서 바로)는 받을 기기를 못 꺼낸다" "$(HK= askq "$A_ADMIN" "select public.push_claim('media', '$A_ADMIN', 1)")" ERR:42501
@@ -688,6 +688,41 @@ expect "남은 남의 편지 사진을 못 지운다"              "$(askw "$A_G
 expect "쓴 친척은 자기 편지 사진을 지울 수 있다"      "$(askw "$A_FAMILY" "$PV" delete)" 1
 one "delete from public.media where id = '$GP'" >/dev/null
 one "delete from public.records where id in ('$LV', '$LW', '$MM')" >/dev/null
+
+echo "▶ v9.14 · 모르는 사람이 만든 새 가족은 저장공간을 못 쓴다"
+NU=e0000000-0000-0000-0000-00000000000e
+one "insert into auth.users (id, email, raw_user_meta_data) values ('$NU', 'nu@t.com', jsonb_build_object('display_name', repeat('가', 200) || chr(10) || '광고'))" >/dev/null
+NF=$(one "select family_id from public.profiles where id = '$NU'")
+expect "이름은 30자에서 자른다"                        "$(one "select length(display_name) from public.profiles where id = '$NU'")" 30
+expect "원래 있던 가족은 켜져 있다"                   "$(one "select storage_ok from public.families where id = '$FA'")" t
+expect "새 가족은 꺼져 있다"                          "$(one "select storage_ok from public.families where id = '$NF'")" f
+nup() { askq "$NU" "insert into storage.objects (bucket_id, name, owner) values ('family-media', '$NF/2026/12/x_o.jpg', '$NU') returning 'ok'"; }
+expect "새 가족은 파일을 못 올린다"                   "$(nup)" ERR:42501
+expect "스스로 켜지 못한다"                           "$(askq "$NU" "with u as (update public.families set storage_ok = true where id = '$NF' returning 1) select count(*) from u")" ERR:42501
+expect "기록은 그대로 쓴다"                           "$(askq "$NU" "insert into public.records (type, created_by, data) values ('memo', '$NU', jsonb_build_object('text', 'hi')) returning 'ok'")" ok
+expect "아주 큰 기록은 못 쓴다"                       "$(askq "$NU" "insert into public.records (type, created_by, data) values ('memo', '$NU', jsonb_build_object('text', repeat('a', 30000))) returning 'ok'")" ERR:42501
+expect "우리 가족은 큰 기록도 그대로 쓴다"            "$(askq "$A_ADMIN" "insert into public.records (type, created_by, data) values ('memo', '$A_ADMIN', jsonb_build_object('text', repeat('a', 30000))) returning 'ok'")" ok
+expect "아기 정보 칸도 채우지 못한다"                 "$(askq "$NU" "with u as (update public.families set baby = jsonb_build_object('n', repeat('a', 200000)) where id = '$NF' returning 1) select count(*) from u")" ERR:42501
+one "update public.families set storage_ok = true where id = '$NF'" >/dev/null
+expect "운영자가 켜 주면 올라간다"                    "$(nup)" ok
+one "delete from auth.users where id = '$NU'" >/dev/null
+
+echo "▶ v9.14 · 알림 주소는 진짜 알림 서버만"
+subto() { askq "$A_GRAND" "select public.push_subscribe('$1', '$KEY_P', '$KEY_A')"; }
+for h in fcm.googleapis.com/fcm/send/x updates.push.services.mozilla.com/wpush/v2/x wns2-par02p.notify.windows.com/w/x web.push.apple.com/Qx; do
+  expect "된다: ${h%%/*}"                             "$(subto "https://$h")" true
+done
+for h in evil.example/x web.push.apple.com.evil.example/x evil.example/web.push.apple.com/x evilpush.apple.com/x user@evil.example/fcm.googleapis.com/ fcm.googleapis.com:8443/x; do
+  expect "안 된다: $h"                                "$(subto "https://$h")" ERR:23514
+done
+for i in 1 2 3 4 5 6; do
+  U=e1000000-0000-0000-0000-00000000000$i
+  one "insert into auth.users (id, email, raw_user_meta_data) values ('$U', 'sp$i@t.com', jsonb_build_object('invite_code', (select invite_code from public.families where id = (select family_id from public.profiles where id = '$B_ADMIN')), 'display_name', repeat('나', 28)))" >/dev/null
+  one "insert into public.push_log (kind, ref, user_id) select 'signup', gen_random_uuid(), '$U' where $i < 6" >/dev/null
+done
+expect "한 시간에 5번 넘으면 가입 알림을 멈춘다"      "$(claim "$U" signup $U)" busy
+one "update public.push_log set at = now() - interval '2 hours' where kind = 'signup'" >/dev/null
+expect "시간이 지나면 다시 가고 이름은 20자까지"      "$(claimj "$U" signup $U 1 body)" "$(printf '나%.0s' $(seq 1 20))님이 가족으로 들어오고 싶어해요. 승인해 주세요"
 
 echo "▶ v9.13 · 편지에 남의 사진 경로를 적을 수 없다"
 LX=$(one "select gen_random_uuid()")

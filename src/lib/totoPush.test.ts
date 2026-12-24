@@ -96,21 +96,21 @@ async function world(opts: { claim?: unknown; claimStatus?: number; pushStatus?:
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const pushed: Array<{ endpoint: string; headers: Record<string, string>; body: Uint8Array }> = [];
   const targets = [
-    { endpoint: "https://push.example/a", p256dh: b1.p256dh, auth: b1.auth },
-    { endpoint: "https://push.example/b", p256dh: b2.p256dh, auth: b2.auth },
+    { endpoint: "https://web.push.apple.com/a", p256dh: b1.p256dh, auth: b1.auth },
+    { endpoint: "https://web.push.apple.com/b", p256dh: b2.p256dh, auth: b2.auth },
   ];
   const order: string[] = [];
   const slept: number[] = [];
   const sleep = async (ms: number) => { slept.push(ms); order.push(`sleep:${ms}`); };
   const fetchFn = async (url: string, init?: RequestInit) => {
     calls.push({ url, init });
-    order.push(url.startsWith("https://push.example/") ? "push" : url.replace(/^.*\/rpc\//, "rpc:"));
+    order.push(url.startsWith("https://web.push.apple.com/") ? "push" : url.replace(/^.*\/rpc\//, "rpc:"));
     if (url.includes("/rpc/push_claim")) {
       return new Response(JSON.stringify(opts.claim ?? { title: "📸 새 사진", body: "엄마님이 사진 3장을 올렸어요", url: "#/gallery", tag: "media", targets }), { status: opts.claimStatus ?? 200 });
     }
     if (url.includes("/rpc/push_self")) return new Response(JSON.stringify(targets.slice(0, 1)), { status: 200 });
     if (url.includes("/rpc/push_gone")) return new Response("null", { status: 200 });
-    if (url.startsWith("https://push.example/")) {
+    if (url.startsWith("https://web.push.apple.com/")) {
       pushed.push({ endpoint: url, headers: init!.headers as Record<string, string>, body: new Uint8Array(init!.body as ArrayBuffer) });
       const idx = url.endsWith("/a") ? 0 : 1;   // 동시에 보내니 순서 대신 주소로
       return new Response("", { status: (opts.pushStatus || [])[idx] ?? 201 });
@@ -152,7 +152,7 @@ describe("toto-push 함수", () => {
     const r = await w.call({ op: "send", kind: "comment", ref: "c1000000-0000-0000-0000-000000000001" });
     expect(await r.json()).toEqual({ sent: 0, failed: 1, gone: 1, total: 2 });
     const g = w.calls.find((c) => c.url.includes("push_gone"))!;
-    expect(JSON.parse(String(g.init!.body))).toEqual({ p_endpoint: "https://push.example/a" });
+    expect(JSON.parse(String(g.init!.body))).toEqual({ p_endpoint: "https://web.push.apple.com/a" });
   });
   it("DB 가 건너뛰라고 하면 보내지 않는다", async () => {
     const w = await world({ claim: { skip: "dup" } });
@@ -207,5 +207,13 @@ describe("toto-push 함수", () => {
     expect(r.status).toBe(503);
     expect((await r.json()).error).toBe("no_key");
     expect(w).toBeTruthy();
+  });
+});
+
+describe("알림 주소는 진짜 알림 서버만", () => {
+  it("비슷하게 흉내 낸 주소는 거른다", async () => {
+    const { PUSH_HOST } = await import("../../supabase/functions/toto-push/index");
+    for (const ok of ["https://web.push.apple.com/Q", "https://fcm.googleapis.com/fcm/send/a", "https://updates.push.services.mozilla.com/w", "https://wns2-par02p.notify.windows.com/w/"]) expect(PUSH_HOST.test(ok)).toBe(true);
+    for (const no of ["https://evil.example/", "https://web.push.apple.com.evil.example/", "https://evilpush.apple.com/", "https://a@evil.example/web.push.apple.com/", "http://web.push.apple.com/", "https://fcm.googleapis.com:99/"]) expect(PUSH_HOST.test(no)).toBe(false);
   });
 });

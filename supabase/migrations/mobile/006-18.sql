@@ -1,110 +1,92 @@
--- 또또 006 앨범 · 18/19 조각
+-- 또또 006 앨범 · 18/20 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
 
-do $grants$
+create or replace function public.member_set(p_user uuid, p_role text, p_approved boolean, p_disabled boolean)
+returns boolean
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_fam uuid := public.my_family_id();
+  m public.family_members%rowtype;
 begin
-  if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'grant execute on function public.album_features() to anon';
-    execute 'grant execute on function public.invite_code_exists(text) to anon';
+  if not public.is_admin() then
+    raise exception '관리자만 할 수 있어요.' using errcode = 'insufficient_privilege';
   end if;
-  if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'grant execute on function public.album_features() to authenticated';
-    execute 'grant execute on function public.family_role_info() to authenticated';
-    execute 'grant execute on function public.pending_info() to authenticated';
-    execute 'grant execute on function public.invite_info() to authenticated';
-    execute 'grant execute on function public.revoke_invite() to authenticated';
-    execute 'grant execute on function public.reset_invite_code(int) to authenticated';
+  if p_role not in ('admin', 'parent', 'family', 'gallery_only') then
+    raise exception '알 수 없는 역할이에요.' using errcode = 'check_violation';
   end if;
-end $grants$;
-
-do $stg$
-begin
-  if to_regclass('public.settings') is not null then
-    execute 'alter table public.settings enable row level security';
-    execute 'drop policy if exists settings_select on public.settings';
-    execute 'drop policy if exists settings_write on public.settings';
+  select * into m from public.family_members where user_id = p_user and family_id = v_fam;
+  if not found or p_user = auth.uid() then return false; end if;
+  if exists (select 1 from public.profiles where id = p_user and family_id = v_fam) then
+    return false;                         -- 지금 이 아이를 보고 있으면 원래 화면(profiles)에서
   end if;
-end $stg$;
-
-drop policy if exists records_select on public.records;
-
-create policy records_select on public.records
-  for select using (
-    family_id = public.my_family_id() and public.can_view()
-    and (coalesce(data ->> 'vis', 'public') <> 'private'
-         or created_by = auth.uid() or public.is_admin())
-    and (public.can_upload() or created_by = auth.uid() or type in ('letter', 'growth'))
-  );
-
-drop policy if exists records_update on public.records;
-
-create policy records_update on public.records
-  for update using (family_id = public.my_family_id() and (public.is_admin() or created_by = auth.uid()))
-  with check (
-    family_id = public.my_family_id() and (public.is_admin() or created_by = auth.uid())
-    and (public.can_upload() or (public.can_view() and type in ('letter', 'memo')))
-  );
-
-create or replace function public.records_author_guard()
-returns trigger language plpgsql security definer set search_path = public as $$
-begin
-  if auth.uid() is null or public.is_admin() then return new; end if;
-  if tg_op = 'UPDATE' then
-    new.creator_name := old.creator_name;
-    new.created_by := old.created_by;
-  else
-    new.creator_name := coalesce((select nullif(trim(display_name), '') from public.profiles where id = auth.uid()), new.creator_name);
-  end if;
-  return new;
-end $$;
-
-revoke all on function public.records_author_guard() from public;
-
-drop trigger if exists records_author_guard_trg on public.records;
-
-create trigger records_author_guard_trg before insert or update on public.records
-  for each row execute function public.records_author_guard();
-
-create table if not exists public.media_private (
-  media_id  uuid primary key references public.media(id) on delete cascade deferrable initially deferred,
-  family_id uuid not null,
-  gps       jsonb not null
-);
-
-alter table public.media_private enable row level security;
-
-drop policy if exists media_private_select on public.media_private;
-
-create policy media_private_select on public.media_private
-  for select using (
-    family_id = public.my_family_id() and public.can_upload()
-    and exists (select 1 from public.media m where m.id = media_id)   -- 그 사진이 보이는 사람만 (media 의 RLS)
-  );
-
-do $mp$
-begin
-  revoke all on public.media_private from public;
-  if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'revoke all on public.media_private from anon, authenticated';
-    execute 'grant select on public.media_private to authenticated';
-  end if;
-end $mp$;
-
-create or replace function public.media_gps_move()
-returns trigger language plpgsql security definer set search_path = public as $$
-begin
-  if new.gps is null then return new; end if;
-  if jsonb_typeof(new.gps) = 'object' and new.family_id is not null then
-    if tg_op = 'INSERT' then
-      insert into public.media_private (media_id, family_id, gps) values (new.id, new.family_id, new.gps)
-        on conflict (media_id) do nothing;     -- 남의 사진 번호로 넣어 덮어쓰지 못하게
-    else
-      insert into public.media_private (media_id, family_id, gps) values (new.id, new.family_id, new.gps)
-        on conflict (media_id) do update set gps = excluded.gps;
+  if not public.is_family_owner() then
+    if m.role in ('admin', 'parent') and m.approved then
+      raise exception '관리자·부모 계정은 총관리자만 바꿀 수 있어요.' using errcode = 'insufficient_privilege';
+    end if;
+    if p_role not in ('family', 'gallery_only') then
+      raise exception '관람전용·가족으로만 승인할 수 있어요. 관리자·부모 지정은 총관리자만 해요.' using errcode = 'insufficient_privilege';
     end if;
   end if;
-  new.gps := null;
-  return new;
-end $$;
+  update public.family_members
+     set role = p_role, approved = coalesce(p_approved, false), disabled = coalesce(p_disabled, false)
+   where user_id = p_user and family_id = v_fam;
+  return true;
+end;
+$$;
+
+create or replace function public.member_remove(p_user uuid)
+returns boolean
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  v_fam uuid := public.my_family_id();
+  m public.family_members%rowtype;
+begin
+  if not public.is_admin() then
+    raise exception '관리자만 할 수 있어요.' using errcode = 'insufficient_privilege';
+  end if;
+  select * into m from public.family_members where user_id = p_user and family_id = v_fam;
+  if not found or p_user = auth.uid() then return false; end if;
+  if exists (select 1 from public.profiles where id = p_user and family_id = v_fam) then return false; end if;
+  if not public.is_family_owner() and m.role in ('admin', 'parent') and m.approved then
+    raise exception '관리자·부모 계정은 총관리자만 뺄 수 있어요.' using errcode = 'insufficient_privilege';
+  end if;
+  delete from public.family_members where user_id = p_user and family_id = v_fam;
+  return true;
+end;
+$$;
+
+revoke execute on function public.my_families() from public;
+
+revoke execute on function public.switch_family(uuid) from public;
+
+revoke execute on function public.join_family(text) from public;
+
+revoke execute on function public.family_others() from public;
+
+revoke execute on function public.member_set(uuid, text, boolean, boolean) from public;
+
+revoke execute on function public.member_remove(uuid) from public;
+
+revoke execute on function public.profile_member_sync() from public;
+
+do $famxvi$
+declare f text;
+begin
+  foreach f in array array['public.my_families()', 'public.switch_family(uuid)', 'public.join_family(text)',
+                           'public.family_others()', 'public.member_set(uuid, text, boolean, boolean)', 'public.member_remove(uuid)'] loop
+    if exists (select 1 from pg_roles where rolname = 'anon') then execute 'revoke execute on function ' || f || ' from anon'; end if;
+    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute 'grant execute on function ' || f || ' to authenticated'; end if;
+  end loop;
+  foreach f in array array['public.profile_member_sync()'] loop
+    if exists (select 1 from pg_roles where rolname = 'anon') then execute 'revoke execute on function ' || f || ' from anon'; end if;
+    if exists (select 1 from pg_roles where rolname = 'authenticated') then execute 'revoke execute on function ' || f || ' from authenticated'; end if;
+  end loop;
+end $famxvi$;
+
+create or replace function public.album_features()
+returns jsonb
+language sql immutable set search_path = public as $$
+  select '{"version": 7}'::jsonb;
+$$;

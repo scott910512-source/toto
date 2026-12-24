@@ -12,9 +12,9 @@ const fakePush = () => {
     subscribe: (o: { applicationServerKey: Uint8Array }) => {
       const key = o.applicationServerKey;
       sub = {
-        endpoint: "https://push.example/e2e-device",
+        endpoint: "https://web.push.apple.com/e2e-device",
         options: { applicationServerKey: key.buffer.slice(key.byteOffset, key.byteOffset + key.byteLength) as ArrayBuffer },
-        toJSON: () => ({ endpoint: "https://push.example/e2e-device", keys: { p256dh: "BKey".padEnd(87, "x"), auth: "authauthauthauthauth12" } }),
+        toJSON: () => ({ endpoint: "https://web.push.apple.com/e2e-device", keys: { p256dh: "BKey".padEnd(87, "x"), auth: "authauthauthauthauth12" } }),
         unsubscribe: () => { sub = null; return Promise.resolve(true); },
       };
       (window as unknown as { __subscribed: number }).__subscribed = ((window as unknown as { __subscribed?: number }).__subscribed || 0) + 1;
@@ -54,7 +54,7 @@ test("1) 더보기 → 알림에서 켜고 · 종류를 끄고 · 시험 알림 
   await card.getByLabel("💬 사진 댓글").uncheck();
   await expect(card.getByLabel("💬 사진 댓글")).not.toBeChecked();
   const subs = await page.evaluate(() => (window as unknown as { __E2E: { pushSubs: Record<string, unknown> } }).__E2E.pushSubs);
-  expect(subs["https://push.example/e2e-device"]).toEqual({ comment: false });
+  expect(subs["https://web.push.apple.com/e2e-device"]).toEqual({ comment: false });
   await card.getByRole("button", { name: "🔔 시험 알림" }).click();
   await expect(page.getByText("시험 알림을 보냈어요")).toBeVisible();
   await card.getByRole("button", { name: "끄기" }).click();
@@ -201,5 +201,5 @@ test("11) 켜면 ❤️ 좋아요 · 🍼 또또 답장도 고를 수 있다", a
   await card.getByLabel("❤️ 좋아요").uncheck();
   await expect(card.getByLabel("❤️ 좋아요")).not.toBeChecked();
   const subs = await page.evaluate(() => (window as unknown as { __E2E: { pushSubs: Record<string, unknown> } }).__E2E.pushSubs);
-  expect(subs["https://push.example/e2e-device"]).toEqual({ like: false });
+  expect(subs["https://web.push.apple.com/e2e-device"]).toEqual({ like: false });
 });

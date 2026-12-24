@@ -835,7 +835,8 @@ test("초대 가족 영상: 보이는 것만 재생하고, 찍은 위치는 가�
 
 test("초대 가족 영상: 구조를 알 수 없으면 주지 않는다", async () => {
   const good = iphoneMov();
-  for (const bad of [Buffer.from("not a video"), good.subarray(0, good.length - 5), Buffer.concat([box("ftyp", "qt  "), box("mdat", GPS)]), box("moov", box("cmov", GPS))]) {
+  for (const bad of [Buffer.from("not a video"), good.subarray(0, good.length - 5), Buffer.concat([box("ftyp", "qt  "), box("mdat", GPS)]), box("moov", box("cmov", GPS)),
+    Buffer.concat([good, box("moof", GPS)]), Buffer.concat([box("ftyp", "qt  "), box("moov", box("mvhd", "MVHD"), box("mvex", GPS))])]) {
     await extra({}, async (r) => {
       assert.equal((await putMov(r, "vodd", bad)).status, 201);
       assert.equal((await r("POST", "/sign/fam-1/2026/12/vodd_o.mov", { token: TOK.aunt })).status, 422);
@@ -861,5 +862,51 @@ test("초대 가족 영상: 진짜 mov 를 가려도 화면·소리가 똑같다
     await fs.writeFile(out, got);
     const md5 = (f) => execFileSync("ffmpeg", ["-v", "error", "-i", f, "-map", "0:v", "-map", "0:a", "-f", "md5", "-"]).toString();
     assert.equal(md5(out), md5(real));
+  });
+});
+
+test("초대 가족 영상: 빈칸(free·skip·wide)과 알려지지 않은 칸에 숨은 위치도 가린다", async () => {
+  const media = "PICTURE";
+  const head = Buffer.concat([box("ftyp", "qt  "), box("wide", `w${GPS}`), box("free", `f${GPS}`)]);
+  const trak = box("trak", box("tkhd", "TKHD"), box("mdia", box("mdhd", "MDHD"), box("hdlr", u32(0), "mhlr", "vide", u32(0)),
+    box("minf", box("vmhd", "VMHD"), box("udta", `m${GPS}`), box("stbl", box("stco", u32(0), u32(0)), box("skip", `s${GPS}`)))));
+  const src = Buffer.concat([head, box("mdat", media), box("moov", box("mvhd", "MVHD"), box("free", `v${GPS}`), trak)]);
+  await extra({}, async (r, _d, port) => {
+    assert.equal((await putMov(r, "vpub", src)).status, 201);
+    const j = await (await r("POST", "/sign/fam-1/2026/12/vpub_o.mov", { token: TOK.aunt })).json();
+    const got = Buffer.from(await (await fetch(`http://127.0.0.1:${port}${j.path}`)).arrayBuffer());
+    assert.equal(got.length, src.length);
+    assert.ok(!got.includes("37.5665"));
+    for (const keep of [media, "VMHD", "stco", "TKHD"]) assert.ok(got.includes(keep), keep);
+  });
+});
+
+test("한 곳에서 가짜 토큰을 쏟아도 다른 곳의 가족은 들어온다 · 접속한 곳을 속이지 못한다", async () => {
+  const fetchFn = (u, o) => (/slow/.test(Buffer.from(String(o?.headers?.Authorization || "").split(".")[1] || "", "base64url").toString())
+    ? new Promise((_, no) => o.signal.addEventListener("abort", () => no(o.signal.reason))) : fetch(u, o));
+  await extra({ fetchFn, maxLookups: 20, maxLookupsPerClient: 3, lookupMs: 700 }, async (r) => {
+    const hit = (t, from) => r("HEAD", "/o/fam-1/2026/12/none.jpg", { token: t, headers: { "X-Forwarded-For": from } });
+    const bad = Promise.allSettled(Array.from({ length: 10 }, (_, i) => hit(jwt(`slow-${i}`), `10.0.0.${i}, 6.6.6.6`)));   // 앞쪽은 손님이 지어낸 값
+    await new Promise((z) => setTimeout(z, 150));
+    assert.equal((await hit(jwt("another"), "6.6.6.6")).status, 503);
+    assert.equal((await hit(TOK.dad, "7.7.7.7")).status, 403);   // 로그인은 됐다 (없는 사진이라 403)
+    await bad;
+    assert.equal((await hit(jwt("another"), "6.6.6.6")).status, 401);   // 끝나면 풀린다
+  });
+});
+
+test("받다가 멈춘 영상은 끊고, 한 곳에서 너무 많이 열지 못한다", async () => {
+  await extra({ maxMb: 40, maxVideosPerClient: 2, sendIdleMs: 400 }, async (r, d, port) => {
+    assert.equal((await putMov(r, "vpub", Buffer.concat([box("ftyp", "qt  "), box("mdat", Buffer.alloc(30 * 1024 * 1024, 1)), box("moov", box("mvhd", "MVHD"))]))).status, 201);
+    const j = await (await r("POST", "/sign/fam-1/2026/12/vpub_o.mov", { token: TOK.dad })).json();
+    const open = () => new Promise((ok, no) => { http.get(`http://127.0.0.1:${port}${j.path}`, { agent: false }, (res) => { res.on("error", () => {}); ok(res); }).on("error", no); });
+    const a = await open(), b = await open();       // 받기 시작하고 읽지 않는다
+    assert.equal((await open()).statusCode, 503);
+    await new Promise((z) => setTimeout(z, 1300));
+    const c = await open();
+    assert.equal(c.statusCode, 200);                // 멈춘 둘은 끊겨서 자리가 났다
+    let n = 0; for await (const x of c) n += x.length;
+    assert.equal(n, Number(c.headers["content-length"]));   // 정상으로 받는 것은 끝까지
+    a.destroy(); b.destroy();
   });
 });

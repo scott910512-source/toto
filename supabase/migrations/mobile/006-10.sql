@@ -1,7 +1,56 @@
--- 또또 006 앨범 · 10/19 조각
+-- 또또 006 앨범 · 10/20 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
+
+do $mvr$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on public.media_views from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke all on public.media_views from authenticated';
+  end if;
+end $mvr$;
+
+create or replace function public.media_view(p_media uuid)
+returns void
+language plpgsql volatile security definer set search_path = public as $$
+begin
+  if auth.uid() is null or not public.can_view() then return; end if;
+  if not exists (select 1 from public.media m
+                  where m.id = p_media
+                    and m.family_id = public.my_family_id()
+                    and public.can_see_media_vis(m.vis, m.uploaded_by)) then
+    return;
+  end if;
+  insert into public.media_views as v (media_id, user_id) values (p_media, auth.uid())
+  on conflict (media_id, user_id) do update
+    set n = v.n + case when v.last_at < now() - interval '10 minutes' then 1 else 0 end,
+        last_at = now();
+end;
+$$;
+
+create or replace function public.media_view_stats(p_media uuid)
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when not public.is_admin()
+              or not exists (select 1 from public.media m where m.id = p_media and m.family_id = public.my_family_id())
+         then null
+         else jsonb_build_object(
+           'total', coalesce((select sum(v.n) from public.media_views v where v.media_id = p_media), 0),
+           'people', coalesce((
+             select jsonb_agg(jsonb_build_object('name', coalesce(p.display_name, '이름없음'), 'n', v.n, 'last_at', v.last_at)
+                              order by v.n desc, v.last_at desc)
+               from public.media_views v
+               left join public.profiles p on p.id = v.user_id
+              where v.media_id = p_media), '[]'::jsonb))
+         end;
+$$;
+
+revoke execute on function public.media_view(uuid) from public;
+
+revoke execute on function public.media_view_stats(uuid) from public;
 
 do $mvg$
 begin
@@ -55,61 +104,3 @@ drop trigger if exists media_comment_guard on public.media_comments;
 
 create trigger media_comment_guard before insert or update on public.media_comments
   for each row execute function public.media_comment_guard();
-
-create or replace function public.can_see_media(p_media uuid)
-returns boolean
-language sql stable security definer set search_path = public as $$
-  select public.can_view() and exists (
-    select 1 from public.media m
-     where m.id = p_media
-       and m.family_id = public.my_family_id()
-       and public.can_see_media_vis(m.vis, m.uploaded_by));
-$$;
-
-drop policy if exists media_comments_select on public.media_comments;
-
-drop policy if exists media_comments_insert on public.media_comments;
-
-drop policy if exists media_comments_update on public.media_comments;
-
-drop policy if exists media_comments_delete on public.media_comments;
-
-create policy media_comments_select on public.media_comments
-  for select using (public.can_see_media(media_id));
-
-create policy media_comments_insert on public.media_comments
-  for insert with check (public.can_see_media(media_id));
-
-create policy media_comments_update on public.media_comments
-  for update using (user_id = auth.uid() and public.can_see_media(media_id))
-  with check (user_id = auth.uid());
-
-create policy media_comments_delete on public.media_comments
-  for delete using (
-    public.can_see_media(media_id)
-    and (user_id = auth.uid() or public.is_admin()));
-
-revoke all on public.media_comments from public;
-
-revoke execute on function public.can_see_media(uuid) from public;
-
-do $mcg$
-begin
-  if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'revoke all on public.media_comments from anon';
-  end if;
-  if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'grant select, insert, update, delete on public.media_comments to authenticated';
-    execute 'grant execute on function public.can_see_media(uuid) to authenticated';
-  end if;
-end $mcg$;
-
-create table if not exists public.usage_meter (
-  family_id   uuid not null,
-  cycle_start date not null,
-  bytes       bigint not null default 0,
-  updated_at  timestamptz not null default now(),
-  primary key (family_id, cycle_start)
-);
-
-alter table public.usage_meter enable row level security;

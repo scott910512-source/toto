@@ -35,7 +35,7 @@ import { execFile } from "node:child_process";
 import { pipeline, Transform } from "node:stream";
 import { createBackup } from "./backup.mjs";
 
-export const VERSION = "1.4.0";
+export const VERSION = "1.4.1";
 
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*(\/[A-Za-z0-9][A-Za-z0-9_-]*)*\.[a-z0-9]{1,5}$/;
 const RESERVED_TOP = new Set(["mirror", "backups"]);   // /data 안의 백업 폴더 — 키로 못 쓴다
@@ -48,10 +48,12 @@ const GUEST_ROLES = new Set(["family", "gallery_only"]);   // 초대 가족 — 
    원본 파일은 건드리지 않는다. 보낼 때 그 자리만 0 으로 덮는다 — 길이가 그대로라 화면·소리 위치도,
    부분 전송(Range)도 맞는다. 구조를 모르겠으면 null → 부르는 쪽이 보내지 않는다. */
 
-const KEEP_TOP = new Set(["ftyp", "moov", "mdat", "free", "skip", "wide", "moof", "mfra", "sidx", "styp", "pdin"]);
-const KEEP_MOOV = new Set(["mvhd", "trak", "mvex", "iods", "free", "skip", "clip", "ctab"]);
-const KEEP_MDIA = new Set(["mdhd", "hdlr", "minf", "elng", "free", "skip"]);
-const KEEP_TRAK = new Set(["tkhd", "tapt", "edts", "tref", "mdia", "load", "clip", "matt", "imap", "txas", "free", "skip"]);
+const KEEP_TOP = new Set(["ftyp", "moov", "mdat"]);
+const KEEP_MOOV = new Set(["mvhd", "trak", "iods", "clip", "ctab"]);
+const KEEP_MDIA = new Set(["mdhd", "hdlr", "minf", "elng"]);
+const KEEP_MINF = new Set(["vmhd", "smhd", "gmhd", "nmhd", "hdlr", "dinf", "stbl"]);
+const KEEP_STBL = new Set(["stsd", "stts", "stss", "ctts", "cslg", "stsc", "stsz", "stz2", "stco", "co64", "sdtp", "sgpd", "sbgp", "stps", "stsh", "subs", "padb", "saiz", "saio"]);
+const KEEP_TRAK = new Set(["tkhd", "tapt", "edts", "tref", "mdia", "load", "clip", "matt", "imap", "txas"]);
 
 /** 가릴 상자들 [{ at, body, end }] — at: 상자 시작, body: 내용 시작. 구조가 이상하면 null */
 export async function findPrivateBoxes(file) {
@@ -96,12 +98,14 @@ export async function findPrivateBoxes(file) {
       const v = hdlr && hdlr.end - hdlr.body >= 12 ? await read(hdlr.body + 8, 4) : null;
       return v ? v.toString("latin1") : null;
     };
-    for (const top of await boxes(0, total)) {
+    const top0 = await boxes(0, total);
+    if (top0.some((b) => b.type === "moof")) return null;    // 조각난 영상 — 조각마다 정보가 숨을 수 있다
+    for (const top of top0) {
       if (!KEEP_TOP.has(top.type)) { out.push(top); continue; }
       if (top.type !== "moov") continue;
       sawMoov = true;
       for (const b of await boxes(top.body, top.end)) {
-        if (b.type === "cmov") return null;                // 압축된 목차 — 들여다볼 수 없다
+        if (b.type === "cmov" || b.type === "mvex") return null;                // 압축된 목차 — 들여다볼 수 없다
         if (!KEEP_MOOV.has(b.type)) { out.push(b); continue; }
         if (b.type !== "trak") continue;
         const kind = await handlerOf(b);
@@ -116,7 +120,13 @@ export async function findPrivateBoxes(file) {
         }
         for (const c of await boxes(b.body, b.end)) {
           if (!KEEP_TRAK.has(c.type)) out.push(c);
-          else if (c.type === "mdia") for (const d of await boxes(c.body, c.end)) if (!KEEP_MDIA.has(d.type)) out.push(d);
+          else if (c.type === "mdia") for (const d of await boxes(c.body, c.end)) {
+            if (!KEEP_MDIA.has(d.type)) out.push(d);
+            else if (d.type === "minf") for (const m of await boxes(d.body, d.end)) {
+              if (!KEEP_MINF.has(m.type)) out.push(m);
+              else if (m.type === "stbl") for (const t of await boxes(m.body, m.end)) if (!KEEP_STBL.has(t.type)) out.push(t);
+            }
+          }
         }
       }
     }
@@ -255,7 +265,18 @@ export function createServer(cfg) {
   const who = new Map(); // tokenHash → { at, user, exp } — 확인된 사람
   const bad = new Map(); // 같은 모양, 실패한 토큰 — 따로 둬서 가짜가 몰려와도 진짜 가족이 안 밀려난다
   const asking = new Map(); // tokenHash → Promise (같은 토큰은 한 번만 묻는다)
-  const maxAsking = Math.max(1, Number(cfg.maxLookups || 20));
+  const maxAsking = Math.max(1, Number(cfg.maxLookups || 60));
+  const maxAskingPer = Math.max(1, Number(cfg.maxLookupsPerClient || 8));   // 한 곳에서 가짜 토큰을 쏟아도 가족은 들어온다
+  const askingBy = new Map();   // 접속한 곳 → 묻는 중인 수
+  const maxStreams = Math.max(1, Number(cfg.maxVideosPerClient || 12));
+  const streams = new Map();    // 접속한 곳 → 보내는 중인 영상 수
+  const sendIdleMs = Math.max(100, Number(cfg.sendIdleMs || 120000));   // 받는 쪽이 멈추면 끊는다 (이어 보기는 앱이 다시 부른다)
+  /* 접속한 곳: 같은 PC 의 Tailscale 이 붙여 준 주소만 믿는다 (맨 끝 값 — 앞쪽은 손님이 적을 수 있다) */
+  const clientOf = (req) => {
+    const ip = String(req.socket.remoteAddress || "");
+    if (!/^(::1|127\.|::ffff:127\.)/.test(ip)) return ip;
+    return String(req.headers["x-forwarded-for"] || "").split(",").pop().trim().slice(0, 64) || ip;
+  };
   const askMs = Math.max(50, Number(cfg.lookupMs || 5000));
   const WHO_TTL = 60 * 1000;
   const WHO_FAIL_TTL = 20 * 1000;
@@ -266,7 +287,7 @@ export function createServer(cfg) {
     if (m.size > 500) m.delete(m.keys().next().value);
     return user;
   };
-  async function identify(token) {
+  async function identify(token, from = "") {
     if (!token) return null;
     const h = tokenHash(token);
     const c = who.get(h) || bad.get(h);
@@ -286,7 +307,14 @@ export function createServer(cfg) {
     const same = asking.get(h);
     if (same) return same;
     if (asking.size >= maxAsking) throw Object.assign(new Error("busy"), { status: 503 });
-    const p = lookUp(token, h, uid, exp).finally(() => asking.delete(h));
+    const mine = askingBy.get(from) || 0;
+    if (mine >= maxAskingPer) throw Object.assign(new Error("busy"), { status: 503 });
+    askingBy.set(from, mine + 1);
+    const p = lookUp(token, h, uid, exp).finally(() => {
+      asking.delete(h);
+      const n = (askingBy.get(from) || 1) - 1;
+      if (n > 0) askingBy.set(from, n); else askingBy.delete(from);
+    });
     asking.set(h, p);
     return p;
   }
@@ -426,7 +454,7 @@ export function createServer(cfg) {
     try { key = decodeURIComponent(url.pathname.slice(3)); } catch { return send(res, 400, { error: "bad key" }); }
     if (!safePath(key) || !/_p\.jpg$/.test(key)) return send(res, 400, { error: "bad key" });
     const file = path.join(mirrorDir, key);
-    const user = await identify(bearer(req));
+    const user = await identify(bearer(req), clientOf(req));
     if (!user) return send(res, 401, { error: "login required" });
     if (!key.startsWith(user.familyId + "/")) return send(res, 403, { error: "not your family" });
     if (!(await canSeePreview(user, key))) return send(res, 403, { error: "not visible" });
@@ -593,6 +621,13 @@ export function createServer(cfg) {
 
   /** 파일 내보내기 — 부분 전송(Range) 지원. 영상은 이게 있어야 다 받기 전에 재생된다 */
   async function serveFile(req, res, key, file, mask = null) {
+    if (req.method === "GET" && VIDEO_EXT.has(key.split(".").pop())) {
+      const from = clientOf(req), n = streams.get(from) || 0;
+      if (n >= maxStreams) return send(res, 503, { error: "busy" });
+      streams.set(from, n + 1);
+      res.once("close", () => { const k = (streams.get(from) || 1) - 1; if (k > 0) streams.set(from, k); else streams.delete(from); });
+    }
+    res.setTimeout(sendIdleMs, () => res.destroy());
     const flow = (opt) => (mask && mask.length
       ? pipeline(fs.createReadStream(file, opt), maskStream(mask, (opt && opt.start) || 0), res, () => {})
       : pipeline(fs.createReadStream(file, opt), res, () => {}));   // 받다 끊기면 파일도 닫는다
@@ -635,14 +670,14 @@ export function createServer(cfg) {
     if (url.pathname === "/health" && (req.method === "GET" || req.method === "HEAD")) {
       // 토큰 없이는 살아 있는지만. 사용량·여유 공간은 부모 토큰이 있을 때만. 백업 계정 정보는 절대 안 넣는다.
       const t = bearer(req);
-      const u = t ? await identify(t).catch(() => null) : null;
+      const u = t ? await identify(t, clientOf(req)).catch(() => null) : null;
       return send(res, 200, await health(isParent(u)));
     }
 
     if (url.pathname === "/backup/status" || url.pathname === "/backup/run") {
       const isRun = url.pathname === "/backup/run";
       if (req.method !== (isRun ? "POST" : "GET")) return send(res, 405, { error: "method not allowed" });
-      const user = await identify(bearer(req));
+      const user = await identify(bearer(req), clientOf(req));
       if (!user) return send(res, 401, { error: "login required" });
       if (isRun ? user.role !== "admin" : !isParent(user)) return send(res, 403, { error: "not allowed" });
       if (!isRun) return send(res, 200, backup.status());
@@ -677,7 +712,7 @@ export function createServer(cfg) {
       return serveFile(req, res, key, file, mask);
     }
 
-    const user = await identify(bearer(req));
+    const user = await identify(bearer(req), clientOf(req));
     if (!user) return send(res, 401, { error: "login required" });
     if (!key.startsWith(user.familyId + "/")) return send(res, 403, { error: "not your family" });
     if (!isParent(user) && !(isSign && GUEST_ROLES.has(user.role))) return send(res, 403, { error: "parents only" });

@@ -1,7 +1,62 @@
--- 또또 006 앨범 · 9/19 조각
+-- 또또 006 앨범 · 9/20 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
+
+create trigger media_pending_guard_trg
+  before insert or update on public.media
+  for each row execute function public.media_pending_guard();
+
+drop policy if exists family_media_insert on storage.objects;
+
+create policy family_media_insert on storage.objects
+  for insert with check (
+    bucket_id = 'family-media'
+    and (public.can_upload() or public.can_submit())
+    and (storage.foldername(name))[1] = public.my_family_id()::text
+    and public.family_storage_ok()
+  );
+
+create or replace function public.pending_info()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('count',
+    case when public.is_admin()
+         then (select count(*) from public.media where family_id = public.my_family_id() and vis = 'pending')
+         else 0 end);
+$$;
+
+create table if not exists public.toto_reply_log (
+  id      bigserial primary key,
+  user_id uuid not null,
+  at      timestamptz not null default now()
+);
+
+create index if not exists toto_reply_log_user_at on public.toto_reply_log (user_id, at);
+
+alter table public.toto_reply_log enable row level security;
+
+revoke all on public.toto_reply_log from public;
+
+do $trl$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on public.toto_reply_log from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'revoke all on public.toto_reply_log from authenticated';
+  end if;
+end $trl$;
+
+create or replace function public.toto_reply_left()
+returns int
+language sql stable security definer set search_path = public as $$
+  select case when auth.uid() is null then 0 else greatest(0, 5 - (
+    select count(*) from public.toto_reply_log
+    where user_id = auth.uid()
+      and at >= (date_trunc('day', now() at time zone 'Asia/Seoul') at time zone 'Asia/Seoul')
+  ))::int end;
+$$;
 
 create or replace function public.toto_reply_take()
 returns int
@@ -50,52 +105,3 @@ create table if not exists public.media_views (
 alter table public.media_views enable row level security;
 
 revoke all on public.media_views from public;
-
-do $mvr$
-begin
-  if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'revoke all on public.media_views from anon';
-  end if;
-  if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'revoke all on public.media_views from authenticated';
-  end if;
-end $mvr$;
-
-create or replace function public.media_view(p_media uuid)
-returns void
-language plpgsql volatile security definer set search_path = public as $$
-begin
-  if auth.uid() is null or not public.can_view() then return; end if;
-  if not exists (select 1 from public.media m
-                  where m.id = p_media
-                    and m.family_id = public.my_family_id()
-                    and public.can_see_media_vis(m.vis, m.uploaded_by)) then
-    return;
-  end if;
-  insert into public.media_views as v (media_id, user_id) values (p_media, auth.uid())
-  on conflict (media_id, user_id) do update
-    set n = v.n + case when v.last_at < now() - interval '10 minutes' then 1 else 0 end,
-        last_at = now();
-end;
-$$;
-
-create or replace function public.media_view_stats(p_media uuid)
-returns jsonb
-language sql stable security definer set search_path = public as $$
-  select case when not public.is_admin()
-              or not exists (select 1 from public.media m where m.id = p_media and m.family_id = public.my_family_id())
-         then null
-         else jsonb_build_object(
-           'total', coalesce((select sum(v.n) from public.media_views v where v.media_id = p_media), 0),
-           'people', coalesce((
-             select jsonb_agg(jsonb_build_object('name', coalesce(p.display_name, '이름없음'), 'n', v.n, 'last_at', v.last_at)
-                              order by v.n desc, v.last_at desc)
-               from public.media_views v
-               left join public.profiles p on p.id = v.user_id
-              where v.media_id = p_media), '[]'::jsonb))
-         end;
-$$;
-
-revoke execute on function public.media_view(uuid) from public;
-
-revoke execute on function public.media_view_stats(uuid) from public;

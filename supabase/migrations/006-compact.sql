@@ -398,6 +398,18 @@ begin
   end if;
 end $bucket$;
 alter table public.families add column if not exists invite_expires_at timestamptz;
+do $sok$ begin
+  if not exists (select 1 from information_schema.columns
+                  where table_schema = 'public' and table_name = 'families' and column_name = 'storage_ok') then
+    alter table public.families add column storage_ok boolean not null default true;   -- 지금 있는 가족은 그대로
+    alter table public.families alter column storage_ok set default false;
+  end if;
+end $sok$;
+create or replace function public.family_storage_ok()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select storage_ok from public.families where id = public.my_family_id()), false);
+$$;
 create or replace function public.invite_code_exists(p_code text)
 returns boolean
 language sql
@@ -420,7 +432,7 @@ set search_path = public
 as $$
 declare
   code   text := upper(trim(coalesce(new.raw_user_meta_data ->> 'invite_code', '')));
-  nick   text := coalesce(nullif(new.raw_user_meta_data ->> 'display_name', ''), split_part(new.email, '@', 1));
+  nick   text := left(coalesce(nullif(trim(regexp_replace(new.raw_user_meta_data ->> 'display_name', '[[:cntrl:]]+', ' ', 'g')), ''), split_part(new.email, '@', 1)), 30);
   fid    uuid;
   is_new boolean := false;
 begin
@@ -433,8 +445,8 @@ begin
         using errcode = 'check_violation';
     end if;
   else
-    insert into public.families (name, invite_code, baby, created_by)
-    values (nick || '네', public.gen_invite_code(), '{}'::jsonb, new.id)
+    insert into public.families (name, invite_code, baby, created_by, storage_ok)
+    values (nick || '네', public.gen_invite_code(), '{}'::jsonb, new.id, not exists (select 1 from public.families))
     returning id into fid;
     is_new := true;
   end if;
@@ -458,6 +470,12 @@ as $$
 begin
   if auth.uid() is null then
     return new;
+  end if;
+  if not old.storage_ok and length(new.baby::text) > 100000 then
+    raise exception '이 수첩에는 더 적을 수 없어요.' using errcode = 'insufficient_privilege';
+  end if;
+  if new.storage_ok is distinct from old.storage_ok then
+    raise exception '저장공간은 운영자만 켤 수 있습니다.' using errcode = 'insufficient_privilege';
   end if;
   if (new.baby -> 'desk') is distinct from (old.baby -> 'desk')
      or new.invite_code is distinct from old.invite_code
@@ -585,6 +603,7 @@ create policy family_media_insert on storage.objects
     bucket_id = 'family-media'
     and (public.can_upload() or public.can_submit())
     and (storage.foldername(name))[1] = public.my_family_id()::text
+    and public.family_storage_ok()
   );
 create or replace function public.pending_info()
 returns jsonb
@@ -922,6 +941,9 @@ language plpgsql volatile security definer set search_path = public as $$
 declare v_fam uuid := public.my_family_id();
 begin
   if auth.uid() is null or v_fam is null or not public.can_view() then return false; end if;
+  if coalesce(p_endpoint, '') !~ '^https://([a-z0-9-]+\.)*(push\.apple\.com|fcm\.googleapis\.com|android\.googleapis\.com|jmt17\.google\.com|push\.services\.mozilla\.com|notify\.windows\.com)/' then
+    raise exception '이 브라우저의 알림 주소는 쓸 수 없어요.' using errcode = 'check_violation';
+  end if;
   insert into public.push_subs as s (endpoint, user_id, family_id, p256dh, auth, prefs)
   values (p_endpoint, auth.uid(), v_fam, p_p256dh, p_auth, coalesce(p_prefs, '{}'::jsonb))
   on conflict (endpoint) do update
@@ -983,6 +1005,11 @@ begin
       from public.profiles p
      where p.id = v_uid and p_ref = v_uid and not coalesce(p.approved, false) and not coalesce(p.disabled, false);
     if v_uid is null or v_fam is null then return jsonb_build_object('skip', 'auth'); end if;
+    if (select count(*) from public.push_log l join public.family_members m on m.user_id = l.user_id and m.family_id = v_fam
+         where l.kind = 'signup' and l.at > now() - interval '1 hour') >= 5 then
+      return jsonb_build_object('skip', 'busy');
+    end if;
+    v_name := left(regexp_replace(v_name, '[[:cntrl:]]+', ' ', 'g'), 20);
     insert into public.push_log (kind, ref, user_id) values ('signup', md5('signup:' || v_uid::text || ':' || v_fam::text)::uuid, v_uid) on conflict do nothing;
     if not found then return jsonb_build_object('skip', 'dup'); end if;
     select coalesce(jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]'::jsonb)
@@ -1528,3 +1555,19 @@ revoke all on function public.records_image_path_guard() from public;
 drop trigger if exists records_image_path_guard_trg on public.records;
 create trigger records_image_path_guard_trg before insert or update on public.records
   for each row execute function public.records_image_path_guard();
+create or replace function public.records_size_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null or public.family_storage_ok() then return new; end if;
+  if pg_column_size(new.data) > 20000 or length(new.data::text) > 20000 then
+    raise exception '이 수첩은 아직 사진을 담을 수 없어요.' using errcode = 'insufficient_privilege';
+  end if;
+  if tg_op = 'INSERT' and (select count(*) from public.records where family_id = public.my_family_id()) >= 3000 then
+    raise exception '이 수첩에는 더 적을 수 없어요.' using errcode = 'insufficient_privilege';
+  end if;
+  return new;
+end $$;
+revoke all on function public.records_size_guard() from public;
+drop trigger if exists records_size_guard_trg on public.records;
+create trigger records_size_guard_trg before insert or update on public.records
+  for each row execute function public.records_size_guard();

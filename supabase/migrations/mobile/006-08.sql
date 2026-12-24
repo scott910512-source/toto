@@ -1,7 +1,67 @@
--- 또또 006 앨범 · 8/19 조각
+-- 또또 006 앨범 · 8/20 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
+
+create or replace function public.reset_invite_code(p_days int default 7)
+returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  c text;
+  d int := least(greatest(coalesce(p_days, 7), 1), 30);
+begin
+  if not public.is_admin() then
+    raise exception '관리자만 초대코드를 바꿀 수 있습니다.' using errcode = 'insufficient_privilege';
+  end if;
+  c := public.gen_invite_code();
+  update public.families
+     set invite_code = c,
+         invite_expires_at = now() + make_interval(days => d)
+   where id = public.my_family_id();
+  return c;
+end; $$;
+
+create or replace function public.revoke_invite()
+returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then
+    raise exception '관리자만 초대를 취소할 수 있습니다.' using errcode = 'insufficient_privilege';
+  end if;
+  update public.families
+     set invite_code = null, invite_expires_at = null
+   where id = public.my_family_id();
+  return found;
+end; $$;
+
+create or replace function public.invite_info()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when public.is_admin()
+         then (select jsonb_build_object('code', invite_code, 'expires_at', invite_expires_at)
+                 from public.families where id = public.my_family_id())
+         else null end;
+$$;
+
+drop policy if exists families_select on public.families;
+
+create policy families_select on public.families
+  for select using (id = public.my_family_id() and public.can_view());
+
+create or replace function public.can_submit()
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select approved and not coalesce(disabled, false) and role in ('family','gallery_only')
+                     from public.profiles where id = auth.uid()), false);
+$$;
+
+drop policy if exists media_insert on public.media;
+
+create policy media_insert on public.media
+  for insert with check (
+    family_id = public.my_family_id() and uploaded_by = auth.uid()
+    and (public.can_upload() or (public.can_submit() and vis = 'pending'))
+  );
 
 drop policy if exists media_delete_pending on public.media;
 
@@ -43,57 +103,3 @@ end;
 $$;
 
 drop trigger if exists media_pending_guard_trg on public.media;
-
-create trigger media_pending_guard_trg
-  before insert or update on public.media
-  for each row execute function public.media_pending_guard();
-
-drop policy if exists family_media_insert on storage.objects;
-
-create policy family_media_insert on storage.objects
-  for insert with check (
-    bucket_id = 'family-media'
-    and (public.can_upload() or public.can_submit())
-    and (storage.foldername(name))[1] = public.my_family_id()::text
-  );
-
-create or replace function public.pending_info()
-returns jsonb
-language sql stable security definer set search_path = public as $$
-  select jsonb_build_object('count',
-    case when public.is_admin()
-         then (select count(*) from public.media where family_id = public.my_family_id() and vis = 'pending')
-         else 0 end);
-$$;
-
-create table if not exists public.toto_reply_log (
-  id      bigserial primary key,
-  user_id uuid not null,
-  at      timestamptz not null default now()
-);
-
-create index if not exists toto_reply_log_user_at on public.toto_reply_log (user_id, at);
-
-alter table public.toto_reply_log enable row level security;
-
-revoke all on public.toto_reply_log from public;
-
-do $trl$
-begin
-  if exists (select 1 from pg_roles where rolname = 'anon') then
-    execute 'revoke all on public.toto_reply_log from anon';
-  end if;
-  if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'revoke all on public.toto_reply_log from authenticated';
-  end if;
-end $trl$;
-
-create or replace function public.toto_reply_left()
-returns int
-language sql stable security definer set search_path = public as $$
-  select case when auth.uid() is null then 0 else greatest(0, 5 - (
-    select count(*) from public.toto_reply_log
-    where user_id = auth.uid()
-      and at >= (date_trunc('day', now() at time zone 'Asia/Seoul') at time zone 'Asia/Seoul')
-  ))::int end;
-$$;

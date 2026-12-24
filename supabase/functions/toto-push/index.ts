@@ -114,6 +114,9 @@ export async function encryptPayload(t: Target, payload: Uint8Array, opts: Encry
   return concat(salt, rs, new Uint8Array([asPublic.length]), asPublic, sealed);
 }
 
+/** 진짜 알림 서버만 (DB 의 push_subscribe 와 같은 목록) */
+export const PUSH_HOST = /^https:\/\/([a-z0-9-]+\.)*(push\.apple\.com|fcm\.googleapis\.com|android\.googleapis\.com|jmt17\.google\.com|push\.services\.mozilla\.com|notify\.windows\.com)\//;
+
 /** 한 기기로 보내기 → 알림 서버의 상태 코드 */
 export async function sendOne(t: Target, msg: Message, vapid: { key: CryptoKey; publicKey: string; subject: string },
   fetchFn: FetchFn, nowSec: number): Promise<number> {
@@ -129,6 +132,8 @@ export async function sendOne(t: Target, msg: Message, vapid: { key: CryptoKey; 
       Urgency: "normal",
     },
     body: ab(body),
+    redirect: "manual",                    // 다른 주소로 넘기면 따라가지 않는다
+    signal: AbortSignal.timeout(8000),     // 답하지 않는 서버가 가족 알림까지 붙잡지 못하게
   });
   return r.status;
 }
@@ -214,7 +219,7 @@ export async function handle(req: Request, env: Env, fetchFn: FetchFn = fetch, n
   let sent = 0, failed = 0, gone = 0;
   const results = await Promise.all(targets.slice(0, 200).map(async (t) => {
     try {
-      if (!/^https:\/\//.test(String(t.endpoint))) return 0;
+      if (!PUSH_HOST.test(String(t.endpoint))) return 0;
       return await sendOne(t, msg, { key: vapidKey, publicKey: pub, subject }, fetchFn, nowSec);
     } catch { return 0; }
   }));
