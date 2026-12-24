@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.18"></script>
+  <script src="vendor/toto-core.js?v=9.19"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.18"></script>
+  <script src="vendor/toto-sql.js?v=9.19"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.18" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.19" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -526,7 +526,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.18";
+  const APP_VERSION = "v9.19";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -4427,6 +4427,17 @@
       return DD.findDup({ takenAt, ...size }, data.map((x) => ({ id: x.id, takenAt: x.captured_at, width: x.width, height: x.height })));
     } catch (e) { return null; }
   };
+  /* 올리기 직전 마지막 확인 — 크기(바이트)까지 똑같은 파일이 이미 있나 (v9.19).
+     예전 사진은 찍은 시각이 '분' 까지만 저장돼 위 검사로 못 찾았고, 영상·촬영정보 없는 사진은 검사를 안 했다.
+     몇 MB 짜리가 1바이트까지 같으면 같은 파일이다. 아주 작은 파일은 우연히 같을 수 있어 보지 않는다. */
+  const SAME_MIN_BYTES = 50000;
+  const sameFileUploaded = async (kind, bytes) => {
+    if (!(bytes >= SAME_MIN_BYTES)) return false;
+    try {
+      const { data, error } = await sb.from("media").select("id").eq("type", kind).eq("bytes", bytes).limit(1);
+      return !error && Array.isArray(data) && data.length > 0;
+    } catch (e) { return false; }
+  };
   /* 사진 묶음을 살펴 [이미 올렸음 | 이번에 두 번 골랐음 | null] 을 돌려준다 */
   const checkDups = async (shots) => {
     const out = new Array(shots.length).fill(null);
@@ -4904,10 +4915,19 @@
       if (list.length) intake(list);
     };
 
+    const sentNow = useRef(new Set());     // 이번 묶음에서 올린 파일 (같은 것을 두 번 골랐을 때)
+    const isSame = async (it, bytes) => {
+      if (it.force || it.status === "fail") return false;     // '그래도 올리기' · 실패한 것 다시 올리기는 막지 않는다
+      const k = `${it.kind}:${bytes}`;
+      if (bytes >= SAME_MIN_BYTES && sentNow.current.has(k)) return true;
+      sentNow.current.add(k);
+      return sameFileUploaded(it.kind, bytes);
+    };
     const uploadOne = async (it) => {
       const onStep = (pct) => patch(it.id, { pct });
       let up;
       if (it.kind === "video") {
+        if (await isSame(it, it.file.size)) return "same";
         up = await uploadVideoFile(it.file, it.frame, onStep, desk);
       } else {
         let payload = it.file;
@@ -4915,10 +4935,12 @@
           const clean = await makeVariant(it.file, 4096, 0.94);
           payload = new File([clean.blob], "family-photo.jpg", { type: "image/jpeg" });
         }
+        if (await isSame(it, payload.size)) return "same";
         up = await uploadPhotoFile(payload, onStep, desk);
       }
       const { __onDesk, __fellBack, ...cols } = up;
-      const when = fromLocalInput(it.takenAt);
+      // 칸에는 분까지만 보인다 → 고치지 않았으면 원래 시각(초까지)을 저장해야 다음에 같은 사진을 알아본다
+      const when = it.shot && it.takenAt === toLocalInput(it.shot.takenAt) ? it.shot.takenAt : fromLocalInput(it.takenAt);
       const row = {
         uploadedBy: user.uid,
         uploaderName: (profile && profile.name) || (user.email || "").split("@")[0],
@@ -4936,8 +4958,9 @@
     };
 
     const upload = async () => {
+      sentNow.current = new Set();
       const todo = items.filter((it) => !it.err && it.status !== "done" && !(it.dup && !it.force));
-      const skipped = items.filter((it) => !it.err && it.status !== "done" && it.dup && !it.force).length;
+      let skipped = items.filter((it) => !it.err && it.status !== "done" && it.dup && !it.force).length;
       if (!todo.length) {
         if (skipped) { toast(`이미 올린 사진이라 ${skipped}장 모두 건너뛰었어요.`, "info"); onClose(); return; }
         toast(items.length ? "올릴 수 있는 파일이 없어요." : "사진이나 영상을 골라 주세요.", "error"); return;
@@ -4950,6 +4973,7 @@
         patch(it.id, { status: "up", pct: 5, failMsg: null });
         try {
           const fb = await uploadOne(it);
+          if (fb === "same") { patch(it.id, { status: "ready", dup: "uploaded", force: false }); skipped++; return; }
           if (fb) fellBack = fb;
           patch(it.id, { status: "done", pct: 100 }); ok++; doneIds.push(it.id);
         } catch (e) {
@@ -4960,7 +4984,8 @@
       // 📣 가족에게 알림 — 이번에 올라간 것 중 첫 장으로 한 번만 (받을 사람·문구는 DB 가 정한다)
       if (doneIds.length) notifyPush("media", doneIds[0], doneIds.length);
       if (fellBack) toast(`데스크탑에 못 올려 Supabase 에 원본을 저장했어요 (${fellBack})`, "error");
-      if (!fail) { toast(`${ok}개 올렸어요!` + (asViewer ? " 관리자가 승인하면 가족에게 보여요." : "") + (skipped ? ` (같은 사진 ${skipped}장은 건너뜀)` : ""), "success"); onClose(); }
+      if (!fail && !ok) { toast(`이미 올린 사진이라 ${skipped}장 모두 건너뛰었어요.`, "info"); onClose(); }
+      else if (!fail) { toast(`${ok}개 올렸어요!` + (asViewer ? " 관리자가 승인하면 가족에게 보여요." : "") + (skipped ? ` (같은 사진 ${skipped}장은 건너뜀)` : ""), "success"); onClose(); }
       else toast(`${ok}개 저장 · ${fail}개 실패 — 실패한 것만 다시 올릴 수 있어요`, "error", { ms: 6000 });
     };
 
@@ -10140,7 +10165,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.18"></script>
+  <script src="vendor/app-compiled.js?v=9.19"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
