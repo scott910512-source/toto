@@ -371,6 +371,28 @@ expect "차단된 친척은 댓글을 못 단다"                 "$(cmt "$A_BLO
 expect "빈 댓글은 안 된다"                            "$(cmt "$A_GRAND" "$PUB" "   ")" ERR:23514
 expect "501자는 안 된다"                              "$(cmt "$A_GRAND" "$PUB" "$(printf '가%.0s' $(seq 1 501))")" ERR:23514
 GC=$(run -At -d "$DB" -c "select id from public.media_comments where user_id = '$A_GRAND' limit 1")
+# ↩️ 답글 (v9.21)
+rep() { askq "$1" "insert into public.media_comments (media_id, body, reply_to) values ('$2', '$3', '$4') returning 'ok'" authenticated commit; }
+sees() { askq "$1" "select count(*) from public.media_comments where body = '$2'"; }
+expect "아빠가 할머니 댓글에 답글"                     "$(rep "$A_ADMIN" "$PUB" "답글하나" "$GC")" ok
+expect "답글은 할머니·엄마·아빠만 본다 (다른 친척 X)"  "$(sees "$A_GRAND" 답글하나)|$(sees "$A_PARENT" 답글하나)|$(sees "$A_ADMIN" 답글하나)|$(sees "$A_FAMILY" 답글하나)|$(sees "$B_ADMIN" 답글하나)" "1|1|1|0|0"
+one "update public.media set uploaded_by = '$A_FAMILY' where id = '$PUB'" >/dev/null
+expect "사진을 올린 친척도 답글은 못 본다"             "$(sees "$A_FAMILY" 답글하나)" 0
+one "update public.media set uploaded_by = '$UPB' where id = '$PUB'" >/dev/null
+RC=$(one "select id from public.media_comments where body = '답글하나'")
+expect "할머니가 답글에 또 답글 → 아빠는 보고 친척은 못 본다" "$(rep "$A_GRAND" "$PUB" "답글둘" "$RC")|$(sees "$A_ADMIN" 답글둘)|$(sees "$A_FAMILY" 답글둘)" "ok|1|0"
+expect "안 보이는 댓글에는 답글을 못 단다"             "$(rep "$A_FAMILY" "$PUB" "몰래" "$GC")" ERR:42501
+expect "다른 사진의 댓글에는 답글을 못 단다"           "$(rep "$A_ADMIN" "$PAR" "엉뚱" "$GC")" ERR:42501
+expect "답글을 일반 댓글로 바꿔 공개할 수 없다"        "$(askq "$A_ADMIN" "with u as (update public.media_comments set reply_to = null where id = '$RC' returning reply_to) select count(*) from u where reply_to = '$GC'")" 1
+one "delete from public.media_comments where id = '$RC'" >/dev/null
+expect "댓글을 지우면 그 답글도 지워진다"              "$(one "select count(*) from public.media_comments where body = '답글둘'")" 0
+# ❤️ 누른 사람 이름은 관리자만
+LK=$(one "select coalesce(liked_by::text, '') from public.media where id = '$PUB'")
+one "update public.media set liked_by = array['$A_GRAND'::uuid] where id = '$PUB'" >/dev/null
+lnames() { askq "$1" "select coalesce(public.media_like_names('$PUB')::text, 'null')" "${2:-authenticated}"; }
+expect "좋아요 누른 사람 — 관리자만 이름을 본다"       "$(lnames "$A_ADMIN")|$(lnames "$A_PARENT")|$(lnames "$A_FAMILY")|$(lnames "$B_ADMIN")" "[\"$(one "select display_name from public.profiles where id = '$A_GRAND'")\"]|null|null|null"
+expect "로그인 전(anon)은 부를 수 없다"                "$(lnames "" anon)" ERR:42501
+one "update public.media set liked_by = nullif('$LK', '')::uuid[] where id = '$PUB'" >/dev/null
 expect "남의 댓글은 못 고친다"                        "$(askq "$A_FAMILY" "with u as (update public.media_comments set body = '바꿈' where id = '$GC' returning 1) select count(*) from u")" 0
 expect "내 댓글은 고친다 (이름은 그대로)"             "$(askq "$A_GRAND" "with u as (update public.media_comments set body = '정말 예쁘다', author_name = '사칭' returning author_name) select count(*) from u where author_name <> '사칭'")" 1
 expect "남의 댓글은 못 지운다"                        "$(askq "$A_FAMILY" "with d as (delete from public.media_comments where id = '$GC' returning 1) select count(*) from d")" 0
@@ -423,6 +445,7 @@ newm() { # newm <id> <올린 사람> <vis> <type>
   run -At -d "$DB" -c "insert into public.media (id, storage_path, type, vis, uploaded_by, family_id) values ('$1', '$FA/2026/12/$1_o.jpg', '${4:-image}', '$3', '$2', '$FA')" >/dev/null
 }
 claim() { askq "$1" "with c as (select public.push_claim('$2', '$3', ${4:-1}) j) select coalesce(j ->> 'skip', jsonb_array_length(j -> 'targets')::text) from c" authenticated commit; }
+claimt() { askq "$1" "select string_agg(t ->> 'endpoint', ',' order by t ->> 'endpoint') from jsonb_array_elements(public.push_claim('$2', '$3', 1) -> 'targets') t" authenticated commit; }
 claimj() { askq "$1" "select public.push_claim('$2', '$3', ${4:-1}) ->> '$5'" authenticated commit; }
 M1=c1000000-0000-0000-0000-000000000001; M2=c1000000-0000-0000-0000-000000000002
 M3=c1000000-0000-0000-0000-000000000003; M4=c1000000-0000-0000-0000-000000000004
@@ -450,6 +473,10 @@ expect "할머니 댓글(아빠 사진) → 아빠만 (엄마·친척은 안 올
 CM4=$(run -At -d "$DB" -c "insert into public.media_comments (media_id, family_id, user_id, author_name, body) values ('$M5', '$FA', '$A_ADMIN', '아빠', '고마워요') returning id")
 expect "아빠가 자기 사진에 댓글 → 아무에게도 안 간다"  "$(claim "$A_ADMIN" comment "$CM4")" 0
 expect "남의 댓글로는 못 알린다"                       "$(claim "$A_PARENT" comment "$CM3")" not_found
+M6=c1000000-0000-0000-0000-000000000006; newm $M6 "$A_FAMILY" public
+crow() { one "insert into public.media_comments (media_id, family_id, user_id, author_name, body, reply_to) values ('$1', '$FA', '$2', '가족', '$3', $4) returning id"; }
+CM6=$(crow $M6 "$A_GRAND" "귀엽다" null); CR6=$(crow $M6 "$A_ADMIN" "고마워요" "'$CM6'")
+expect "답글 → 댓글 쓴 할머니만 (사진 올린 친척에게 안 샌다)" "$(claimt "$A_ADMIN" comment "$CR6")" "$EP/grand"
 run -At -d "$DB" -c "update public.push_subs set prefs = jsonb_build_object('comment', false) where endpoint = '$EP/family'" >/dev/null
 likem() { run -At -d "$DB" -c "update public.media set liked_by = array_append(coalesce(liked_by, '{}'), '$2'::uuid) where id = '$1'" >/dev/null; }
 expect "좋아요 안 누르고는 못 알린다"                  "$(claim "$A_GRAND" like $M1)" not_found

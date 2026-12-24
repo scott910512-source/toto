@@ -1,4 +1,4 @@
--- 또또 006 앨범 · 10/20 조각
+-- 또또 006 앨범 · 10/21 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
@@ -77,30 +77,8 @@ create table if not exists public.media_comments (
 
 create index if not exists media_comments_media_idx on public.media_comments (media_id, created_at);
 
+alter table public.media_comments add column if not exists reply_to uuid references public.media_comments (id) on delete cascade;
+
+create index if not exists media_comments_reply_idx on public.media_comments (reply_to) where reply_to is not null;
+
 alter table public.media_comments enable row level security;
-
-create or replace function public.media_comment_guard()
-returns trigger
-language plpgsql security definer set search_path = public as $$
-begin
-  if auth.uid() is null then return new; end if;    -- 대시보드·복원
-  if tg_op = 'INSERT' then
-    new.user_id     := auth.uid();
-    new.family_id   := public.my_family_id();
-    new.author_name := coalesce((select display_name from public.profiles where id = auth.uid()), '가족');
-    new.created_at  := now();
-    new.updated_at  := null;
-  else
-    new.id := old.id; new.media_id := old.media_id; new.family_id := old.family_id;
-    new.user_id := old.user_id; new.author_name := old.author_name; new.created_at := old.created_at;
-    new.updated_at := now();
-  end if;
-  new.body := btrim(new.body);
-  return new;
-end;
-$$;
-
-drop trigger if exists media_comment_guard on public.media_comments;
-
-create trigger media_comment_guard before insert or update on public.media_comments
-  for each row execute function public.media_comment_guard();

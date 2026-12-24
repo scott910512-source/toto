@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.20"></script>
+  <script src="vendor/toto-core.js?v=9.21"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.20"></script>
+  <script src="vendor/toto-sql.js?v=9.21"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.20" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.21" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -526,7 +526,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.20";
+  const APP_VERSION = "v9.21";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -6448,6 +6448,21 @@
   );
 
   /* 댓글 — 접힌 채로 시작 (v9.2). 펼쳐서 읽어야 '읽음'(카드의 N 꺼짐) */
+  /* ↩️ 답글을 원래 댓글 바로 아래에 모은다. 답글의 답글도 한 단계로만 들여쓴다.
+     원래 댓글이 내게 안 보이면(친척) 그냥 한 줄로 둔다. list 는 시각 순 */
+  const commentThreads = (list) => {
+    const by = new Map(list.map((c) => [c.id, c]));
+    const rootOf = (c) => { let x = c; for (let i = 0; i < 50 && x.reply_to && by.has(x.reply_to); i++) x = by.get(x.reply_to); return x.id; };
+    const rows = [];
+    for (const top of list) {
+      if (rootOf(top) !== top.id) continue;
+      rows.push({ c: top, reply: !!top.reply_to, toName: "" });
+      for (const c of list) if (c.id !== top.id && rootOf(c) === top.id)
+        rows.push({ c, reply: true, toName: c.reply_to !== top.id ? by.get(c.reply_to).author_name || "가족" : "" });
+    }
+    const under = (id) => list.filter((c) => { let x = c; for (let i = 0; i < 50 && x && x.reply_to; i++) { if (x.reply_to === id) return true; x = by.get(x.reply_to); } return false; }).length;
+    return { rows, under };
+  };
   const PhotoComments = ({ mediaId, open, setOpen, count = 0 }) => {
     const { user, isAdmin } = useAuth();
     const parent = useIsParent();
@@ -6456,11 +6471,12 @@
     const [list, setList] = useState(null);
     const [off, setOff] = useState(false);
     const [text, setText] = useState("");
+    const [replyTo, setReplyTo] = useState(null);   // ↩️ 답글을 쓸 댓글
     const [busy, setBusy] = useState(false);
     const [now] = useState(() => new Date());
     const load = async (id) => {
       const { data, error } = await sb.from("media_comments")
-        .select("id,user_id,author_name,body,created_at,updated_at")
+        .select("*")
         .eq("media_id", id).order("created_at", { ascending: true, nullsFirst: false }).limit(200);
       if (error) {
         if (/PGRST205|42P01|does not exist|could not find the table/i.test(`${error.code || ""} ${error.message || ""}`)) setOff(true);
@@ -6473,7 +6489,7 @@
       if (open && list) markCommentsSeen(user && user.uid, mediaId);   // 이 사진 댓글을 봤다 → 카드의 N 이 꺼진다
     }, [open, list, mediaId]);
     useEffect(() => {
-      setList(null); setOff(false); setText("");
+      setList(null); setOff(false); setText(""); setReplyTo(null);
       if (mediaId && sb) load(mediaId).catch(() => setList([]));
     }, [mediaId]);
     // 작은 폰에서 댓글 칸이 화면 아래나 자판에 가려지지 않게 (글자가 16px 보다 작으면 아이폰이 화면을 확대한다)
@@ -6487,24 +6503,28 @@
       if (body.length > 500) { toast("댓글은 500자까지 쓸 수 있어요.", "error"); return; }
       setBusy(true);
       try {
-        const { data: made, error } = await sb.from("media_comments").insert({ media_id: mediaId, body }).select("id").single();
+        const { data: made, error } = await sb.from("media_comments").insert({ media_id: mediaId, body, ...(replyTo ? { reply_to: replyTo.id } : {}) }).select("id").single();
         if (error) throw error;
         if (made && made.id) notifyPush("comment", made.id);
-        setText("");
+        setText(""); setReplyTo(null);
         await load(mediaId);
         cStatsLoad(true);
       } catch (e) { toast(errMsg(e), "error"); } finally { setBusy(false); }
     };
     const remove = async (c) => {
-      if (!(await confirm("이 댓글을 지울까요?"))) return;
+      const kids = threads.under(c.id);
+      if (!(await confirm(kids ? `이 댓글을 지울까요? 달린 답글 ${kids}개도 함께 지워져요.` : "이 댓글을 지울까요?"))) return;
       try {
         const { error } = await sb.from("media_comments").delete().eq("id", c.id);
         if (error) throw error;
+        setReplyTo(null);
         await load(mediaId);
         cStatsLoad(true);
       } catch (e) { toast(errMsg(e), "error"); }
     };
     const n = list ? list.length : count;
+    const threads = commentThreads(list || []);
+    const startReply = (c) => { setReplyTo(c); const el = boxRef.current; if (el) el.focus(); };
     return (
       <>
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls="detail-comments"
@@ -6519,25 +6539,34 @@
           <p className="text-[12px] text-slate-400">첫 댓글을 남겨 보세요 💛</p>
         ) : (
           <ul className="space-y-1.5">
-            {list.map((c) => (
-              <li key={c.id} className="comment-item text-sm bg-slate-50 dark:bg-slate-700/40 rounded-lg px-3 py-2">
+            {threads.rows.map(({ c, reply, toName }) => (
+              <li key={c.id} className={`comment-item${reply ? " comment-reply ml-5 border-l-2 border-teal-300 dark:border-teal-600" : ""} text-sm bg-slate-50 dark:bg-slate-700/40 rounded-lg px-3 py-2`}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12px] font-medium text-slate-600 dark:text-slate-300">{c.author_name || "가족"} · <span className="font-normal text-slate-400">{timeAgo(c.created_at, now)}</span></span>
+                  <span className="text-[12px] font-medium text-slate-600 dark:text-slate-300">{reply ? "↳ " : ""}{c.author_name || "가족"}{toName ? ` → ${toName}` : ""} · <span className="font-normal text-slate-400">{timeAgo(c.created_at, now)}</span></span>
                   {(c.user_id === user.uid || isAdmin) && (
                     <button type="button" onClick={() => remove(c)} aria-label={`${c.author_name || "가족"}의 댓글 지우기`} className="text-[12px] text-slate-400 min-h-[32px] px-1">지우기</button>
                   )}
                 </div>
                 <p className="text-slate-700 dark:text-slate-200 whitespace-pre-wrap break-words">{c.body}</p>
+                {c.user_id !== user.uid && (
+                  <button type="button" onClick={() => startReply(c)} aria-label={`${c.author_name || "가족"}님에게 답글 쓰기`} className="comment-reply-btn text-[12px] font-medium text-teal-600 dark:text-teal-400 min-h-[44px] min-w-[44px] -ml-1 px-1 -mb-2 text-left">답글</button>
+                )}
               </li>
             ))}
           </ul>
         )}
-        {!parent && <p className="cmt-who text-[12px] text-slate-400">내 댓글은 엄마·아빠와 사진 올린 사람만 볼 수 있어요</p>}
+        {replyTo && (
+          <div className="reply-to flex items-center justify-between gap-2 rounded-lg bg-teal-50 dark:bg-teal-900/30 pl-3 text-[12px] text-teal-800 dark:text-teal-200">
+            <span className="min-w-0"><b>{replyTo.author_name || "가족"}</b>님에게 답글 · {parent ? "그분과 엄마·아빠만 봐요" : "나와 엄마·아빠, 그분만 봐요"}</span>
+            <button type="button" onClick={() => setReplyTo(null)} className="shrink-0 min-h-[44px] px-3">답글 취소</button>
+          </div>
+        )}
+        {!parent && !replyTo && <p className="cmt-who text-[12px] text-slate-400">내 댓글은 엄마·아빠와 사진 올린 사람만 볼 수 있어요</p>}
         <div className="flex gap-2">
           <input ref={boxRef} className={inputCls + " flex-1 min-w-0"} value={text} maxLength={500}
             onFocus={() => setTimeout(() => showBox("center"), 350)}
             onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
-            placeholder="댓글 달기…" aria-label="댓글 내용" />
+            placeholder={replyTo ? "답글 쓰기…" : "댓글 달기…"} aria-label="댓글 내용" />
           <Btn onClick={send} disabled={busy || !text.trim()} className="text-sm py-2 px-4">{busy ? "…" : "등록"}</Btn>
         </div>
       </div>
@@ -6674,6 +6703,22 @@
       }, 1000);
       return () => { alive = false; clearTimeout(t); };
     }, [p && p.id, isAdmin]);
+    /* ❤️ 누가 좋아요를 눌렀나 — 관리자만 (이름은 DB 함수 media_like_names 가 관리자에게만 준다) */
+    const [likers, setLikers] = useState([]);
+    const likeKey = p ? (p.likedBy || []).join(",") : "";
+    useEffect(() => {
+      setLikers([]);
+      if (!isAdmin || !likeKey || !p || !sb) return;
+      let alive = true;
+      // 방금 누른 좋아요가 저장된 뒤에 읽는다
+      const t = setTimeout(async () => {
+        try {
+          const { data, error } = await sb.rpc("media_like_names", { p_media: p.id });
+          if (alive && !error && Array.isArray(data)) setLikers(data);
+        } catch (e) { /* 없으면 숫자만 */ }
+      }, 600);
+      return () => { alive = false; clearTimeout(t); };
+    }, [p && p.id, likeKey, isAdmin]);
     // 훅은 모두 이른 return 위에 (사진이 지워져 p 가 사라져도 훅 순서가 같게)
     const baby = useBaby();
     const desk = useDesk();
@@ -6979,6 +7024,9 @@
               </button>
             )}
           </div>
+          {isAdmin && likers.length > 0 && (
+            <p className="photo-likers text-[12px] text-slate-500 dark:text-slate-300 px-1">❤️ {likers.slice(0, 10).join(" · ")}{likers.length > 10 ? ` 외 ${likers.length - 10}명` : ""}</p>
+          )}
           {panel === "views" && isAdmin && views && (
             <p className="photo-views text-[12px] text-slate-500 dark:text-slate-300 px-1">
               👀 조회 {views.total || 0}회{(views.people || []).length ? " · " + views.people.slice(0, 6).map((v) => `${v.name} ${v.n}`).join(" · ") : ""}
@@ -8303,7 +8351,7 @@
       <Card className="push-card p-4 space-y-3">
         <div>
           <h3 className="text-base font-bold text-slate-800 dark:text-white">🔔 새 소식 알림</h3>
-          <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">새 사진·편지, 또또 답장이 오면 이 기기로 알려 드려요. 댓글·좋아요는 내가 올린 사진만 와요(관리자는 모두). 기기마다 따로 켜요.</p>
+          <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">새 사진·편지, 또또 답장이 오면 이 기기로 알려 드려요. 댓글·좋아요는 내가 올린 사진만 와요(관리자는 모두). 내 댓글에 답글이 달려도 와요. 기기마다 따로 켜요.</p>
         </div>
         {st.loading ? <Spinner /> : !st.supported ? (
           <p className="text-sm text-slate-500">{st.noSw ? "앱을 홈 화면에 설치한 뒤, 홈 화면의 또또 아이콘으로 열어서 켜 주세요." : "이 브라우저는 알림을 지원하지 않아요. 아이폰은 iOS 16.4 이상에서 홈 화면에 추가한 앱으로 열어 주세요."}</p>
@@ -10212,7 +10260,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.20"></script>
+  <script src="vendor/app-compiled.js?v=9.21"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

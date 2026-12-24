@@ -952,6 +952,10 @@ create table if not exists public.media_comments (
   updated_at  timestamptz
 );
 create index if not exists media_comments_media_idx on public.media_comments (media_id, created_at);
+-- ↩️ v9.21 답글: 어느 댓글에 단 것인지. 원래 댓글을 지우면 답글도 함께 지운다
+--    (답글만 남으면 "누구에게 쓴 것인지" 가 사라져 다른 친척에게 보일 수 있다)
+alter table public.media_comments add column if not exists reply_to uuid references public.media_comments (id) on delete cascade;
+create index if not exists media_comments_reply_idx on public.media_comments (reply_to) where reply_to is not null;
 alter table public.media_comments enable row level security;
 
 create or replace function public.media_comment_guard()
@@ -965,10 +969,18 @@ begin
     new.author_name := coalesce((select display_name from public.profiles where id = auth.uid()), '가족');
     new.created_at  := now();
     new.updated_at  := null;
+    -- 답글은 같은 사진의, 내가 볼 수 있는 댓글에만
+    if new.reply_to is not null and not exists (
+         select 1 from public.media_comments c
+          where c.id = new.reply_to and c.media_id = new.media_id and c.family_id = new.family_id
+            and public.can_see_comment(c.media_id, c.user_id, c.family_id, c.reply_to)) then
+      raise exception '답글을 달 댓글을 찾을 수 없습니다.' using errcode = 'insufficient_privilege';
+    end if;
   else
     -- 내용 말고는 못 바꾼다
     new.id := old.id; new.media_id := old.media_id; new.family_id := old.family_id;
     new.user_id := old.user_id; new.author_name := old.author_name; new.created_at := old.created_at;
+    new.reply_to := old.reply_to;
     new.updated_at := now();
   end if;
   new.body := btrim(new.body);
@@ -992,22 +1004,28 @@ $$;
 
 -- 🙈 v9.18 친척끼리는 서로의 댓글을 볼 수 없다. 보이는 것:
 --    엄마·아빠(관리자·부모)는 전부 · 친척은 자기 댓글, 엄마·아빠 댓글, 자기가 올린 사진에 달린 댓글
-create or replace function public.can_see_comment(p_media uuid, p_author uuid, p_fam uuid)
+--    답글은 더 좁다: 쓴 사람 · 엄마·아빠 · 그 댓글을 쓴 사람만 (사진 올린 친척도 못 본다)
+create or replace function public.can_see_comment(p_media uuid, p_author uuid, p_fam uuid, p_reply_to uuid)
 returns boolean
 language sql stable security definer set search_path = public as $$
   select coalesce(
     p_author = auth.uid()
     or public.can_upload()
-    or exists (select 1 from public.family_members a
-                where a.user_id = p_author and a.family_id = p_fam and a.approved and not a.disabled and a.role in ('admin', 'parent'))
-    or exists (select 1 from public.media m where m.id = p_media and m.uploaded_by = auth.uid()), false);
+    or case when p_reply_to is not null then
+         exists (select 1 from public.media_comments c where c.id = p_reply_to and c.user_id = auth.uid())
+       else
+         exists (select 1 from public.family_members a
+                  where a.user_id = p_author and a.family_id = p_fam and a.approved and not a.disabled and a.role in ('admin', 'parent'))
+         or exists (select 1 from public.media m where m.id = p_media and m.uploaded_by = auth.uid())
+       end, false);
 $$;
 drop policy if exists media_comments_select on public.media_comments;
 drop policy if exists media_comments_insert on public.media_comments;
 drop policy if exists media_comments_update on public.media_comments;
 drop policy if exists media_comments_delete on public.media_comments;
 create policy media_comments_select on public.media_comments
-  for select using (public.can_see_media(media_id) and public.can_see_comment(media_id, user_id, family_id));
+  for select using (public.can_see_media(media_id) and public.can_see_comment(media_id, user_id, family_id, reply_to));
+drop function if exists public.can_see_comment(uuid, uuid, uuid);   -- 답글이 없던 때의 판
 create policy media_comments_insert on public.media_comments
   for insert with check (public.can_see_media(media_id));
 create policy media_comments_update on public.media_comments
@@ -1018,16 +1036,31 @@ create policy media_comments_delete on public.media_comments
     public.can_see_media(media_id)
     and (user_id = auth.uid() or public.is_admin()));
 
+-- ❤️ 좋아요 누른 사람 이름 — 관리자만 (화면에는 다른 가족에게 숫자만 보인다)
+create or replace function public.media_like_names(p_media uuid)
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when not public.is_admin() or not public.can_see_media(p_media) then null
+         else coalesce((
+           select jsonb_agg(coalesce(nullif(p.display_name, ''), '이름없음') order by l.ord)
+             from public.media m
+             cross join lateral unnest(coalesce(m.liked_by, '{}')) with ordinality l(uid, ord)
+             left join public.profiles p on p.id = l.uid
+            where m.id = p_media), '[]'::jsonb) end;
+$$;
 revoke all on public.media_comments from public;
+revoke execute on function public.media_like_names(uuid) from public;
 revoke execute on function public.can_see_media(uuid) from public;
 do $mcg$
 begin
   if exists (select 1 from pg_roles where rolname = 'anon') then
     execute 'revoke all on public.media_comments from anon';
+    execute 'revoke execute on function public.media_like_names(uuid) from anon';
   end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
     execute 'grant select, insert, update, delete on public.media_comments to authenticated';
     execute 'grant execute on function public.can_see_media(uuid) to authenticated';
+    execute 'grant execute on function public.media_like_names(uuid) to authenticated';
   end if;
 end $mcg$;
 
@@ -1264,6 +1297,8 @@ declare
   v_targets jsonb;
   v_key uuid := p_ref;           -- push_log 열쇠 (좋아요·답장은 따로 만든다)
   v_only uuid;                   -- 이 사람에게만 (답장 = 편지 쓴 사람)
+  v_reply_to uuid;               -- 답글이면 원래 댓글을 쓴 사람
+  v_is_reply boolean := false;
   v_owner_only boolean := false; -- 관리자 + 올린 사람에게만 (댓글·좋아요)
 begin
   if not public.push_from_server() then
@@ -1318,12 +1353,14 @@ begin
     end if;
     v_url := '#/gallery/p-' || p_ref::text; v_tag := 'media';
   elsif p_kind = 'comment' then
-    select m.vis, m.uploaded_by, left(c.body, 80), m.id::text into v_vis, v_owner, v_body, v_url
+    select m.vis, m.uploaded_by, left(c.body, 80), m.id::text, c.reply_to is not null, o.user_id
+      into v_vis, v_owner, v_body, v_url, v_is_reply, v_reply_to
       from public.media_comments c join public.media m on m.id = c.media_id
+      left join public.media_comments o on o.id = c.reply_to
      where c.id = p_ref and c.family_id = v_fam and c.user_id = v_uid
        and c.created_at > now() - interval '30 minutes';
     if v_body is null then return jsonb_build_object('skip', 'not_found'); end if;
-    v_title := '💬 ' || v_name || '님의 댓글';
+    v_title := case when v_is_reply then '↩️ ' || v_name || '님의 답글' else '💬 ' || v_name || '님의 댓글' end;
     v_url := '#/gallery/p-' || v_url; v_tag := 'comment';     -- 누르면 그 사진이 열린다
     v_owner_only := true;
   elsif p_kind = 'like' then
@@ -1391,7 +1428,11 @@ begin
      and case
            when v_only is not null then s.user_id = v_only            -- 답장: 편지 쓴 사람만 (본인이어도)
            when v_owner_only then s.user_id <> v_uid                  -- 댓글·좋아요: 관리자와 사진 올린 사람
-             and (s.user_id = v_owner or exists (select 1 from public.family_members p where p.user_id = s.user_id and p.family_id = v_fam and p.role = 'admin'))
+             and (exists (select 1 from public.family_members p where p.user_id = s.user_id and p.family_id = v_fam and p.role = 'admin')
+                  or (v_is_reply and s.user_id = v_reply_to)          -- 답글: 원래 댓글 쓴 사람
+                  -- 사진 올린 사람. 답글은 그 사람이 부모일 때만 (친척이 올린 사진이어도 답글 내용은 못 본다)
+                  or (s.user_id = v_owner and (not v_is_reply or exists (
+                        select 1 from public.family_members p where p.user_id = s.user_id and p.family_id = v_fam and p.role = 'parent'))))
            else s.user_id <> v_uid end;
 
   return jsonb_build_object('title', v_title, 'body', v_body, 'url', v_url, 'tag', v_tag, 'targets', v_targets);

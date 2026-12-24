@@ -113,3 +113,51 @@ test("7) 친척에게는 누가 내 댓글을 보는지 알려 주고, 관리자
   await expect(d2.locator(".photo-comments")).toBeVisible();
   await expect(d2.locator(".cmt-who")).toHaveCount(0);
 });
+
+/* ↩️ 답글 · ❤️ 누른 사람 (v9.21) */
+const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+const row = (id: string, name: string, body: string, min: number, reply_to: string | null = null) =>
+  ({ id, media_id: "m0", family_id: "fam-1", user_id: OTHER, author_name: name, body, created_at: at(min), reply_to });
+
+test("8) 답글은 원래 댓글 바로 밑에 붙고, 어느 댓글인지 같이 보낸다", async ({ page }) => {
+  const d = await openPhoto(page, { role: "admin", mediaComments: [row("c1", "이모", "귀여워", 50), row("c2", "할머니", "예뻐라", 40)] });
+  const box = d.locator(".photo-comments");
+  await box.getByRole("button", { name: "이모님에게 답글 쓰기" }).click();
+  await expect(box.locator(".reply-to")).toContainText("이모님에게 답글 · 그분과 엄마·아빠만 봐요");
+  await box.getByLabel("댓글 내용").fill("고마워 이모");
+  await box.getByRole("button", { name: "등록" }).click();
+  await expect(box.locator(".comment-item")).toHaveCount(3);
+  await expect(box.locator(".comment-item").nth(1)).toContainText("고마워 이모");     // 할머니 댓글보다 위
+  await expect(box.locator(".comment-item").nth(1)).toHaveClass(/comment-reply/);
+  await expect(box.locator(".reply-to")).toHaveCount(0);
+  await box.getByLabel("댓글 내용").fill("그냥 댓글");
+  await box.getByRole("button", { name: "등록" }).click();
+  await expect(box.locator(".comment-item")).toHaveCount(4);
+  const ins = await page.evaluate(() => (window as any).__E2E.calls.filter((c: any) => c.op === "insert" && c.t === "media_comments").map((c: any) => c.row.reply_to ?? null));
+  expect(ins).toEqual(["c1", null]);
+});
+
+test("9) 답글 취소 · 답글의 답글 · 원래 댓글이 안 보이는 답글도 화면이 멀쩡하다", async ({ page }) => {
+  const d = await openPhoto(page, { role: "family", mediaComments: [row("c1", "아빠", "안녕", 50), row("c2", "이모", "네", 40, "c1"), row("c3", "아빠", "그래", 30, "c2"), row("c4", "엄마", "혼자", 20, "gone")] });
+  const items = d.locator(".comment-item");
+  await expect(items).toHaveCount(4);
+  await expect(items.nth(2)).toContainText("아빠 → 이모");
+  await expect(items.nth(3)).toContainText("혼자");
+  await d.getByRole("button", { name: "엄마님에게 답글 쓰기" }).click();
+  await d.getByRole("button", { name: "답글 취소" }).click();
+  await expect(d.locator(".cmt-who")).toBeVisible();
+});
+
+test("10) 답글이 달린 댓글을 지울 때는 답글도 지워진다고 알린다", async ({ page }) => {
+  const d = await openPhoto(page, { role: "admin", mediaComments: [row("c1", "이모", "귀여워", 50), row("c2", "아빠", "네", 40, "c1")] });
+  await d.getByRole("button", { name: "이모의 댓글 지우기" }).click();
+  await expect(page.getByRole("dialog", { name: "확인" })).toContainText("답글 1개도 함께 지워져요");
+});
+
+for (const role of ["admin", "family"] as const) {
+  test(`11) 좋아요 누른 사람 이름 — ${role}`, async ({ page }) => {
+    const d = await openPhoto(page, { role, likeNames: ["이모", "할머니"], mediaPatch: { m0: { liked_by: [OTHER, "33333333-3333-3333-3333-333333333333"] } } });
+    if (role === "admin") await expect(d.locator(".photo-likers")).toHaveText("❤️ 이모 · 할머니");
+    else { await page.waitForTimeout(1200); await expect(d.locator(".photo-likers")).toHaveCount(0); }
+  });
+}

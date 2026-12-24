@@ -70,6 +70,8 @@ export type Seed = {
   push?: "ok" | "nokey" | "none";
   /** 미리 있는 댓글 */
   mediaComments?: Array<Record<string, unknown>>;
+  /** 좋아요 누른 사람 이름 (관리자만) */
+  likeNames?: string[];
   /** 로그인한 사람의 접속 날짜(login_days)·마지막 접속 */
   loginDays?: string[];
   lastLogin?: string;
@@ -89,7 +91,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], loginDays: [], lastLogin: "", egress: { bytes: 0 }, push: "none", kids: null, kidOthers: [],
+    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], likeNames: [], loginDays: [], lastLogin: "", egress: { bytes: 0 }, push: "none", kids: null, kidOthers: [],
     ...seed,
   };
 
@@ -318,6 +320,9 @@ export function stubScript(seed: Seed = {}): string {
         return Promise.resolve({ data: { count: pc }, error: null });
       }
       /* 006 11장 — 사진 조회수 (같은 사람은 한 번만 센다고 보고 단순하게) */
+      if (fn === "media_like_names") {   // ❤️ 관리자만 (12장)
+        return Promise.resolve({ data: SEED.role === "admin" ? (SEED.likeNames || []) : null, error: null });
+      }
       if (fn === "media_view" || fn === "media_view_stats") {
         if (!SEED.albumReady || SEED.viewCounts === false) {
           return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn + " in the schema cache" } });
