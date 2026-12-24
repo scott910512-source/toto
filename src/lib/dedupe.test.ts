@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { secondRange, looksSame, findDup } from "./dedupe";
+import { secondRange, looksSame, findDup, extraCopies } from "./dedupe";
 
 const T = "2026-12-08T06:20:15.000Z";
 
@@ -27,5 +27,28 @@ describe("dedupe", () => {
     expect(findDup({ takenAt: new Date(T), width: 400, height: 300 }, rows)).toBe("b");
     expect(findDup({ takenAt: "2026-12-09T00:00:00Z" }, rows)).toBeNull();
     expect(findDup({ takenAt: T }, null)).toBeNull();
+  });
+});
+
+describe("extraCopies — 두 번 올라간 것 정리", () => {
+  const row = (id: string, up: number, o = {}) => ({ id, type: "image", bytes: 1781690, width: 3024, height: 4032, takenAt: "2026-12-24T05:17:00Z", createdAt: `2026-12-24T0${up}:00:00Z`, vis: "public", ...o });
+  const ids = (xs: Array<{ id: string }>) => xs.map((x) => x.id);
+  const none = () => false;
+  it("먼저 올린 것을 남기고 나머지를 고른다", () => {
+    expect(ids(extraCopies([row("c", 9), row("a", 6), row("b", 8)], none))).toEqual(["b", "c"]);
+  });
+  it("댓글·좋아요가 있는 것은 늦게 올렸어도 남긴다 · 둘 다 있으면 둘 다 둔다", () => {
+    expect(ids(extraCopies([row("a", 6), row("b", 8)], (x) => x.id === "b"))).toEqual(["a"]);
+    expect(extraCopies([row("a", 6), row("b", 8)], () => true)).toEqual([]);
+  });
+  it("같은 분에 연달아 찍은 다른 사진은 건드리지 않는다", () => {
+    expect(extraCopies([row("a", 6), row("b", 6, { bytes: 1672548 })], none)).toEqual([]);
+    expect(extraCopies([row("a", 6), row("b", 6, { takenAt: "2026-12-24T05:18:00Z" })], none)).toEqual([]);
+    expect(extraCopies([row("a", 6), row("b", 6, { type: "video" })], none)).toEqual([]);
+  });
+  it("보이는 범위가 다르거나 · 크기를 모르거나 · 아주 작으면 그대로 둔다", () => {
+    expect(extraCopies([row("a", 6), row("b", 8, { vis: "parents" })], none)).toEqual([]);
+    expect(extraCopies([row("a", 6, { bytes: null }), row("b", 8, { bytes: null })], none)).toEqual([]);
+    expect(extraCopies([row("a", 6, { bytes: 900 }), row("b", 8, { bytes: 900 })], none)).toEqual([]);
   });
 });

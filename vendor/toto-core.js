@@ -1865,8 +1865,31 @@ var TotoCoreBundle = function(exports) {
     for (const e of existing || []) if (looksSame(c, e)) return e.id;
     return null;
   }
+  function extraCopies(items, keep) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const x of items) {
+      const at = ms(x.takenAt);
+      if (!x.id || !x.bytes || x.bytes < 5e4 || at == null) continue;
+      const k = [x.type || "image", x.bytes, x.width || 0, x.height || 0, Math.floor(at / 6e4)].join("|");
+      const g = groups.get(k);
+      if (g) g.push(x);
+      else groups.set(k, [x]);
+    }
+    const out = [];
+    for (const g of groups.values()) {
+      if (g.length < 2 || new Set(g.map((x) => x.vis || "public")).size > 1) continue;
+      const old = (x) => {
+        var _a;
+        return (_a = ms(x.createdAt)) != null ? _a : Infinity;
+      };
+      const sorted = g.slice().sort((a, b) => Number(keep(b)) - Number(keep(a)) || old(a) - old(b));
+      out.push(...sorted.slice(1).filter((x) => !keep(x)));
+    }
+    return out;
+  }
   const Dedupe = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
     __proto__: null,
+    extraCopies,
     findDup,
     looksSame,
     secondRange

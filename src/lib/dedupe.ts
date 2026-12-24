@@ -43,3 +43,37 @@ export function findDup<T extends Shot & { id: string }>(c: Shot, existing: T[] 
   for (const e of existing || []) if (looksSame(c, e)) return e.id;
   return null;
 }
+
+export interface StoredItem {
+  id: string;
+  type?: string | null;
+  bytes?: number | null;
+  width?: number | null;
+  height?: number | null;
+  takenAt?: unknown;
+  createdAt?: unknown;
+  vis?: string | null;
+}
+
+/** 이미 두 번 올라간 것 찾기 — 종류·크기(바이트)·가로세로·찍은 시각(분)이 모두 같은 묶음에서
+    남길 하나를 빼고 지워도 되는 사본의 id.
+    · keep(x) 가 참인 것(댓글·좋아요·앨범 등 누가 손댄 것)은 절대 지우지 않는다
+    · 보이는 범위가 서로 다르면 건드리지 않는다 — 하나를 지우면 누군가에게 사진이 사라진다 */
+export function extraCopies<T extends StoredItem>(items: T[], keep: (x: T) => boolean): T[] {
+  const groups = new Map<string, T[]>();
+  for (const x of items) {
+    const at = ms(x.takenAt as Shot["takenAt"]);
+    if (!x.id || !x.bytes || x.bytes < 50000 || at == null) continue;
+    const k = [x.type || "image", x.bytes, x.width || 0, x.height || 0, Math.floor(at / 60000)].join("|");
+    const g = groups.get(k);
+    if (g) g.push(x); else groups.set(k, [x]);
+  }
+  const out: T[] = [];
+  for (const g of groups.values()) {
+    if (g.length < 2 || new Set(g.map((x) => x.vis || "public")).size > 1) continue;
+    const old = (x: T) => ms(x.createdAt as Shot["takenAt"]) ?? Infinity;
+    const sorted = g.slice().sort((a, b) => Number(keep(b)) - Number(keep(a)) || old(a) - old(b));
+    out.push(...sorted.slice(1).filter((x) => !keep(x)));
+  }
+  return out;
+}
