@@ -619,10 +619,28 @@ var TotoCoreBundle = function(exports) {
         } else if (o.k === "order") {
           out = out.order(F[o.f] || o.f, { ascending: o.dir !== "desc", nullsFirst: false });
         } else if (o.k === "limit") {
+          if (o.n > PAGE && out.range) return paged(out, name, ops, o.n);
           out = out.limit(o.n);
         }
       }
       return out;
+    };
+    const PAGE = 1e3;
+    const paged = (first, name, ops, n) => {
+      const read = async () => {
+        const all = [];
+        let q = first;
+        for (let from = 0; ; from += PAGE) {
+          const want = Math.min(PAGE, n - from);
+          const { data, error } = await q.order("id", { ascending: true, nullsFirst: false }).range(from, from + want - 1).then((r) => r);
+          if (error) return { data: null, error };
+          const seen = new Set(all.map((r) => r.id));
+          all.push(...(data || []).filter((r) => !seen.has(r.id)));
+          if ((data || []).length < want || from + want >= n) return { data: all, error: null };
+          q = applyOps(sb.from(mapperOf(name).table).select("*"), name, ops.filter((x) => x.k !== "limit"));
+        }
+      };
+      return { then: (res) => read().then(res) };
     };
     function collHandle(name) {
       const M = mapperOf(name);

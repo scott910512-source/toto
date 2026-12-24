@@ -223,6 +223,36 @@ describe("못 읽었으면 쓰지 않는다 — 나머지 칸이 지워지지 �
   });
 });
 
+describe("1000줄 넘게 달라고 하면 나눠 읽는다 (서버는 한 번에 1000줄만 준다)", () => {
+  const setup = (total: number) => {
+    const rows = Array.from({ length: total }, (_, i) => ({ id: "r" + String(i).padStart(5, "0"), type: "memo", data: {} }));
+    const f = fakeClient({ records: rows });
+    const ranges: string[] = [];
+    const from = f.client.from;
+    f.client.from = (t) => {
+      const q = from(t);
+      q.range = (a, b) => { ranges.push(`${a}-${b}`); return { ...q, then: (res) => Promise.resolve(res({ data: rows.slice(a, b + 1), error: null })) }; };
+      return q;
+    };
+    return { f, ranges };
+  };
+  it("2350줄을 모두, 겹치지 않게", async () => {
+    const { f, ranges } = setup(2350);
+    const snap = await createStore(f.client).COL.records().orderBy("createdAt", "desc").limit(5000).get();
+    expect(new Set(snap.docs.map((d) => d.id)).size).toBe(2350);
+    expect(snap.docs.length).toBe(2350);
+    expect(ranges).toEqual(["0-999", "1000-1999", "2000-2999"]);
+  });
+  it("달라고 한 만큼에서 멈춘다 · 1000 이하는 예전 그대로", async () => {
+    const a = setup(3000);
+    expect((await createStore(a.f.client).COL.records().limit(1500).get()).docs.length).toBe(1500);
+    expect(a.ranges).toEqual(["0-999", "1000-1499"]);
+    const b = setup(3000);
+    expect((await createStore(b.f.client).COL.records().limit(60).get()).docs.length).toBe(60);
+    expect(b.ranges).toEqual([]);
+  });
+});
+
 describe("합쳐 쓰기 (set merge)", () => {
   it("merge 면 data 의 기존 값을 남긴다", async () => {
     const f = fakeClient({ records: [{ id: "r1", type: "memo", data: { a: 1, b: 2 } }] });

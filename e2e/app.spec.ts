@@ -214,6 +214,7 @@ test.describe("설정 · 가족", () => {
   test("17) 로그아웃하면 세션과 캐시를 정리한다", async ({ page }) => {
     await open(page, { role: "admin" });
     await page.getByRole("button", { name: /로그아웃/ }).first().click();
+    await page.getByRole("dialog").getByRole("button", { name: "로그아웃" }).click();
     await page.waitForTimeout(900);
     const c = (await calls(page)) as Array<{ op: string }>;
     expect(c.some((x) => x.op === "signOut")).toBe(true);
@@ -227,6 +228,7 @@ test.describe("설정 · 가족", () => {
     });
     const reloaded = page.waitForEvent("load");
     await page.getByRole("button", { name: /로그아웃/ }).first().click();
+    await page.getByRole("dialog").getByRole("button", { name: "로그아웃" }).click();
     await reloaded;
     expect(await page.evaluate(() => [localStorage.getItem("sb-e2e-auth-token"), localStorage.getItem("toto-keep")])).toEqual([null, "1"]);
   });

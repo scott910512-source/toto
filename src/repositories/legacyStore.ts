@@ -26,6 +26,7 @@ export interface MinimalQuery {
   in?: (col: string, vs: unknown[]) => MinimalQuery;
   order: (col: string, opt: { ascending: boolean; nullsFirst: boolean }) => MinimalQuery;
   limit: (n: number) => MinimalQuery;
+  range?: (from: number, to: number) => MinimalQuery;
   maybeSingle: () => Promise<{ data: Row | null; error: unknown }>;
   single: () => Promise<{ data: Row | null; error: unknown }>;
   insert: (o: Row) => { select: (c: string) => { single: () => Promise<{ data: Row | null; error: unknown }> } };
@@ -273,10 +274,30 @@ export function createStore(sb: MinimalClient, opts: StoreOptions = {}) {
       } else if (o.k === "order") {
         out = out.order(F[o.f] || o.f, { ascending: o.dir !== "desc", nullsFirst: false });
       } else if (o.k === "limit") {
+        if (o.n > PAGE && out.range) return paged(out, name, ops, o.n);
         out = out.limit(o.n);
       }
     }
     return out;
+  };
+
+  /* 서버는 한 번에 1000줄까지만 준다 (max_rows). 더 달라고 하면 조용히 잘린다 → 1000줄씩 나눠 읽는다. */
+  const PAGE = 1000;
+  const paged = (first: MinimalQuery, name: string, ops: Op[], n: number): MinimalQuery => {
+    const read = async () => {
+      const all: Row[] = [];
+      let q = first;
+      for (let from = 0; ; from += PAGE) {
+        const want = Math.min(PAGE, n - from);
+        const { data, error } = await q.order("id", { ascending: true, nullsFirst: false }).range!(from, from + want - 1).then((r) => r);
+        if (error) return { data: null, error };
+        const seen = new Set(all.map((r) => r.id));
+        all.push(...(data || []).filter((r) => !seen.has(r.id)));
+        if ((data || []).length < want || from + want >= n) return { data: all, error: null };
+        q = applyOps(sb.from(mapperOf(name).table).select("*"), name, ops.filter((x) => x.k !== "limit"));
+      }
+    };
+    return { then: (res: (v: { data: Row[] | null; error: unknown }) => unknown) => read().then(res) } as unknown as MinimalQuery;
   };
 
   function collHandle(name: string) {

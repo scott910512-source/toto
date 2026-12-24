@@ -152,7 +152,7 @@ test.describe("올리기 (006 있음)", () => {
     await dlg.locator("input[multiple]").setInputFiles({ name: "clip.mp4", mimeType: "video/mp4", buffer: Buffer.alloc(4096, 1) });
     const item = dlg.getByRole("listitem", { name: "1번째 영상" });
     await expect(item).toContainText("▶ 0:13");
-    await expect(item.locator("img")).toHaveCount(0);   // 고르는 목록에는 그림을 띄우지 않는다 (느려서)
+    await expect(item.locator("video")).toHaveCount(0);   // 고르는 목록에서 영상을 틀지 않는다 (느려서) — 작은 첫 장면만
     await dlg.getByRole("button", { name: "업로드", exact: true }).click();
     await expect(dlg).not.toBeVisible();
     const ups = (await calls(page)).filter((c) => c.op === "upload");

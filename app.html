@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.14"></script>
+  <script src="vendor/toto-core.js?v=9.15"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.14"></script>
+  <script src="vendor/toto-sql.js?v=9.15"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.14" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.15" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -152,6 +152,9 @@
   </script>
 
   <style>
+    /* 작은 글씨가 흐려서 안 보이지 않게 (v9.15) — 글자색 slate-400·teal-500 등은 tools/tailwind.legacy.config.js 에서 이 값을 쓴다 */
+    :root {--t-dim:#5b6b82;--t-teal:#0f766e;--t-teal2:#0f766e;--t-violet:#6d28d9;--t-rose:#be123c}
+    .dark {--t-dim:#94a3b8;--t-teal:#2dd4bf;--t-teal2:#14b8a6;--t-violet:#a78bfa;--t-rose:#fb7185}
     :root { color-scheme: light dark; }
     * { font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
     body { margin: 0; }
@@ -522,7 +525,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.14";
+  const APP_VERSION = "v9.15";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -850,10 +853,10 @@
 
   const Btn = ({ children, onClick, variant = "primary", className = "", type = "button", disabled, ...rest }) => {
     const styles = {
-      primary: "bg-teal-500 hover:bg-teal-600 text-white",
-      lavender: "bg-violet-400 hover:bg-violet-500 text-white",
+      primary: "bg-teal-700 hover:bg-teal-800 text-white",
+      lavender: "bg-violet-600 hover:bg-violet-700 text-white",
       ghost: "bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600",
-      danger: "bg-rose-500 hover:bg-rose-600 text-white",
+      danger: "bg-rose-600 hover:bg-rose-700 text-white",
     };
     return (
       <button type={type} onClick={onClick} disabled={disabled}
@@ -936,7 +939,7 @@
             <button key={o.value} type="button" role="radio" aria-checked={active}
               onClick={() => onChange(o.value)}
               className={`px-4 min-h-[44px] rounded-full text-sm font-medium border transition ${active
-                ? "bg-teal-500 border-teal-500 text-white"
+                ? "bg-teal-700 border-teal-700 text-white"
                 : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`}>
               {o.label}
             </button>
@@ -1573,9 +1576,9 @@
           </form>
         </Card>
         <p className="text-center text-xs text-slate-400 mt-6 leading-relaxed">
-          {mode === "signup"
-            ? "가입하면 관리자 승인 후 사용할 수 있어요.\n처음엔 사진 관람만 가능하며, 관리자가 권한을 올려줄 수 있어요."
-            : "이메일·비밀번호는 이 기기에 저장돼 다음에 자동 로그인됩니다."}
+          {mode !== "signup" ? "한 번 로그인하면 이 기기에서는 로그인 상태가 유지돼요."
+            : invite.length >= 4 ? "가입하면 관리자가 승인한 뒤 쓸 수 있어요. 처음엔 사진 보기부터 할 수 있어요."
+            : "초대코드 없이 가입하면 우리 가족과 이어지지 않은 새 수첩이 만들어져요. 가족에게 초대받았다면 코드를 넣어 주세요."}
         </p>
       </div>
     );
@@ -1666,7 +1669,7 @@
   const isStandalone = () =>
     (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
   const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent || "");
-  const InstallBanner = () => {
+  const InstallBanner = ({ forPush }) => {
     const [bip, setBip] = useState(window.__bipEvent || null);
     const [dismissed, setDismissed] = useState(localStorage.getItem("baby-install-dismiss") === "1");
     useEffect(() => {
@@ -1689,9 +1692,10 @@
       <div className="bg-teal-50 dark:bg-slate-700/60 border-b border-teal-100 dark:border-slate-700 px-4 py-2.5 flex items-center gap-3">
         <span className="text-xl" aria-hidden="true">📲</span>
         <p className="flex-1 text-xs text-slate-600 dark:text-slate-200 leading-snug">
-          {bip ? "홈 화면에 앱처럼 설치할 수 있어요." : "공유 버튼 → ‘홈 화면에 추가’로 앱처럼 쓸 수 있어요."}
+          {forPush ? (bip ? "새 사진 알림을 받으려면 홈 화면에 설치해 주세요." : "새 사진 알림을 받으려면 공유 버튼 → ‘홈 화면에 추가’를 눌러 주세요.")
+            : bip ? "홈 화면에 앱처럼 설치할 수 있어요." : "공유 버튼 → ‘홈 화면에 추가’로 앱처럼 쓸 수 있어요."}
         </p>
-        {bip && <button onClick={install} className="text-xs px-3.5 min-h-[44px] rounded-lg bg-teal-500 text-white font-medium whitespace-nowrap">설치</button>}
+        {bip && <button onClick={install} className="text-xs px-3.5 min-h-[44px] rounded-lg bg-teal-700 text-white font-medium whitespace-nowrap">설치</button>}
         <button onClick={close} aria-label="닫기" className="text-slate-400 text-lg w-11 h-11 -mr-2 shrink-0">×</button>
       </div>
     );
@@ -1858,7 +1862,12 @@
     const { profile } = useAuth();
     const baby = useBaby();
     const toast = useToast();
+    const confirm = useConfirm();
     const [kidsOpen, setKidsOpen] = useState(false);
+    const askSignOut = async () => {
+      if (!(await confirm("다시 들어오려면 이메일과 비밀번호가 필요해요.", { title: "로그아웃할까요?", ok: "로그아웃" }))) return;
+      signOutApp().then(() => toast("로그아웃 되었습니다."));
+    };
     return (
       <header className="sticky top-0 z-30 bg-white/90 dark:bg-slate-800/90 backdrop-blur border-b border-slate-100 dark:border-slate-700">
         <div className="px-4 h-14 flex items-center justify-between">
@@ -1874,7 +1883,7 @@
             <button onClick={() => setDark(!dark)} aria-label={dark ? "라이트 모드로 전환" : "다크 모드로 전환"}
               className="w-11 h-11 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 text-xl">{dark ? "☀️" : "🌙"}</button>
             <span className="text-xs font-medium text-slate-600 dark:text-slate-300 leading-tight mr-1 truncate max-w-[90px]">{profile ? profile.name : "..."}</span>
-            <button onClick={() => signOutApp().then(() => toast("로그아웃 되었습니다."))} aria-label="로그아웃"
+            <button onClick={askSignOut} aria-label="로그아웃"
               className="text-xs px-3 min-h-[44px] rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300">로그아웃</button>
           </div>
         </div>
@@ -2422,8 +2431,12 @@
           const startD = toDate(ongoingSleep.start);
           if (!startD) { toast("시작 시각 기록 중이에요. 잠시 후 다시 눌러주세요.", "error"); return; }
           const min = Math.min(24 * 60, Math.max(1, Math.round((Date.now() - startD) / 60000)));
-          await COL.records().doc(ongoingSleep.id).update({ end: TS(), durationMin: min });
-          toast(`일어났어요 😊 · ${hm(min)} 잤어요`, "success");
+          const sid = ongoingSleep.id;
+          await COL.records().doc(sid).update({ end: TS(), durationMin: min });
+          toast(`일어났어요 😊 · ${hm(min)} 잤어요`, "success", { undo: async () => {
+            try { await COL.records().doc(sid).update({ end: null, durationMin: null }); toast("다시 자는 중으로 돌렸어요.", "info"); }
+            catch (e) { toast("되돌리지 못했어요: " + errMsg(e), "error"); }
+          } });
         } else {
           const h = new Date().getHours();
           const naptype = (h >= 19 || h < 7) ? "night" : "nap";
@@ -2614,7 +2627,7 @@
             </div>
           )}
           {parent ? (
-            <button onClick={() => openUpload && openUpload()} className="w-full min-h-[44px] rounded-xl bg-teal-500 text-white text-sm font-semibold active:scale-95 transition">📷 사진 올리기</button>
+            <button onClick={() => openUpload && openUpload()} className="w-full min-h-[44px] rounded-xl bg-teal-700 text-white text-sm font-semibold active:scale-95 transition">📷 사진 올리기</button>
           ) : null}
         </Card>
         {/* 오늘 요약 — 눌러서 해당 기록으로 */}
@@ -3198,7 +3211,7 @@
                 <button key={p.id} type="button" onClick={() => toggle(p.id)} aria-pressed={on} aria-label={`${photoDay(p)} ${p.caption || (AL.isVideo(p) ? "영상" : "사진")}`}
                   className={`relative aspect-square rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-700 ${on ? "ring-4 ring-teal-400" : ""}`}>
                   {(p.thumbUrl || p.url) && <img src={p.thumbUrl || p.url} alt="" className="w-full h-full object-cover" />}
-                  {on && <span className="absolute top-1 right-1 w-6 h-6 rounded-full bg-teal-500 text-white text-sm flex items-center justify-center" aria-hidden="true">✓</span>}
+                  {on && <span className="absolute top-1 right-1 w-6 h-6 rounded-full bg-teal-700 text-white text-sm flex items-center justify-center" aria-hidden="true">✓</span>}
                 </button>
               );
             })}
@@ -4014,11 +4027,11 @@
                   <button onClick={() => setEditing({ ...r, at: toLocalInput(r.at),
                     ...(r.start != null ? { start: toLocalInput(r.start) } : {}),
                     ...(r.end != null ? { end: toLocalInput(r.end) } : { end: r.type === "sleep" ? "" : undefined }) })}
-                    aria-label="기록 수정" className="text-slate-300 hover:text-teal-500 text-base px-1">✏️</button>
+                    aria-label="기록 수정" className="w-11 h-11 shrink-0 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-base">✏️</button>
                 )}
                 {mine && (
                   <button onClick={async () => { if (await confirm("삭제할까요?")) deleteRecord(r.id); }}
-                    aria-label="기록 삭제" className="text-slate-300 hover:text-rose-500 text-base px-1">🗑️</button>
+                    aria-label="기록 삭제" className="w-11 h-11 shrink-0 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-900/30 text-base">🗑️</button>
                 )}
               </li>
             );
@@ -4097,7 +4110,7 @@
             {tabs.map((t) => (
               <button key={t.id} role="tab" aria-selected={cur === t.id} onClick={() => setSub(t.id)}
                 className={`shrink-0 whitespace-nowrap px-3.5 min-h-[44px] rounded-full text-sm font-medium transition ${cur === t.id
-                  ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 border border-slate-200 dark:border-slate-700"}`}>
+                  ? "bg-teal-700 text-white" : "bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 border border-slate-200 dark:border-slate-700"}`}>
                 {t.label}
               </button>
             ))}
@@ -4122,7 +4135,7 @@
                     className={`rec-pin flex-1 flex items-center gap-2 px-3 min-h-[48px] rounded-2xl text-base font-medium text-left ${on
                       ? "bg-teal-50 dark:bg-teal-900/40 text-teal-800 dark:text-teal-200 border border-teal-300 dark:border-teal-700"
                       : "bg-slate-50 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-transparent"} ${last ? "opacity-70" : ""}`}>
-                    <span aria-hidden="true" className={`w-6 h-6 rounded-md flex items-center justify-center text-sm ${on ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-600 border border-slate-300 dark:border-slate-500"}`}>{on ? "✓" : ""}</span>
+                    <span aria-hidden="true" className={`w-6 h-6 rounded-md flex items-center justify-center text-sm ${on ? "bg-teal-700 text-white" : "bg-white dark:bg-slate-600 border border-slate-300 dark:border-slate-500"}`}>{on ? "✓" : ""}</span>
                     {t.label}
                   </button>
                   <button onClick={() => { setSub(t.id); setMoreOpen(false); }} aria-label={`${t.label} 바로 열기`}
@@ -4136,7 +4149,7 @@
           <p className="text-[12px] text-slate-400 mt-3">
             {born ? "처음엔 태어난 뒤 자주 쓰는 수유·수면·기저귀가 골라져 있어요." : "처음엔 출산 전에 자주 쓰는 임신·건강·다이어리가 골라져 있어요."}
           </p>
-          <button onClick={() => setMoreOpen(false)} className="mt-3 w-full min-h-[48px] rounded-2xl bg-teal-500 text-white font-medium">완료</button>
+          <button onClick={() => setMoreOpen(false)} className="mt-3 w-full min-h-[48px] rounded-2xl bg-teal-700 text-white font-medium">완료</button>
         </Modal>
 
         {cur === "feeding" && <FeedingTracker />}
@@ -4557,7 +4570,7 @@
 
     return (
       <Modal open={open} onClose={() => { if (!locked.current) onClose(); }} title="📷 사진 업로드">
-        <fieldset disabled={!!progress} className="photo-upload-fields space-y-4">
+        <fieldset disabled={!!progress} className="photo-upload-fields min-w-0 space-y-4">
           {/* 앨범: capture 없음 → iOS에서 사진 보관함/파일 선택 가능 */}
           <input ref={inputRef} type="file" accept="image/*" multiple onChange={pick} className="hidden" />
           {/* 촬영: capture 지정 → 카메라 바로 열기 */}
@@ -4602,7 +4615,7 @@
               {familyNames.map((n) => (
                 <button key={n} type="button" onClick={() => togglePerson(n)}
                   className={`px-3 min-h-[44px] rounded-full text-sm border ${people.includes(n)
-                    ? "bg-violet-400 border-violet-400 text-white" : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`}>
+                    ? "bg-violet-600 border-violet-600 text-white" : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`}>
                   {people.includes(n) ? "✓ " : ""}{n}
                 </button>
               ))}
@@ -4616,7 +4629,7 @@
             {people.filter((n) => !familyNames.includes(n)).length > 0 && (
               <div className="flex flex-wrap gap-2 mt-2">
                 {people.filter((n) => !familyNames.includes(n)).map((n) => (
-                  <span key={n} className="px-3 min-h-[44px] rounded-full text-sm bg-violet-400 text-white inline-flex items-center gap-1">
+                  <span key={n} className="px-3 min-h-[44px] rounded-full text-sm bg-violet-600 text-white inline-flex items-center gap-1">
                     {n}<button type="button" onClick={() => togglePerson(n)} aria-label={`${n} 제거`}
                       className="w-11 h-11 -mr-3 flex items-center justify-center text-base">×</button>
                   </span>
@@ -4790,12 +4803,12 @@
           {AL.PRESET_TAGS.map((t) => (
             <button key={t} type="button" onClick={() => toggle(t)} aria-pressed={tags.includes(t)}
               className={`px-3 min-h-[44px] rounded-full text-sm border ${tags.includes(t)
-                ? "bg-violet-400 border-violet-400 text-white" : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`}>
+                ? "bg-violet-600 border-violet-600 text-white" : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`}>
               {tags.includes(t) ? "✓ " : ""}{t}
             </button>
           ))}
           {custom.map((t) => (
-            <span key={t} className="px-3 min-h-[44px] rounded-full text-sm bg-violet-400 text-white inline-flex items-center gap-1">
+            <span key={t} className="px-3 min-h-[44px] rounded-full text-sm bg-violet-600 text-white inline-flex items-center gap-1">
               #{t}<button type="button" onClick={() => toggle(t)} aria-label={`${t} 태그 빼기`}
                 className="w-11 h-11 -mr-3 flex items-center justify-center text-base">×</button>
             </span>
@@ -4955,7 +4968,7 @@
 
     return (
       <Modal open={open} onClose={() => { if (!locked.current) onClose(); }} title="📷 사진 업로드">
-        <fieldset disabled={busy} className="photo-upload-fields album-upload space-y-4">
+        <fieldset disabled={busy} className="photo-upload-fields album-upload min-w-0 space-y-4">
           <input ref={inputRef} type="file" accept={AL.ALBUM_ACCEPT} multiple onChange={pick} className="hidden" aria-label="사진·영상 고르기" />
           <input ref={camRef} type="file" accept="image/*" capture="environment" onChange={pick} className="hidden" />
           <div className="grid grid-cols-2 gap-3">
@@ -4991,22 +5004,22 @@
                   <li key={it.id} className={`upload-item rounded-lg border px-2 py-1 ${it.err || it.status === "fail" ? "border-rose-200 bg-rose-50/60 dark:bg-rose-900/20" : "border-slate-100 dark:border-slate-700"}`}
                     data-status={it.err ? "rejected" : it.status} aria-label={`${i + 1}번째 ${it.kind === "video" ? "영상" : "사진"}`}>
                     <div className="flex items-center gap-2">
-                      <span className="w-7 shrink-0 text-right text-sm font-bold text-slate-400">{i + 1}</span>
-                      {it.kind === "video" && <span className="shrink-0" aria-hidden="true">🎬</span>}
+                      <span className="w-5 shrink-0 text-right text-sm font-bold text-slate-400">{i + 1}</span>
+                      <PickThumb it={it} busy={busy} />
                       {it.err ? (
                         <p className="flex-1 min-w-0 text-[12px] text-rose-600 dark:text-rose-300" role="alert">{it.err}</p>
                       ) : (
                         <input className={inputCls + " flex-1 min-w-0 !py-1 !px-2 !text-[13px]"} type="datetime-local" value={it.takenAt}
                           onChange={(e) => patch(it.id, { takenAt: e.target.value })} aria-label={`${i + 1}번째 촬영 시각`} disabled={it.status === "done"} />
                       )}
-                      {age && !it.err && <span className="shrink-0 text-[12px] text-violet-500 font-medium">👶 {age}</span>}
                       {it.status !== "done" && it.status !== "up" && (
                         <button type="button" onClick={() => setItems((arr) => arr.filter((x) => x.id !== it.id))} aria-label={`${i + 1}번째 빼기`}
                           className="w-11 h-11 shrink-0 flex items-center justify-center text-lg text-slate-400">×</button>
                       )}
                     </div>
-                    {!it.err && (it.kind === "video" || it.status === "up" || it.status === "done" || it.status === "fail" || it.dup) && (
-                      <div className="pl-9 flex flex-wrap items-center gap-x-2 text-[12px]">
+                    {!it.err && (age || it.kind === "video" || it.status === "up" || it.status === "done" || it.status === "fail" || it.dup) && (
+                      <div className="pl-[76px] flex flex-wrap items-center gap-x-2 text-[12px]">
+                        {age && <span className="text-violet-500 font-medium">👶 {age}</span>}
                         {it.kind === "video" && <span className="text-slate-400">▶ {AL.fmtDuration(it.dur)}</span>}
                         {it.status === "up" && <span className="text-teal-600 dark:text-teal-400" role="progressbar" aria-valuenow={it.pct} aria-valuemin="0" aria-valuemax="100" aria-label={`${i + 1}번째 올리는 중`}>⬆️ 올리는 중 {it.pct}%</span>}
                         {it.status === "done" && <span className="text-teal-600 dark:text-teal-400">✅ 올림</span>}
@@ -5045,11 +5058,60 @@
           </Field>
           {!asViewer && <label className="flex items-center gap-2 text-sm min-h-[44px]"><input type="checkbox" checked={shareOriginal} onChange={(e) => setShareOriginal(e.target.checked)} />사진 위치 정보 포함 원본 저장</label>}
 
-          <Btn onClick={upload} disabled={busy || reading || !pending} className="w-full">
-            {busy ? "올리는 중..." : failed ? `실패한 ${failed}개 다시 올리기` : "업로드"}
-          </Btn>
+          <div className="upload-bar sticky bottom-0 -mx-5 -mb-5 px-5 py-3 bg-white dark:bg-slate-800 border-t border-slate-100 dark:border-slate-700">
+            <Btn onClick={upload} disabled={busy || reading || !pending} className="w-full">
+              {busy ? "올리는 중..." : failed ? `실패한 ${failed}개 다시 올리기` : "업로드"}
+            </Btn>
+          </div>
         </fieldset>
       </Modal>
+    );
+  };
+
+  /* 고른 사진을 알아볼 작은 그림 — 큰 원본을 한 장씩만 풀어 메모리를 아낀다. 못 여는 형식이면 그림표로 */
+  let thumbTurn = Promise.resolve();
+  const smallOf = (blob, wanted) => {
+    const run = () => new Promise((ok) => {
+      if (!wanted()) { ok(null); return; }       // 차례가 왔는데 이미 지나간 줄이면 건너뛴다
+      const url = URL.createObjectURL(blob), img = new Image();
+      const end = (v) => { clearTimeout(t); URL.revokeObjectURL(url); img.onload = img.onerror = null; ok(v); };
+      const t = setTimeout(() => end(null), 8000);
+      img.onerror = () => end(null);
+      img.onload = () => {
+        try {
+          const c = document.createElement("canvas"); c.width = c.height = 88;
+          const k = Math.max(88 / img.naturalWidth, 88 / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
+          c.getContext("2d").drawImage(img, (88 - w) / 2, (88 - h) / 2, w, h);
+          end(c.toDataURL("image/jpeg", 0.7));
+        } catch (e) { end(null); }
+      };
+      img.src = url;
+    });
+    return (thumbTurn = thumbTurn.then(run, run));
+  };
+  const PickThumb = ({ it, busy }) => {
+    const [src, setSrc] = useState(null);
+    const [seen, setSeen] = useState(false);     // 200장을 골라도 화면에 보이는 줄만 그린다
+    const ref = useRef();
+    useEffect(() => {
+      if (!ref.current || !window.IntersectionObserver) return undefined;
+      const io = new IntersectionObserver((es) => setSeen(es[0].isIntersecting));
+      io.observe(ref.current);
+      return () => io.disconnect();
+    }, []);
+    useEffect(() => {
+      if (!seen || src || busy) return undefined;
+      const blob = it.kind === "video" ? it.frame && (it.frame.thumb || it.frame.preview) : it.kind === "image" ? it.file : null;
+      if (!blob) return undefined;
+      let alive = true;
+      smallOf(blob, () => alive).then((v) => { if (alive && v) setSrc(v); });
+      return () => { alive = false; };
+    }, [seen, busy]);
+    return (
+      <span ref={ref} className="upload-thumb relative w-10 h-10 shrink-0 rounded-md overflow-hidden bg-slate-100 dark:bg-slate-700 flex items-center justify-center text-lg" aria-hidden="true">
+        {src ? <img src={src} alt="" className="w-full h-full object-cover" /> : it.kind === "video" ? "🎬" : "🖼️"}
+        {src && it.kind === "video" && <span className="absolute inset-0 flex items-center justify-center text-sm">🎬</span>}
+      </span>
     );
   };
 
@@ -5230,7 +5292,7 @@
             <span className="comment-badge absolute top-1 right-1 z-10 flex items-center gap-0.5 text-[12px] bg-black/55 text-white rounded-full px-1.5 py-0.5 pointer-events-none tabular-nums"
               aria-label={`댓글 ${cs.n}개${cs.unread ? ", 새 댓글 있음" : ""}`}>
               💬 {cs.n}
-              {cs.unread && <span className="comment-new ml-0.5 bg-rose-500 text-white rounded-full px-1 font-bold leading-tight" aria-hidden="true">N</span>}
+              {cs.unread && <span className="comment-new ml-0.5 bg-rose-600 text-white rounded-full px-1 font-bold leading-tight" aria-hidden="true">N</span>}
             </span>
           )}
           <LimitedFrame photo={photo} />
@@ -5623,6 +5685,10 @@
     const cardProps = (p, i) => hideMode ? { picked: picked.has(p.id), onOpen: () => togglePick(p.id) } : { onOpen: () => setDetail(i) };
     const sentinel = useRef(null);
     const canMore = photos && photos.length >= lim; // 더 있을 가능성
+    /* 🔎 찾거나 골라 볼 때는 화면에 불러온 60장만이 아니라 전부에서 찾는다 (v9.15) */
+    const searching = !!(q.trim() || from || to || favOnly || pendingOnly) || cat !== "all" || kind !== "all" || uploader !== "all" || album !== undefined || sort === "likes";
+    const seeking = searching && canMore && lim < 5000;
+    useEffect(() => { if (seeking) setLim((n) => (n < 1000 ? 1000 : 5000)); }, [seeking, lim]);
 
     // 관리자용: 업로더 목록
     const uploaders = useMemo(() => {
@@ -5696,7 +5762,7 @@
                   ? "bg-teal-50 dark:bg-slate-700 border-teal-500 text-teal-700 dark:text-teal-200"
                   : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`}>
                 <span aria-hidden="true" className={`view-check inline-flex items-center justify-center w-[18px] h-[18px] rounded border text-[12px] leading-none ${on
-                  ? "bg-teal-500 border-teal-500 text-white"
+                  ? "bg-teal-700 border-teal-700 text-white"
                   : "bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-500 text-transparent"}`}>✓</span>
                 {o.l}
               </button>
@@ -5732,7 +5798,7 @@
           <button onClick={() => setFilterOpen((v) => !v)} aria-expanded={filterOpen}
             aria-label={`필터${activeCount ? ` (${activeCount}개 적용됨)` : ""}`}
             className={`whitespace-nowrap px-3.5 rounded-xl text-sm font-medium border ${activeCount
-              ? "bg-teal-500 border-teal-500 text-white"
+              ? "bg-teal-700 border-teal-700 text-white"
               : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`}>
             필터{activeCount ? ` ${activeCount}` : ""}
           </button>
@@ -5740,10 +5806,10 @@
         <div className="flex gap-2">
           <button onClick={() => setFavOnly((v) => !v)} aria-pressed={favOnly} aria-label="즐겨찾기만 보기"
             className={`flex-1 min-h-[44px] rounded-xl text-sm font-medium border ${favOnly
-              ? "bg-amber-400 border-amber-400 text-white"
+              ? "bg-amber-700 border-amber-700 text-white"
               : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`}>⭐ 즐겨찾기</button>
           <button onClick={() => setShowSlide(true)} aria-label="슬라이드쇼 시작"
-            className="flex-1 min-h-[44px] rounded-xl bg-violet-400 text-white text-sm font-medium">▶ 슬라이드쇼</button>
+            className="flex-1 min-h-[44px] rounded-xl bg-violet-600 text-white text-sm font-medium">▶ 슬라이드쇼</button>
         </div>
 
         {/* 전체 / 사진 / 영상 — 영상은 앨범 1차(006)부터 올릴 수 있다 */}
@@ -5759,7 +5825,7 @@
         {pendingCount > 0 && (
           <button onClick={() => setPendingOnly((v) => !v)} aria-pressed={pendingOnly}
             className={`pending-banner w-full min-h-[44px] rounded-xl px-3 text-sm font-medium text-left border ${pendingOnly
-              ? "bg-amber-400 border-amber-400 text-white"
+              ? "bg-amber-700 border-amber-700 text-white"
               : "bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200"}`}>
             {pendingOnly ? `⏳ 승인 기다리는 사진 ${pendingCount}장만 보는 중 · 전체 보기` : `⏳ 가족이 올린 사진 ${pendingCount}장이 승인을 기다려요 · 보기`}
           </button>
@@ -5772,7 +5838,7 @@
               <button onClick={() => (hideMode ? endHide() : setHideMode(true))} aria-pressed={hideMode}
                 aria-label={hideMode ? "가리기 끝내기" : "사진 가리기 (가족·관람자에게 숨기기)"}
                 className={`flex-1 min-h-[44px] rounded-xl text-sm font-medium border ${hideMode
-                  ? "bg-rose-500 border-rose-500 text-white"
+                  ? "bg-rose-600 border-rose-600 text-white"
                   : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`}>
                 {hideMode ? "🙈 가리기 끝" : "🙈 사진 가리기"}
               </button>
@@ -5808,7 +5874,7 @@
             <div className="flex gap-1.5 overflow-x-auto no-scrollbar" role="tablist" aria-label="카테고리 필터">
               {cats.map((c) => (
                 <button key={c.v} role="tab" aria-selected={cat === c.v} onClick={() => setCat(c.v)}
-                  className={`whitespace-nowrap px-3 py-2 rounded-full text-[12px] font-medium ${cat === c.v ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-700 text-slate-500 dark:text-slate-300 border border-slate-200 dark:border-slate-600"}`}>{c.l}</button>
+                  className={`whitespace-nowrap px-3 py-2 rounded-full text-[12px] font-medium ${cat === c.v ? "bg-teal-700 text-white" : "bg-white dark:bg-slate-700 text-slate-500 dark:text-slate-300 border border-slate-200 dark:border-slate-600"}`}>{c.l}</button>
               ))}
             </div>
 
@@ -5844,7 +5910,10 @@
           </Card>
         )}
 
-        {calView ? null : !photos ? <Spinner /> : list.length === 0 ? (
+        {seeking && list.length > 0 && !calView && <p className="text-center text-xs text-slate-400" role="status">나머지 사진에서도 찾는 중…</p>}
+        {calView ? null : !photos ? <Spinner /> : list.length === 0 && seeking ? (
+          <Card className="p-8 text-center text-sm text-slate-400"><span role="status">찾는 중…</span></Card>
+        ) : list.length === 0 ? (
           <Card className="p-8 text-center text-sm text-slate-400">{favOnly ? <>즐겨찾기한 사진이 없어요.<br />사진 오른쪽 아래 ☆ 를 누르면 여기 모여요.</> : q || from || to ? "검색 결과가 없어요." : <>아직 사진이 없어요.<br />{canUpload ? "아래 + 버튼으로 추가해보세요." : "가족이 올린 사진이 여기에 보여요."}</>}</Card>
         ) : (
           <>
@@ -5892,7 +5961,7 @@
         {/* 업로드 FAB */}
         {canUpload && (
           <button onClick={openUpload} aria-label="사진 업로드"
-            className="gallery-add fixed bottom-24 right-1/2 translate-x-[195px] sm:right-[calc(50%-215px)] w-14 h-14 rounded-full bg-teal-500 text-white text-3xl shadow-lg flex items-center justify-center active:scale-95 z-20">+</button>
+            className="gallery-add fixed bottom-24 right-1/2 translate-x-[195px] sm:right-[calc(50%-215px)] w-14 h-14 rounded-full bg-teal-700 text-white text-3xl shadow-lg flex items-center justify-center active:scale-95 z-20">+</button>
         )}
 
         {detail != null && (
@@ -6380,6 +6449,10 @@
       setList(null); setOff(false); setText("");
       if (mediaId && sb) load(mediaId).catch(() => setList([]));
     }, [mediaId]);
+    // 작은 폰에서 댓글 칸이 화면 아래나 자판에 가려지지 않게 (글자가 16px 보다 작으면 아이폰이 화면을 확대한다)
+    const boxRef = useRef();
+    const showBox = (block) => { const el = boxRef.current; if (el && el.scrollIntoView) el.scrollIntoView({ block }); };
+    useEffect(() => { if (open && list) showBox("nearest"); }, [open, !!list]);
     if (off || !sb) return null;
     const send = async () => {
       const body = text.trim();
@@ -6433,7 +6506,8 @@
           </ul>
         )}
         <div className="flex gap-2">
-          <input className={inputCls + " flex-1 py-2 text-sm"} value={text} maxLength={500}
+          <input ref={boxRef} className={inputCls + " flex-1 min-w-0"} value={text} maxLength={500}
+            onFocus={() => setTimeout(() => showBox("center"), 350)}
             onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
             placeholder="댓글 달기…" aria-label="댓글 내용" />
           <Btn onClick={send} disabled={busy || !text.trim()} className="text-sm py-2 px-4">{busy ? "…" : "등록"}</Btn>
@@ -6660,7 +6734,7 @@
     const changeVis = async (vis, msg) => {
       if (visBusy) return;
       if (vis === "public" && p.vis === "private" && p.uploadedBy !== user.uid
-        && !(await confirm("올린 사람이 '나만보기'로 둔 사진이에요. 가족에게 보이게 할까요?"))) return;
+        && !(await confirm("올린 사람이 '나만보기'로 둔 사진이에요. 가족에게 보이게 할까요?", { title: "다시 보이기", ok: "보이기", variant: "primary" }))) return;
       setVisBusy(true);
       try { await COL.photos().doc(p.id).update({ vis }); toast(msg, "success"); }
       catch (e) { toast(errMsg(e), "error"); }
@@ -6959,7 +7033,7 @@
             {people.length > 0 && (
               <div className="flex flex-wrap gap-2 mb-2">
                 {people.map((n) => (
-                  <span key={n} className="px-3 py-1.5 rounded-full text-sm bg-violet-400 text-white flex items-center gap-1">
+                  <span key={n} className="px-3 py-1.5 rounded-full text-sm bg-violet-600 text-white flex items-center gap-1">
                     {n}<button type="button" onClick={() => setPeople((p) => p.filter((x) => x !== n))} aria-label={`${n} 제거`}
                       className="w-11 h-11 -mr-3 flex items-center justify-center text-base">×</button>
                   </span>
@@ -7812,7 +7886,7 @@
               <button key={c.n} onClick={() => copy(c)}
                 aria-label={c.title + " SQL 복사" + (ok ? " (복사했음)" : "")}
                 className={`py-3 rounded-xl text-sm font-bold ${ok
-                  ? "bg-teal-500 text-white"
+                  ? "bg-teal-700 text-white"
                   : "bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200"}`}>
                 {ok ? "✓" : c.n}
               </button>
@@ -7829,7 +7903,7 @@
         {open && (
           <div className="space-y-2">
             <button onClick={() => copy({ n: 0, title: "전체", sql: pack.all })}
-              className="w-full py-3 rounded-xl bg-violet-400 text-white text-sm font-medium">
+              className="w-full py-3 rounded-xl bg-violet-600 text-white text-sm font-medium">
               전체 한 번에 복사 (버벅이면 조각으로 하세요)
             </button>
             {done.length > 0 && (
@@ -7867,7 +7941,7 @@
                   return (
                     <button key={AL.sqlDoneKey(c)} onClick={() => copy(c)}
                       aria-label={`${albumPack.label} ${c.n}번 SQL 복사${ok ? " (복사했음)" : ""}`}
-                      className={`py-3 rounded-xl text-sm font-bold ${ok ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200"}`}>
+                      className={`py-3 rounded-xl text-sm font-bold ${ok ? "bg-teal-700 text-white" : "bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200"}`}>
                       {ok ? "✓" : c.n}
                     </button>
                   );
@@ -7875,7 +7949,7 @@
               </div>
               {albumPack.all && (
                 <button onClick={() => copy({ n: "006-all", title: albumPack.label + " 전체", sql: albumPack.all })}
-                  className="w-full py-3 rounded-xl bg-violet-400 text-white text-sm font-medium">{albumPack.label} 전체 한 번에 복사</button>
+                  className="w-full py-3 rounded-xl bg-violet-600 text-white text-sm font-medium">{albumPack.label} 전체 한 번에 복사</button>
               )}
             </>
           )}
@@ -7890,7 +7964,7 @@
                 const ok = done.includes(AL.sqlDoneKey(c));
                 return (
                   <button key={AL.sqlDoneKey(c)} onClick={() => copy(c)} aria-label={`${g.label} ${c.n}번 SQL 복사${ok ? " (복사했음)" : ""}`}
-                    className={`py-3 rounded-xl text-sm font-bold ${ok ? "bg-teal-500 text-white" : "bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200"}`}>
+                    className={`py-3 rounded-xl text-sm font-bold ${ok ? "bg-teal-700 text-white" : "bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200"}`}>
                     {ok ? "✓" : c.n}
                   </button>
                 );
@@ -8899,9 +8973,9 @@
 
                     {pending ? (
                       <div className="flex flex-wrap gap-1.5 mt-2">
-                        <button onClick={() => approveUser(u, "viewer")} className="text-xs px-3 min-h-[44px] rounded-lg bg-teal-500 text-white font-medium">✓ 관람전용 승인</button>
-                        <button onClick={() => approveUser(u, "family")} className="text-xs px-3 min-h-[44px] rounded-lg bg-sky-500 text-white font-medium">✓ 가족 승인</button>
-                        {owner && <button onClick={() => approveUser(u, "member")} className="text-xs px-3 min-h-[44px] rounded-lg bg-violet-400 text-white font-medium">✓ 구성원 승인</button>}
+                        <button onClick={() => approveUser(u, "viewer")} className="text-xs px-3 min-h-[44px] rounded-lg bg-teal-700 text-white font-medium">✓ 관람전용 승인</button>
+                        <button onClick={() => approveUser(u, "family")} className="text-xs px-3 min-h-[44px] rounded-lg bg-sky-700 text-white font-medium">✓ 가족 승인</button>
+                        {owner && <button onClick={() => approveUser(u, "member")} className="text-xs px-3 min-h-[44px] rounded-lg bg-violet-600 text-white font-medium">✓ 구성원 승인</button>}
                         <button onClick={() => toggleDisabled(u)} className="text-xs px-3 min-h-[44px] rounded-lg bg-amber-100 text-amber-600">거절(차단)</button>
                         {u.uid !== user.uid && <button onClick={() => deleteUser(u)} className="text-xs px-3 min-h-[44px] rounded-lg bg-rose-100 text-rose-600">🗑️ 삭제</button>}
                       </div>
@@ -8917,7 +8991,7 @@
                             <div className="flex flex-wrap gap-1.5">
                               {(owner ? ["viewer", "family", "member", "admin"] : ["viewer", "family"]).map((r) => (
                                 <button key={r} onClick={() => setRole(u, r)} aria-pressed={roleKey(u) === r}
-                                  className={`text-xs px-3 min-h-[44px] rounded-lg border ${roleKey(u) === r ? "bg-teal-500 border-teal-500 text-white" : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`}>
+                                  className={`text-xs px-3 min-h-[44px] rounded-lg border ${roleKey(u) === r ? "bg-teal-700 border-teal-700 text-white" : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`}>
                                   {roleLabel(r)}
                                 </button>
                               ))}
@@ -9012,7 +9086,7 @@
         </div>
         {link && <input className={inputCls + " text-xs"} value={link} readOnly onFocus={(e) => e.target.select()} aria-label="초대 링크" />}
         <div className="grid grid-cols-3 gap-1.5">
-          <button onClick={share} disabled={!code || busy} className="text-xs px-2 min-h-[44px] rounded-lg bg-teal-500 text-white font-medium disabled:opacity-40">💌 초대 링크 공유</button>
+          <button onClick={share} disabled={!code || busy} className="text-xs px-2 min-h-[44px] rounded-lg bg-teal-700 text-white font-medium disabled:opacity-40">💌 초대 링크 공유</button>
           <button onClick={reset} disabled={busy} className="text-xs px-2 min-h-[44px] rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">새 코드 (7일)</button>
           <button onClick={revoke} disabled={!code || busy} className="text-xs px-2 min-h-[44px] rounded-lg bg-rose-100 text-rose-600 disabled:opacity-40">초대 취소</button>
         </div>
@@ -9137,7 +9211,7 @@
     { id: "widget",   icon: "📱", label: "D-day 위젯",  desc: "홈화면에 띄우기" },
     { id: "backup",   icon: "💾", label: "데이터 백업", desc: "내보내기 · 가져오기", adminOnly: true },
     { id: "storage",  icon: "📦", label: "저장 공간",   desc: "용량 · 데스크탑 하드에 원본", adminOnly: true },
-    { id: "dbfix",    icon: "🛠", label: "DB 보안 수정",  desc: "Supabase 에 붙여넣을 SQL", adminOnly: true },
+    { id: "dbfix",    icon: "🛠", label: "DB 보안 수정",  desc: "관리자 도구", adminOnly: true },
     { id: "settings", icon: "⚙️", label: "설정",        desc: "화면 · 단위 · 계정" },
   ];
 
@@ -9209,7 +9283,7 @@
     const navs = [
       { id: "gallery", icon: "🖼️", label: "갤러리" },
       { id: "letters", icon: "💌", label: "편지" },
-      { id: "medals", icon: "🏅", label: "메달" },
+      { id: "medals", icon: "🏅", label: "메달·알림" },
     ];
     return (
       <div className="app-shell tablet-shell bg-warm">
@@ -9217,6 +9291,7 @@
         <MedalWatcher />
         <EgressStarter />
         <PushPrompt />
+        <InstallBanner forPush />
         <DbHealthBanner />
         <main className="app-main">
           <div className="px-4 pt-3">
@@ -10014,7 +10089,7 @@ Script.complete();
             <div className="text-5xl mb-3">🙏</div>
             <p className="font-bold text-slate-800 dark:text-white">일시적인 오류가 발생했어요</p>
             <pre className="text-[12px] text-slate-400 mt-2 whitespace-pre-wrap max-w-full overflow-auto">{(this.state.err && (this.state.err.message || String(this.state.err)))}</pre>
-            <button onClick={() => this.setState({ err: null })} className="mt-4 px-5 py-3 rounded-xl bg-teal-500 text-white">다시 시도</button>
+            <button onClick={() => this.setState({ err: null })} className="mt-4 px-5 py-3 rounded-xl bg-teal-700 text-white">다시 시도</button>
             <button onClick={() => location.reload()} className="mt-2 px-5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-sm">새로고침</button>
           </div>
         );
@@ -10062,7 +10137,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.14"></script>
+  <script src="vendor/app-compiled.js?v=9.15"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
