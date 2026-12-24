@@ -30,7 +30,7 @@ import { SV, isSV, applySV, isoOf } from "@/lib/fieldValues";
 import { MAPPERS, FIELD_COL, REC_COLS, ROLE_TO_DB, ROLE_FROM_DB } from "@/repositories/legacyMappers";
 import { createStore } from "@/repositories/legacyStore";
 import { createStorage } from "@/lib/storage";
-import { canSeePhoto, canSeeLetter, likeCountOf, likedByMe } from "@/lib/visibility";
+import { canSeePhoto, canSeeLetter, likeCountOf, likedByMe, isGiftFor } from "@/lib/visibility";
 import { MEDALS, medalStats, earnedMedals, medalProgress, newMedals } from "@/lib/medals";
 import { accessSummary, timeAgo } from "@/lib/access";
 import { milestoneDates, milestoneNow, dayCount } from "@/lib/milestones";
@@ -69,7 +69,7 @@ export const TotoCore = {
   // 비공개 버킷 서명 URL 캐시 · 파일 지우기
   createStorage,
   // 누구에게 무엇을 보여줄지 (진짜 차단은 DB 가 한다)
-  canSeePhoto, canSeeLetter, likeCountOf, likedByMe,
+  canSeePhoto, canSeeLetter, likeCountOf, likedByMe, isGiftFor,
   // 일·주·월 통계와 AI 용 요약 글
   Report,
   // 메달

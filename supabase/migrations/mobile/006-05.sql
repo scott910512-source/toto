@@ -1,4 +1,4 @@
--- 또또 006 앨범 · 5/21 조각
+-- 또또 006 앨범 · 5/22 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
@@ -14,7 +14,7 @@ begin
        when auth.uid() = any(coalesce(liked_by,'{}')) then array_remove(liked_by, auth.uid())
        else array_append(coalesce(liked_by,'{}'), auth.uid()) end
    where id = p_media and family_id = public.my_family_id()
-     and public.can_see_media_vis(vis, uploaded_by)
+     and public.can_see_media_vis(vis, uploaded_by, gift_to)
    returning liked_by into v;
   if v is null then raise exception '사진을 찾을 수 없습니다.'; end if;
   return v;
@@ -28,7 +28,7 @@ begin
   if not public.can_view() then raise exception '권한이 없습니다.'; end if;
   update public.media set favorite = not favorite
    where id = p_media and family_id = public.my_family_id()
-     and public.can_see_media_vis(vis, uploaded_by)
+     and public.can_see_media_vis(vis, uploaded_by, gift_to)
    returning favorite into v;
   if v is null then raise exception '사진을 찾을 수 없습니다.'; end if;
   return v;
@@ -42,7 +42,7 @@ language sql stable security definer set search_path = public as $$
       from public.media m
      where p in (m.storage_path, m.preview_path, m.thumb_path)
        and m.family_id = public.my_family_id()
-       and public.can_see_media_vis(m.vis, m.uploaded_by)
+       and public.can_see_media_vis(m.vis, m.uploaded_by, m.gift_to)
        and (
          p in (m.preview_path, m.thumb_path)
          or (nullif(m.preview_path, '') is null and m.type is distinct from 'video')

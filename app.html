@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.21"></script>
+  <script src="vendor/toto-core.js?v=9.22"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.21"></script>
+  <script src="vendor/toto-sql.js?v=9.22"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.21" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.22" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -194,6 +194,28 @@
     .fade-in { animation: fadeIn .18s ease-out; }
     @keyframes slideUp { from { transform: translateY(16px); opacity:0 } to { transform: translateY(0); opacity:1 } }
     .slide-up { animation: slideUp .22s ease-out; }
+    /* 🎀 나에게 온 사진 (v9.22) — 금빛·분홍 리본 테두리 + 나비 리본 + 한 번 흩날리는 꽃가루 */
+    .gift-frame{position:absolute;inset:0;z-index:5;pointer-events:none;padding:4px;border-radius:.75rem;
+      background:linear-gradient(120deg,#f43f5e,#fbbf24 22%,#fff1b8 34%,#f472b6 52%,#fbbf24 72%,#fff1b8 82%,#f43f5e);
+      background-size:260% 260%;animation:giftShine 5s linear infinite;
+      -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;
+      mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+    .gift-bow{position:absolute;pointer-events:none;filter:drop-shadow(0 2px 3px rgba(80,0,30,.45))}
+    .gift-card-bow{top:-7px;left:-7px;width:46px;z-index:11;transform:rotate(-18deg)}
+    .gift-tag{position:absolute;left:6px;bottom:6px;z-index:10;pointer-events:none;font-size:12px;font-weight:700;line-height:1;white-space:nowrap;
+      padding:4px 7px;border-radius:999px;color:#7a0b32;background:linear-gradient(90deg,#fff1b8,#fbcfe8);box-shadow:0 1px 3px rgba(0,0,0,.35)}
+    .gift-tag.gift-tag-up{bottom:28px}
+    .gift-stage{position:absolute;inset:0;z-index:6;overflow:hidden;pointer-events:none}
+    .gift-stage .gift-frame{border-radius:0;padding:6px}
+    .gift-band{position:absolute;top:0;width:55%;height:auto}
+    .gift-band-l{left:0}.gift-band-r{right:0;transform:scaleX(-1)}
+    .gift-stage .gift-bow{top:4px;left:50%;width:112px;margin-left:-56px;transform-origin:50% 20%;animation:giftPop .7s cubic-bezier(.2,1.6,.4,1) both}
+    .gift-bit{position:absolute;top:-14px;width:8px;height:12px;border-radius:2px;opacity:0;animation:giftFall 2.6s ease-in forwards}
+    .gift-banner{color:#7a0b32;background:linear-gradient(90deg,#ffe4e6,#fff1b8 50%,#fbcfe8);border:1px solid #f9a8d4}
+    @keyframes giftShine{to{background-position:260% 0}}
+    @keyframes giftPop{from{transform:scale(.2) rotate(-14deg);opacity:0}to{transform:none;opacity:1}}
+    @keyframes giftFall{0%{opacity:0;transform:none}8%{opacity:1}80%{opacity:1}100%{opacity:0;transform:translateY(62vh) rotate(540deg)}}
+    @media (prefers-reduced-motion:reduce){.gift-frame,.gift-stage .gift-bow{animation:none}.gift-bit{display:none}}
     /* 슬라이드쇼: 부드러운 크로스페이드 + 느린 켄번즈 줌 */
     @keyframes slideFade { from { opacity: 0 } to { opacity: 1 } }
     @keyframes kenburns { from { transform: scale(1) } to { transform: scale(1.08) } }
@@ -512,7 +534,7 @@
     errMsg, diagnoseConfig, inspectBackup, verifyBackup,
     SV, isSV, applySV, isoOf,
     MAPPERS, FIELD_COL, ROLE_TO_DB, ROLE_FROM_DB,
-    canSeePhoto, canSeeLetter, likeCountOf, likedByMe,
+    canSeePhoto, canSeeLetter, likeCountOf, likedByMe, isGiftFor,
     MEDALS, medalStats, earnedMedals, newMedals, accessSummary, timeAgo,
     milestoneNow, dayCount,
     tempStage, fhrCheck, crlGuide, roleLabel,
@@ -526,7 +548,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.21";
+  const APP_VERSION = "v9.22";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -2620,7 +2642,7 @@
                   aria-label={`${photoDay(p)} ${AL.isVideo(p) ? "영상" : "사진"} 보기`}>
                   {(p.thumbUrl || p.url) ? <img src={p.thumbUrl || p.url} alt={p.caption || "최근 사진"} className="w-full h-full object-cover" />
                     : <span className="absolute inset-0 flex items-center justify-center text-2xl" aria-hidden="true">{AL.isVideo(p) ? "🎬" : "🖼️"}</span>}
-                  <LimitedFrame photo={p} className="rounded-lg" />
+                  <LimitedFrame photo={p} uid={user.uid} className="rounded-lg" />
                   {AL.isVideo(p) && <span className="absolute bottom-1 right-1 text-[12px] bg-black/60 text-white rounded-full px-1.5">▶ {AL.fmtDuration(p.durationSec)}</span>}
                   {ageTag(baby, p.takenAt || p.createdAt) && <span className="absolute top-1 left-1 text-[12px] bg-black/50 text-white rounded-full px-1.5">{ageTag(baby, p.takenAt || p.createdAt)}</span>}
                 </button>
@@ -4850,6 +4872,7 @@
     const [caption, setCaption] = useState("");    // 한 줄 메모
     const [tags, setTags] = useState([]);
     const [vis, setVis] = useState(AL.defaultVis(true));
+    const [giftTo, setGiftTo] = useState([]);   // 🎁 지정한 사람만
     const [albumId, setAlbumId] = useState(null);
     const [place, setPlace] = useState("");
     const [shareOriginal, setShareOriginal] = useState(false);
@@ -4904,7 +4927,7 @@
 
     useLayoutEffect(() => {
       if (!open) return;
-      setItems([]); setCategory(defaultCategory); setCaption(""); setTags([]); setVis(AL.defaultVis(true));
+      setItems([]); setCategory(defaultCategory); setCaption(""); setTags([]); setVis(AL.defaultVis(true)); setGiftTo([]);
       setAlbumId(null); setPlace(""); setShareOriginal(false); setBusy(false);
       if (captured) intake([captured]);
     }, [open]);
@@ -4947,7 +4970,7 @@
         caption: caption.trim(), category, albumId: asViewer ? null : albumId, people: [], place: place || "",
         gps: shareOriginal && it.kind === "image" ? it.gps || null : null,
         takenAt: isNaN(when.getTime()) ? new Date() : when,
-        vis: asViewer ? "pending" : AL.visForDb(vis, true), tags: AL.cleanTags(tags), type: it.kind,
+        vis: asViewer ? "pending" : AL.visForDb(vis, true), ...(!asViewer && vis === "gift" ? { giftTo } : {}), tags: AL.cleanTags(tags), type: it.kind,
         ...(it.kind === "video" ? { durationSec: AL.durationForDb(it.dur) } : {}),
         createdAt: TS(),
         ...cols,
@@ -4965,6 +4988,7 @@
         if (skipped) { toast(`이미 올린 사진이라 ${skipped}장 모두 건너뛰었어요.`, "info"); onClose(); return; }
         toast(items.length ? "올릴 수 있는 파일이 없어요." : "사진이나 영상을 골라 주세요.", "error"); return;
       }
+      if (!asViewer && vis === "gift" && !giftTo.length) { toast("🎁 사진을 받을 사람을 골라 주세요.", "error"); return; }
       if (locked.current) return;
       locked.current = true; setBusy(true);
       let ok = 0, fail = 0, fellBack = null;
@@ -5071,6 +5095,7 @@
             <p className="viewer-upload-note text-sm rounded-xl bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200 p-3 leading-relaxed">⏳ 올린 사진은 <b>관리자가 승인한 뒤</b> 가족에게 보여요. 그 전에는 나와 관리자만 볼 수 있어요.</p>
           ) : (<>
           <ChipGroup label="공개 범위" value={vis} onChange={setVis} options={AL.visOptions(true)} />
+          {vis === "gift" && <GiftPicker value={giftTo} onChange={setGiftTo} />}
           <p className="text-[12px] text-slate-400 -mt-2 leading-relaxed">👪 부모만: 엄마·아빠만 봐요 · 👨‍👩‍👧 초대한 가족: 승인한 가족 모두 · 원본 파일은 늘 엄마·아빠만 받을 수 있어요.</p>
           </>)}
           {catOptions.length > 1 ? (
@@ -5288,8 +5313,81 @@
   window.addEventListener("hashchange", () => deepLink.grab());
 
   /* 온 가족이 보는 사진이 아니면(🔒 나만보기·👪 부모만·⏳ 승인 대기·🚩 가리기 요청) 빨간 테두리 (v9.4) */
-  const isLimited = (p) => !!p && (isPrivate(p) || p.vis === "parents" || p.vis === "pending");
-  const LimitedFrame = ({ photo, className = "rounded-xl" }) => isLimited(photo)
+  const isLimited = (p) => !!p && (isPrivate(p) || p.vis === "parents" || p.vis === "pending" || p.vis === "gift");
+  /* 🎀 나에게 온 사진(지정한 사람만)은 빨간 테두리 대신 선물 리본으로 꾸민다 (v9.22) */
+  const GiftBow = ({ className = "" }) => (
+    <svg className={`gift-bow ${className}`} viewBox="0 0 120 100" aria-hidden="true">
+      <path d="M54 44C44 62 34 76 20 92l16-3 7 10c10-16 16-32 19-50z" fill="#be123c" />
+      <path d="M66 44c10 18 20 32 34 48l-16-3-7 10C67 83 61 67 58 49z" fill="#e11d48" />
+      <path d="M58 40C40 10 12 2 6 16s6 44 24 42c14-1 22-8 28-18z" fill="#f43f5e" />
+      <path d="M62 40C80 10 108 2 114 16s-6 44-24 42c-14-1-22-8-28-18z" fill="#f43f5e" />
+      <path d="M56 40C44 24 26 14 18 21s4 26 16 26c9 0 16-2 22-7z" fill="#9f1239" />
+      <path d="M64 40c12-16 30-26 38-19s-4 26-16 26c-9 0-16-2-22-7z" fill="#9f1239" />
+      <path d="M10 17C16 6 38 16 52 34M110 17C104 6 82 16 68 34" fill="none" stroke="#fde68a" strokeWidth="3" strokeLinecap="round" />
+      <rect x="49" y="29" width="22" height="24" rx="8" fill="#fbbf24" />
+      <path d="M54 33c-2 5-2 11 0 16" fill="none" stroke="#fff7d6" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+  const GIFT_COLORS = ["#fbbf24", "#f43f5e", "#f9a8d4", "#fde68a", "#fb7185", "#ffffff"];
+  const GiftBand = ({ side }) => (
+    <svg className={`gift-band gift-band-${side}`} viewBox="0 0 200 60" aria-hidden="true">
+      <path d="M0 0h26c30 34 110 40 174 20v14C130 56 34 50 0 14z" fill="#e11d48" />
+      <path d="M0 5h12c36 36 122 40 188 20" fill="none" stroke="#fde68a" strokeWidth="2.5" />
+    </svg>
+  );
+  /* 크게 볼 때 — 사진 위쪽에 리본을 두르고 꽃가루를 한 번 뿌린다. 누르기·넘기기는 그대로 된다 */
+  const GiftStage = () => (
+    <div className="gift-stage" aria-hidden="true">
+      <span className="gift-frame" />
+      <GiftBand side="l" /><GiftBand side="r" />
+      <GiftBow />
+      {Array.from({ length: 22 }, (_, i) => (
+        <span key={i} className="gift-bit" style={{ left: `${(i * 29 + 5) % 98}%`, background: GIFT_COLORS[i % GIFT_COLORS.length], animationDelay: `${(i % 8) * 0.14}s` }} />
+      ))}
+    </div>
+  );
+  /* 고를 수 있는 가족 (엄마·아빠에게만 온다). open 일 때 한 번 읽는다 */
+  const useGiftPeople = (on) => {
+    const [people, setPeople] = useState(null);
+    useEffect(() => {
+      if (!on || !sb) return;
+      let alive = true;
+      sb.rpc("gift_people").then(({ data, error }) => { if (alive) setPeople(!error && Array.isArray(data) ? data : false); }, () => { if (alive) setPeople(false); });
+      return () => { alive = false; };
+    }, [on]);
+    return people;
+  };
+  const GiftPicker = ({ value, onChange }) => {
+    const people = useGiftPeople(true);
+    return (
+      <div className="gift-picker rounded-xl border border-pink-200 dark:border-pink-800 bg-pink-50 dark:bg-pink-900/20 p-3 space-y-2" role="group" aria-label="사진 받을 사람">
+        <p className="text-sm font-medium text-slate-700 dark:text-slate-200">🎀 누구에게 줄까요?</p>
+        {people == null ? <p className="text-[12px] text-slate-500 dark:text-slate-300">가족을 불러오는 중…</p>
+          : people === false ? <p className="text-[12px] text-rose-600 dark:text-rose-300">가족 목록을 못 불러왔어요. 창을 닫고 다시 열어 주세요.</p>
+          : !people.length ? <p className="text-[12px] text-slate-500 dark:text-slate-300">아직 초대한 가족이 없어요.</p> : (
+          <div className="flex flex-wrap gap-2">
+            {people.map((x) => {
+              const on = value.includes(x.id);
+              return (
+                <button key={x.id} type="button" aria-pressed={on} onClick={() => onChange(on ? value.filter((v) => v !== x.id) : [...value, x.id])}
+                  className={`px-4 min-h-[44px] rounded-full text-sm font-medium border ${on ? "bg-pink-700 border-pink-700 text-white" : "bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`}>{on ? "🎁 " : ""}{x.name}</button>
+              );
+            })}
+          </div>
+        )}
+        <p className="text-[12px] text-slate-500 dark:text-slate-300">고른 사람과 엄마·아빠만 봐요. 받은 사람에게는 리본이 달려 보여요.</p>
+      </div>
+    );
+  };
+  /* 부모 화면: 누구에게 준 사진인지 */
+  const GiftToLine = ({ photo }) => {
+    const people = useGiftPeople(true);
+    const names = (people || []).filter((x) => (photo.giftTo || []).includes(x.id)).map((x) => x.name);
+    return <p className="gift-to gift-banner rounded-xl px-3 py-2 text-sm font-medium">🎁 {names.length ? `${names.join(" · ")}에게만 보이는 사진이에요` : "지정한 사람만 보이는 사진이에요"}</p>;
+  };
+  const LimitedFrame = ({ photo, uid, className = "rounded-xl" }) => isGiftFor(photo, uid)
+    ? <><span className={`gift-frame ${className}`} aria-hidden="true" /><GiftBow className="gift-card-bow" /></>
+    : isLimited(photo)
     ? <span className={`limited-frame absolute inset-0 z-[5] border-[3px] border-red-500 pointer-events-none ${className}`} aria-hidden="true" /> : null;
 
   const PhotoCard = ({ photo, saved, uid, onOpen, picked }) => {
@@ -5297,13 +5395,14 @@
     const picking = picked !== undefined;   // 가리기 모드: 누르면 열지 않고 고른다
     const toast = useToast();
     const video = AL.isVideo(photo);
-    const hidden = photo.vis === "pending" ? (photo.flagAt ? "🚩" : "⏳") : isPrivate(photo) ? "🔒" : photo.vis === "parents" ? "👪" : null;
+    const hidden = photo.vis === "pending" ? (photo.flagAt ? "🚩" : "⏳") : isPrivate(photo) ? "🔒" : photo.vis === "parents" ? "👪" : photo.vis === "gift" && !isGiftFor(photo, uid) ? "🎁" : null;
+    const mine = isGiftFor(photo, uid);
     return (
       <div className="photo-card relative group">
-        {hidden && <span className="absolute top-1 left-1 z-10 text-[12px] bg-black/45 text-white rounded-full px-1 py-0.5 pointer-events-none" title={hidden === "⏳" ? "승인 대기" : hidden === "🚩" ? "가리기 요청" : hidden === "🔒" ? "나만보기" : "부모만"} aria-label={hidden === "⏳" ? "승인 대기" : hidden === "🚩" ? "가리기 요청" : undefined}>{hidden}</span>}
+        {hidden && <span className="absolute top-1 left-1 z-10 text-[12px] bg-black/45 text-white rounded-full px-1 py-0.5 pointer-events-none" title={hidden === "🎁" ? "지정한 사람만" : hidden === "⏳" ? "승인 대기" : hidden === "🚩" ? "가리기 요청" : hidden === "🔒" ? "나만보기" : "부모만"} aria-label={hidden === "⏳" ? "승인 대기" : hidden === "🚩" ? "가리기 요청" : undefined}>{hidden}</span>}
         <button onClick={onOpen} className={`block w-full relative${picked ? " ring-4 ring-rose-400 rounded-xl" : ""}`}
           aria-pressed={picking ? !!picked : undefined}
-          aria-label={picking ? `${photo.uploaderName}님의 ${video ? "영상" : "사진"} 고르기` : `${photo.uploaderName}님의 ${video ? "영상" : "사진"} 열기`}>
+          aria-label={picking ? `${photo.uploaderName}님의 ${video ? "영상" : "사진"} 고르기` : `${photo.uploaderName}님의 ${video ? "영상" : "사진"} 열기`} aria-description={mine ? "나에게 온 선물 사진" : undefined}>
           {picked && <span className="absolute inset-0 z-10 rounded-xl bg-rose-500/30 flex items-center justify-center text-white text-3xl pointer-events-none" aria-hidden="true">✓</span>}
           {(photo.thumbUrl || photo.url)
             ? <img src={photo.thumbUrl || photo.url} alt={photo.caption || `${photo.uploaderName}님이 올린 ${video ? "영상" : "사진"}`} loading="lazy"
@@ -5321,7 +5420,8 @@
               {cs.unread && <span className="comment-new ml-0.5 bg-rose-600 text-white rounded-full px-1 font-bold leading-tight" aria-hidden="true">N</span>}
             </span>
           )}
-          <LimitedFrame photo={photo} />
+          <LimitedFrame photo={photo} uid={uid} />
+          {mine && <span className={`gift-tag${video && photo.durationSec != null ? " gift-tag-up" : ""}`}>{(photo.giftTo || []).length > 1 ? "🎁 선물" : "🎁 나에게만"}</span>}
           {video && photo.durationSec != null && <span className="video-len absolute bottom-1 left-1 text-[12px] bg-black/55 text-white rounded-full px-1.5 tabular-nums">{AL.isLive(photo) ? "◉ 라이브포토" : AL.fmtDuration(photo.durationSec)}</span>}
         </button>
         {!picking && (
@@ -5678,12 +5778,15 @@
     const applyVis = async (vis) => {
       if (!picked.size) return;
       setHiding(true);
-      let ok = 0;
+      let ok = 0, gifts = 0;
       for (const id of picked) {
+        // 🎁 지정 사진은 한꺼번에 바꾸지 않는다 — 실수로 모두에게 공개되지 않게 (한 장씩 ✏️ 수정에서)
+        if (((photos || []).find((x) => x.id === id) || {}).vis === "gift") { gifts++; continue; }
         try { await COL.photos().doc(id).update({ vis }); ok++; } catch (e) { toast(errMsg(e), "error"); break; }
       }
       setHiding(false);
       if (ok) toast(vis === "public" ? `${ok}장을 다시 가족에게 보이게 했어요.` : `${ok}장을 가렸어요. 가족·관람자에겐 안 보여요.`, "success");
+      if (gifts) toast(`🎁 지정한 사람만 보는 사진 ${gifts}장은 그대로 뒀어요. 바꾸려면 사진을 열어 수정해 주세요.`, "info", { ms: 6000 });
       endHide();
     };
     const hideVis = ready ? "parents" : "private";
@@ -6044,7 +6147,7 @@
     const wakeRef = useRef(null);
 
     // 전체공개 사진만 (초음파/나만보기 제외) → 고르기 설정(기간·사람·영상)
-    const base = useMemo(() => (photos || []).filter((p) => !isPrivate(p) && p.category !== "ultrasound" && p.url), [photos]);
+    const base = useMemo(() => (photos || []).filter((p) => !isPrivate(p) && (p.vis !== "gift" || isGiftFor(p, user.uid)) && p.category !== "ultrasound" && p.url), [photos]);
     const people = useMemo(() => SL.peopleIn(base), [base]);
     const picked = useMemo(() => SL.filterSlides(base, opts), [base, opts]);
     const deck = useMemo(() => {
@@ -6778,7 +6881,8 @@
     const [flagOpen, setFlagOpen] = useState(false);
     const [flagNote, setFlagNote] = useState("");
     useEffect(() => { setFlagOpen(false); setFlagNote(""); }, [p.id]);
-    const canFlag = ready && !isAdmin && (p.vis === "public" || p.vis === "parents");
+    const canFlag = ready && !isAdmin && (p.vis === "public" || p.vis === "parents" || p.vis === "gift");
+    const giftMine = isGiftFor(p, user.uid);
     const sendFlag = async () => {
       if (visBusy) return;
       setVisBusy(true);
@@ -6902,8 +7006,11 @@
             <span className="text-5xl" aria-hidden="true">{isVid ? "🎬" : "🖼️"}</span>
           )}
           <button onClick={next} aria-label="다음 사진" disabled={index === list.length - 1} className="absolute right-2 text-white text-4xl w-12 h-12 disabled:opacity-20 z-10">›</button>
+          {giftMine && <GiftStage key={"g" + p.id} />}
         </div>
         <div className="bg-white dark:bg-slate-800 p-4 space-y-3 shrink-0 overflow-y-auto" style={{ maxHeight: "42vh", paddingBottom: "calc(env(safe-area-inset-bottom) + 1rem)" }}>
+          {giftMine && <p className="gift-mine gift-banner rounded-xl px-3 py-2 text-sm font-bold text-center">🎀 {p.uploaderName || "가족"}님이 {(p.giftTo || []).length > 1 ? "골라서" : "나에게만"} 보낸 {isVid ? "영상" : "사진"}이에요</p>}
+          {p.vis === "gift" && parent && !giftMine && <GiftToLine photo={p} />}
           {/* v9.2 — 사진에 집중: 촬영일·생후 일수 + ⓘ ⋯ / ♡ 💬 👁 ☆ ↓ / 댓글 접기. 나머지는 패널로 */}
           <div className="detail-head flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -7051,6 +7158,7 @@
     const [personInput, setPersonInput] = useState("");
     const [place, setPlace] = useState("");
     const [vis, setVis] = useState("public");
+    const [giftTo, setGiftTo] = useState([]);
     const [albumId, setAlbumId] = useState(null);
     const [takenAt, setTakenAt] = useState("");   // 촬영 시각 — 날짜별 달력·생후 N일이 이걸 본다
     const [busy, setBusy] = useState(false);
@@ -7062,7 +7170,8 @@
       if (!open || !photo) return;
       setCaption(photo.caption || ""); setCategory(photo.category || "baby");
       setPeople(photo.people || []); setPersonInput(""); setPlace(photo.place || "");
-      setVis(photo.vis === "private" ? "private" : (ready && photo.vis === "parents") ? "parents" : "public");
+      setVis(photo.vis === "private" ? "private" : (ready && (photo.vis === "parents" || photo.vis === "gift")) ? photo.vis : "public");
+      setGiftTo(photo.giftTo || []);
       setTags(photo.tags || []);
       setAlbumId(photo.albumId || null);
       setTakenAt(toLocalInput(photo.takenAt || photo.createdAt));
@@ -7078,10 +7187,12 @@
       const when = takenAt ? fromLocalInput(takenAt) : null;
       if (when && isNaN(when.getTime())) { toast("촬영 시각을 확인해 주세요.", "error"); return; }
       if (when && when.getTime() > Date.now() + 5 * 60000) { toast("촬영 시각이 미래예요. 날짜를 확인해 주세요.", "error"); return; }
+      if (vis === "gift" && !giftTo.length) { toast("🎁 사진을 받을 사람을 골라 주세요.", "error"); return; }
       setBusy(true);
       try {
         await COL.photos().doc(photo.id).update({
           caption, category, people, place, placeLower: (place || "").toLowerCase(), vis: AL.visForDb(vis, ready), albumId,
+          ...(vis === "gift" ? { giftTo } : photo.vis === "gift" ? { giftTo: null } : {}),
           ...(when ? { takenAt: when } : {}),
           ...(ready ? { tags: AL.cleanTags(tags) } : {}),
         });
@@ -7094,6 +7205,7 @@
       <Modal open={open} onClose={onClose} title="✏️ 사진 정보 수정">
         <div className="space-y-4">
           <ChipGroup label="공개 범위" value={vis} onChange={setVis} options={AL.visOptions(ready)} />
+          {vis === "gift" && <GiftPicker value={giftTo} onChange={setGiftTo} />}
           {ready && <TagPicker value={tags} onChange={setTags} />}
           <AlbumPicker value={albumId} onChange={setAlbumId} />
           <ChipGroup label="카테고리" value={category} onChange={setCategory}
@@ -9539,7 +9651,7 @@
               people: p.people || [],
               place: p.place || "",
               gps: p.gps || null,
-              vis: p.vis || "public",
+              vis: p.vis === "gift" ? "parents" : p.vis || "public",   // 받는 사람은 옮겨 오지 않는다 → 넓히지 않고 부모만
               takenAt: fsTime(p.takenAt) || fsTime(p.createdAt) || new Date(),
               createdAt: fsTime(p.createdAt) || new Date(),
               ...up,
@@ -10260,7 +10372,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.21"></script>
+  <script src="vendor/app-compiled.js?v=9.22"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

@@ -1,4 +1,4 @@
--- 또또 006 앨범 · 15/21 조각
+-- 또또 006 앨범 · 15/22 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
@@ -20,6 +20,7 @@ declare
   v_only uuid;                   -- 이 사람에게만 (답장 = 편지 쓴 사람)
   v_reply_to uuid;               -- 답글이면 원래 댓글을 쓴 사람
   v_is_reply boolean := false;
+  v_gift uuid[];                 -- 🎁 지정한 사람들
   v_owner_only boolean := false; -- 관리자 + 올린 사람에게만 (댓글·좋아요)
 begin
   if not public.push_from_server() then
@@ -48,7 +49,7 @@ begin
   if v_uid is null or v_fam is null or not public.can_view() then return jsonb_build_object('skip', 'auth'); end if;
   select coalesce(nullif(display_name, ''), '가족') into v_name from public.profiles where id = v_uid;
   if p_kind = 'media' then
-    select m.vis, m.uploaded_by, (m.type = 'video') into v_vis, v_owner, v_ok
+    select m.vis, m.uploaded_by, (m.type = 'video'), m.gift_to into v_vis, v_owner, v_ok, v_gift
       from public.media m
      where m.id = p_ref and m.family_id = v_fam and m.uploaded_by = v_uid
        and m.uploaded_at > now() - interval '30 minutes';
@@ -56,12 +57,15 @@ begin
     if exists (select 1 from public.push_log l where l.kind = 'media' and l.ref = p_ref) then
       return jsonb_build_object('skip', 'dup');
     end if;
-    if exists (select 1 from public.push_log l where l.user_id = v_uid and l.kind = 'media' and l.at > now() - interval '2 minutes') then
+    if v_vis <> 'gift' and exists (select 1 from public.push_log l where l.user_id = v_uid and l.kind = 'media' and l.at > now() - interval '2 minutes') then
       return jsonb_build_object('skip', 'cooldown');
     end if;
     if v_vis = 'pending' then
       v_title := '⏳ 승인할 사진이 있어요';
       v_body := v_name || '님이 ' || case when v_n > 1 then v_n || '장을' else '사진을' end || ' 올렸어요';
+    elsif v_vis = 'gift' then
+      v_title := '🎁 나에게 온 ' || case when v_ok then '영상' else '사진' end;
+      v_body := v_name || '님이 골라서 보냈어요. 열어 보세요 🎀';
     else
       v_title := case when v_ok then '🎬 새 영상' else '📸 새 사진' end;
       v_body := v_name || '님이 ' || case when v_ok then '영상' else '사진' end
@@ -70,8 +74,8 @@ begin
     end if;
     v_url := '#/gallery/p-' || p_ref::text; v_tag := 'media';
   elsif p_kind = 'comment' then
-    select m.vis, m.uploaded_by, left(c.body, 80), m.id::text, c.reply_to is not null, o.user_id
-      into v_vis, v_owner, v_body, v_url, v_is_reply, v_reply_to
+    select m.vis, m.uploaded_by, left(c.body, 80), m.id::text, c.reply_to is not null, o.user_id, m.gift_to
+      into v_vis, v_owner, v_body, v_url, v_is_reply, v_reply_to, v_gift
       from public.media_comments c join public.media m on m.id = c.media_id
       left join public.media_comments o on o.id = c.reply_to
      where c.id = p_ref and c.family_id = v_fam and c.user_id = v_uid
@@ -81,10 +85,10 @@ begin
     v_url := '#/gallery/p-' || v_url; v_tag := 'comment';     -- 누르면 그 사진이 열린다
     v_owner_only := true;
   elsif p_kind = 'like' then
-    select m.vis, m.uploaded_by into v_vis, v_owner
+    select m.vis, m.uploaded_by, m.gift_to into v_vis, v_owner, v_gift
       from public.media m
      where m.id = p_ref and m.family_id = v_fam and v_uid = any(coalesce(m.liked_by, '{}'))
-       and public.can_see_media_vis(m.vis, m.uploaded_by);
+       and public.can_see_media_vis(m.vis, m.uploaded_by, m.gift_to);
     if v_owner is null then return jsonb_build_object('skip', 'not_found'); end if;
     v_key := md5('like:' || p_ref::text || ':' || v_uid::text)::uuid;
     v_title := '❤️ 좋아요';
@@ -136,9 +140,10 @@ begin
     from public.push_subs s
    where exists (select 1 from public.family_members fm where fm.user_id = s.user_id and fm.family_id = v_fam)
      and coalesce(s.prefs ->> p_kind, 'true') <> 'false'
-     and public.push_can_see(s.user_id, v_fam, v_vis, v_owner)
+     and public.push_can_see(s.user_id, v_fam, v_vis, v_owner, v_gift)
      and case
            when v_only is not null then s.user_id = v_only            -- 답장: 편지 쓴 사람만 (본인이어도)
+           when p_kind = 'media' and v_vis = 'gift' then s.user_id <> v_uid and s.user_id = any(v_gift)   -- 🎁 받는 사람만
            when v_owner_only then s.user_id <> v_uid                  -- 댓글·좋아요: 관리자와 사진 올린 사람
              and (exists (select 1 from public.family_members p where p.user_id = s.user_id and p.family_id = v_fam and p.role = 'admin')
                   or (v_is_reply and s.user_id = v_reply_to)          -- 답글: 원래 댓글 쓴 사람

@@ -69,7 +69,7 @@ export const PENDING_VERSION = 7;
 /* ── 공개 범위 ─────────────────────────────────────────────────────────── */
 
 /** pending = 관람자가 올려 관리자 승인을 기다리는 사진 (006 9장). 앱이 고르는 값은 아니다 */
-export type Vis = "parents" | "public" | "private" | "pending";
+export type Vis = "parents" | "public" | "private" | "pending" | "gift";
 
 export interface VisOption { value: Vis; label: string }
 
@@ -80,6 +80,7 @@ export function visOptions(ready: boolean): VisOption[] {
     { value: "parents", label: "👪 부모만" },
     { value: "public", label: "👨‍👩‍👧 초대한 가족" },
     { value: "private", label: "🔒 나만보기" },
+    { value: "gift", label: "🎁 지정한 사람만" },
   ];
 }
 
@@ -93,11 +94,13 @@ export function visForDb(vis: unknown, ready: boolean): Vis {
   const v = String(vis || "public");
   if (v === "private") return "private";
   if (v === "parents") return ready ? "parents" : "public";
+  if (v === "gift") return ready ? "gift" : "private";   // 준비 전이면 넓히지 않는다
   return "public";
 }
 
 export const VIS_LABEL: Record<Vis, string> = {
   parents: "👪 부모만", public: "👨‍👩‍👧 초대한 가족", private: "🔒 나만보기", pending: "⏳ 승인 대기",
+  gift: "🎁 지정한 사람만",
 };
 
 /* ── 크기·길이 제한 ────────────────────────────────────────────────────── */

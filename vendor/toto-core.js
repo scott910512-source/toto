@@ -316,6 +316,7 @@ var TotoCoreBundle = function(exports) {
     place: "place",
     gps: "gps",
     vis: "vis",
+    giftTo: "gift_to",
     likedBy: "liked_by",
     favorite: "favorite",
     width: "width",
@@ -348,6 +349,7 @@ var TotoCoreBundle = function(exports) {
       place: r.place || "",
       gps: r.gps || null,
       vis: r.vis || "public",
+      giftTo: Array.isArray(r.gift_to) ? r.gift_to : [],
       likedBy: r.liked_by || [],
       favorite: !!r.favorite,
       width: r.width,
@@ -1214,11 +1216,15 @@ var TotoCoreBundle = function(exports) {
     };
   }
   const isPrivate = (vis) => (vis || "public") === "private";
+  function isGiftFor(p, uid) {
+    return !!p && !!uid && p.vis === "gift" && Array.isArray(p.giftTo) && p.giftTo.includes(uid);
+  }
   function canSeePhoto(p, uid, isAdmin, isParent2 = isAdmin) {
     if (!p) return false;
     if (isAdmin) return true;
     if ((p.vis || "") === "parents") return isParent2;
     if ((p.vis || "") === "pending") return !!uid && p.uploadedBy === uid;
+    if ((p.vis || "") === "gift") return isParent2 || isGiftFor(p, uid);
     if (!isPrivate(p.vis)) return true;
     return !!uid && p.uploadedBy === uid;
   }
@@ -1595,7 +1601,8 @@ var TotoCoreBundle = function(exports) {
     return [
       { value: "parents", label: "👪 부모만" },
       { value: "public", label: "👨‍👩‍👧 초대한 가족" },
-      { value: "private", label: "🔒 나만보기" }
+      { value: "private", label: "🔒 나만보기" },
+      { value: "gift", label: "🎁 지정한 사람만" }
     ];
   }
   const defaultVis = (_ready) => "public";
@@ -1603,13 +1610,15 @@ var TotoCoreBundle = function(exports) {
     const v = String(vis || "public");
     if (v === "private") return "private";
     if (v === "parents") return ready ? "parents" : "public";
+    if (v === "gift") return ready ? "gift" : "private";
     return "public";
   }
   const VIS_LABEL = {
     parents: "👪 부모만",
     public: "👨‍👩‍👧 초대한 가족",
     private: "🔒 나만보기",
-    pending: "⏳ 승인 대기"
+    pending: "⏳ 승인 대기",
+    gift: "🎁 지정한 사람만"
   };
   const MIB = 1024 * 1024;
   const PHOTO_MAX_BYTES = 20 * MIB;
@@ -2382,6 +2391,7 @@ var TotoCoreBundle = function(exports) {
     canSeeLetter,
     likeCountOf,
     likedByMe,
+    isGiftFor,
     // 일·주·월 통계와 AI 용 요약 글
     Report,
     // 메달

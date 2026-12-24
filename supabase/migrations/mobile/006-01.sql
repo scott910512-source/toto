@@ -1,4 +1,4 @@
--- 또또 006 앨범 · 1/21 조각
+-- 또또 006 앨범 · 1/22 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
@@ -22,17 +22,18 @@ alter table public.media add column if not exists duration_sec numeric;
 
 create index if not exists media_tags_idx on public.media using gin (tags);
 
+alter table public.media add column if not exists gift_to uuid[];   -- 🎁 vis = 'gift' 일 때 볼 수 있는 사람들
 do $checks$
 begin
   if exists (select 1 from pg_constraint
               where conrelid = 'public.media'::regclass and conname = 'media_vis_check'
-                and pg_get_constraintdef(oid) not like '%pending%') then
+                and pg_get_constraintdef(oid) not like '%gift%') then
     alter table public.media drop constraint media_vis_check;
   end if;
   if not exists (select 1 from pg_constraint
                   where conrelid = 'public.media'::regclass and conname = 'media_vis_check') then
     alter table public.media add constraint media_vis_check
-      check (vis in ('public', 'private', 'parents', 'pending')) not valid;
+      check (vis in ('public', 'private', 'parents', 'pending', 'gift')) not valid;
   end if;
   if not exists (select 1 from pg_constraint
                   where conrelid = 'public.media'::regclass and conname = 'media_duration_sec_check') then

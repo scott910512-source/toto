@@ -478,6 +478,27 @@ crow() { one "insert into public.media_comments (media_id, family_id, user_id, a
 CM6=$(crow $M6 "$A_GRAND" "귀엽다" null); CR6=$(crow $M6 "$A_ADMIN" "고마워요" "'$CM6'")
 expect "답글 → 댓글 쓴 할머니만 (사진 올린 친척에게 안 샌다)" "$(claimt "$A_ADMIN" comment "$CR6")" "$EP/grand"
 run -At -d "$DB" -c "update public.push_subs set prefs = jsonb_build_object('comment', false) where endpoint = '$EP/family'" >/dev/null
+# 🎁 지정한 사람만 (v9.22) — 할머니에게만 준다
+G1=c1000000-0000-0000-0000-0000000000a1; G2=c1000000-0000-0000-0000-0000000000a2; G3=c1000000-0000-0000-0000-0000000000a3
+gput() { askq "$1" "insert into public.media (id, storage_path, preview_path, thumb_path, type, vis, uploaded_by, family_id, gift_to) values ('$2', '$FA/2026/12/$2_o.jpg', '$FA/2026/12/$2_p.jpg', '$FA/2026/12/$2_t.jpg', 'image', 'gift', '$1', '$FA', $3) returning 'ok'" authenticated commit; }
+gsee() { askq "$1" "select count(*) from public.media where id = '$G1'"; }
+gfile() { askq "$1" "select public.can_read_media_path('$FA/2026/12/${G1}_$2.jpg')::text"; }
+expect "엄마가 할머니에게만 사진 등록"                 "$(gput "$A_PARENT" $G1 "array['$A_GRAND'::uuid]")" ok
+expect "할머니·엄마·아빠만 본다 (다른 친척·다른집·차단 X)" "$(gsee "$A_GRAND")|$(gsee "$A_PARENT")|$(gsee "$A_ADMIN")|$(gsee "$A_FAMILY")|$(gsee "$B_ADMIN")|$(gsee "$A_BLOCKED")" "1|1|1|0|0|0"
+expect "파일도 할머니만 (미리보기·썸네일), 다른 친척은 X" "$(gfile "$A_GRAND" p)|$(gfile "$A_GRAND" t)|$(gfile "$A_FAMILY" p)|$(gfile "$A_FAMILY" t)|$(gfile "$A_FAMILY" o)" "true|true|false|false|false"
+expect "다른 친척은 좋아요·댓글도 못 단다"             "$(askq "$A_FAMILY" "select public.toggle_like('$G1')")|$(cmt "$A_FAMILY" $G1 "몰래")" "ERR:P0001|ERR:42501"
+expect "할머니는 좋아요를 누른다 (지정은 그대로)"      "$(askq "$A_GRAND" "select cardinality(public.toggle_like('$G1'))" authenticated commit)|$(one "select vis || gift_to::text from public.media where id = '$G1'")" "1|gift{$A_GRAND}"
+expect "알림은 방금 다른 사진을 올렸어도 할머니에게만" "$(claimt "$A_PARENT" media $G1)" "$EP/grand"
+expect "받을 사람이 없으면 저장되지 않는다"            "$(gput "$A_PARENT" $G2 "null")|$(gput "$A_PARENT" $G2 "array['$B_ADMIN'::uuid]")|$(gput "$A_PARENT" $G2 "array['$A_BLOCKED'::uuid]")" "ERR:23514|ERR:23514|ERR:23514"
+expect "친척이 올리면 지정해도 승인 대기가 된다"       "$(askq "$A_FAMILY" "insert into public.media (id, storage_path, type, vis, uploaded_by, family_id, gift_to) values ('$G3', '$FA/2026/12/${G3}_o.jpg', 'image', 'pending', '$A_FAMILY', '$FA', array['$A_GRAND'::uuid]) returning vis || coalesce(gift_to::text, '-')" authenticated commit)" "pending-"
+expect "할머니는 받는 사람을 못 바꾼다"                "$(askq "$A_GRAND" "with u as (update public.media set gift_to = gift_to || '$A_FAMILY'::uuid where id = '$G1' returning 1) select count(*) from u")" 0
+expect "예전 화면이 공개로 저장해도 지정이 풀리지 않는다" "$(askq "$A_PARENT" "update public.media set caption = '글', vis = 'public' where id = '$G1' returning vis" authenticated commit)" gift
+expect "가리기 요청 → 관리자만, 다시 보이기 → 할머니에게만" "$(askq "$A_GRAND" "select public.media_flag('$G1')::text" authenticated commit)|$(gsee "$A_GRAND")|$(askq "$A_ADMIN" "select public.media_flag_resolve('$G1', 'restore')" authenticated commit)|$(gsee "$A_GRAND")|$(gsee "$A_FAMILY")" "true|0|gift|1|0"
+expect "받는 사람을 비우고 공개로 바꾸면 모두 본다"    "$(askq "$A_PARENT" "update public.media set vis = 'public', gift_to = null where id = '$G1' returning vis" authenticated commit)|$(gsee "$A_FAMILY")" "public|1"
+expect "부모만으로 바꾸면 받은 사람 기록도 지워진다"    "$(askq "$A_PARENT" "update public.media set vis = 'gift', gift_to = array['$A_GRAND'::uuid] where id = '$G1' returning vis" authenticated commit)|$(askq "$A_PARENT" "update public.media set vis = 'parents' where id = '$G1' returning coalesce(gift_to::text, '-')" authenticated commit)|$(gsee "$A_GRAND")" "gift|-|0"
+gppl() { askq "$1" "select coalesce(public.gift_people()::text, 'null')" "${2:-authenticated}"; }
+expect "고를 사람 목록은 부모만 (친척은 null · 로그인 전 X)" "$(gppl "$A_FAMILY")|$(gppl "" anon)|$(askq "$A_PARENT" "select (public.gift_people()::text like '%$A_GRAND%' and public.gift_people()::text not like '%$A_ADMIN%' and public.gift_people()::text not like '%$B_ADMIN%' and public.gift_people()::text not like '%$A_BLOCKED%')::text")" "null|ERR:42501|true"
+one "delete from public.media where id in ('$G1', '$G3')" >/dev/null
 likem() { run -At -d "$DB" -c "update public.media set liked_by = array_append(coalesce(liked_by, '{}'), '$2'::uuid) where id = '$1'" >/dev/null; }
 expect "좋아요 안 누르고는 못 알린다"                  "$(claim "$A_GRAND" like $M1)" not_found
 likem $M1 "$A_GRAND"
@@ -528,7 +549,7 @@ run -At -d "$DB" -c "grant execute on all functions in schema public to anon, au
 runf supabase/migrations/006_album.sql
 expect "Supabase 기본 권한이 있어도 anon 은 알림 함수를 못 부른다" "$(askq "" "select public.push_self()" anon)" ERR:42501
 expect "〃 전송량 함수도"                                         "$(askq "" "select public.usage_info()" anon)" ERR:42501
-expect "push_can_see 는 내부용 (로그인해도 못 부른다)"            "$(askq "$A_ADMIN" "select public.push_can_see('$A_ADMIN', '$FA', 'public', null)")" ERR:42501
+expect "push_can_see 는 내부용 (로그인해도 못 부른다)"            "$(askq "$A_ADMIN" "select public.push_can_see('$A_ADMIN', '$FA', 'public', null, null)")" ERR:42501
 
 echo "▶ 006 · 🙋 가입 승인 요청 알림"
 expect "승인 대기 중인 사람이 자기 가입을 알린다 → 아빠 1명" "$(claim "$A_PENDING" signup $A_PENDING)" 1
@@ -642,8 +663,8 @@ expect "다른집에선 가족, 또또네에선 원래대로 (따로)"    "$(ask
 expect "안 속한 가족으로는 전환 못 한다"                "$(askq "$A_FAMILY" "select public.switch_family('$FB2')" authenticated commit)" ERR:42501
 expect "가족을 직접 바꾸는 건 여전히 막힌다"            "$(askq "$A_GRAND" "$(prof $A_GRAND "family_id = '$FB2'")")" ERR:P0001
 expect "역할을 직접 올리는 것도 막힌다"                 "$(askq "$A_GRAND" "$(prof $A_GRAND "role = 'admin'")")" ERR:P0001
-expect "다른집 새 소식 알림은 또또네를 보는 중에도 온다" "$(run -At -d "$DB" -c "select public.push_can_see('$A_GRAND', '$FB2', 'public', null)")" t
-expect "다른집 부모만 사진 알림은 안 온다 (가족 역할)"   "$(run -At -d "$DB" -c "select public.push_can_see('$A_GRAND', '$FB2', 'parents', null)")" f
+expect "다른집 새 소식 알림은 또또네를 보는 중에도 온다" "$(run -At -d "$DB" -c "select public.push_can_see('$A_GRAND', '$FB2', 'public', null, null)")" t
+expect "다른집 부모만 사진 알림은 안 온다 (가족 역할)"   "$(run -At -d "$DB" -c "select public.push_can_see('$A_GRAND', '$FB2', 'parents', null, null)")" f
 expect "다른집 관리자: 또또네 보는 할머니를 차단"       "$(askq "$B_ADMIN" "select public.member_set('$A_GRAND', 'family', true, true)" authenticated commit)" true
 expect "→ 다른집으로 가면 못 본다"                      "$(askq "$A_GRAND" "select public.switch_family('$FB2')" authenticated commit >/dev/null; askq "$A_GRAND" "select public.can_view()")" false
 expect "→ 또또네로 오면 본다 (가족마다 따로)"           "$(askq "$A_GRAND" "select public.switch_family('$FA2')" authenticated commit >/dev/null; askq "$A_GRAND" "select public.can_view()")" true

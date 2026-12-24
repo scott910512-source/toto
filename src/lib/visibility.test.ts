@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { canSeePhoto, canSeeLetter, likeCountOf, likedByMe } from "./visibility";
+import { canSeePhoto, canSeeLetter, likeCountOf, likedByMe, isGiftFor } from "./visibility";
 
 const ME = "u-me";
 const OTHER = "u-other";
@@ -120,5 +120,23 @@ describe("승인 대기(pending) 사진", () => {
     expect(canSeePhoto({ vis: "pending", uploadedBy: OTHER }, ME, false, true)).toBe(false);   // 부모(관리자 아님)
     expect(canSeePhoto({ vis: "pending", uploadedBy: OTHER }, ME, false, false)).toBe(false);
     expect(canSeePhoto({ vis: "pending", uploadedBy: OTHER }, null, false, false)).toBe(false);
+  });
+});
+
+describe("🎁 지정한 사람만(gift)", () => {
+  const p = { vis: "gift", uploadedBy: "dad", giftTo: ["aunt"] };
+  it("엄마·아빠와 받은 사람만 본다", () => {
+    expect(canSeePhoto(p, "aunt", false, false)).toBe(true);
+    expect(canSeePhoto(p, "gran", false, false)).toBe(false);
+    expect(canSeePhoto(p, "mom", false, true)).toBe(true);
+    expect(canSeePhoto(p, "dad", true, true)).toBe(true);
+    expect(canSeePhoto({ vis: "gift" }, "aunt", false, false)).toBe(false);
+    expect(canSeePhoto(p, null, false, false)).toBe(false);
+  });
+  it("리본은 받은 사람에게만", () => {
+    expect(isGiftFor(p, "aunt")).toBe(true);
+    expect(isGiftFor(p, "dad")).toBe(false);
+    expect(isGiftFor({ ...p, vis: "public" }, "aunt")).toBe(false);
+    expect(isGiftFor(null, "aunt")).toBe(false);
   });
 });

@@ -51,7 +51,7 @@ describe("albumReadyFrom", () => {
 describe("공개 범위", () => {
   it("준비 전에는 예전 두 칩, 후에는 부모만이 첫째·기본", () => {
     expect(visOptions(false).map((o) => o.value)).toEqual(["public", "private"]);
-    expect(visOptions(true).map((o) => o.value)).toEqual(["parents", "public", "private"]);
+    expect(visOptions(true).map((o) => o.value)).toEqual(["parents", "public", "private", "gift"]);
     expect(visOptions(true)[0]!.label).toContain("부모만");
     expect(defaultVis(true)).toBe("public");   // v8.6: 기본은 초대한 가족
     expect(defaultVis(false)).toBe("public");
@@ -60,6 +60,8 @@ describe("공개 범위", () => {
     expect(visForDb("parents", true)).toBe("parents");
     expect(visForDb("parents", false)).toBe("public");
     expect(visForDb("private", false)).toBe("private");
+    expect(visForDb("gift", true)).toBe("gift");
+    expect(visForDb("gift", false)).toBe("private");   // 넓히지 않는다
     expect(visForDb(undefined, true)).toBe("public");
     expect(visForDb("weird", true)).toBe("public");
   });

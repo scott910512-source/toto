@@ -1,4 +1,4 @@
--- 또또 006 앨범 · 4/21 조각
+-- 또또 006 앨범 · 4/22 조각
 -- 004·005 조각을 모두 실행한 뒤에 씁니다. 1번부터 순서대로 실행하세요.
 -- 조각 하나씩 붙여넣고 RUN → 다음 조각. 여러 번 실행해도 안전합니다.
 -- 이 파일은 tools/build-compact-sql.mjs 가 만듭니다 — 손으로 고치지 마세요.
@@ -53,16 +53,24 @@ begin
 end;
 $$;
 
-create or replace function public.can_see_media_vis(p_vis text, p_uploaded_by uuid)
+create or replace function public.can_see_media_vis(p_vis text, p_uploaded_by uuid, p_gift_to uuid[])
 returns boolean
 language sql stable set search_path = public as $$
   select public.can_view()
      and case coalesce(p_vis, 'public')
+           when 'public'  then true
            when 'parents' then public.can_upload()
+           when 'gift'    then public.can_upload() or coalesce(auth.uid() = any(p_gift_to), false)
            when 'private' then coalesce(p_uploaded_by = auth.uid(), false) or public.is_admin()
            when 'pending' then coalesce(p_uploaded_by = auth.uid(), false) or public.is_admin()
-           else true
+           else false
          end;
+$$;
+
+create or replace function public.can_see_media_vis(p_vis text, p_uploaded_by uuid)
+returns boolean
+language sql stable set search_path = public as $$
+  select public.can_see_media_vis(p_vis, p_uploaded_by, null::uuid[]);
 $$;
 
 drop policy if exists media_select       on public.media;
@@ -74,7 +82,7 @@ drop policy if exists media_delete_owner on public.media;
 create policy media_select on public.media
   for select using (
     family_id = public.my_family_id()
-    and public.can_see_media_vis(vis, uploaded_by)
+    and public.can_see_media_vis(vis, uploaded_by, gift_to)
   );
 
 create policy media_update_owner on public.media

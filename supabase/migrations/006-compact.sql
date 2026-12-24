@@ -19,17 +19,18 @@ end $preflight$;
 alter table public.media add column if not exists tags text[] not null default '{}';
 alter table public.media add column if not exists duration_sec numeric;
 create index if not exists media_tags_idx on public.media using gin (tags);
+alter table public.media add column if not exists gift_to uuid[];   -- 🎁 vis = 'gift' 일 때 볼 수 있는 사람들
 do $checks$
 begin
   if exists (select 1 from pg_constraint
               where conrelid = 'public.media'::regclass and conname = 'media_vis_check'
-                and pg_get_constraintdef(oid) not like '%pending%') then
+                and pg_get_constraintdef(oid) not like '%gift%') then
     alter table public.media drop constraint media_vis_check;
   end if;
   if not exists (select 1 from pg_constraint
                   where conrelid = 'public.media'::regclass and conname = 'media_vis_check') then
     alter table public.media add constraint media_vis_check
-      check (vis in ('public', 'private', 'parents', 'pending')) not valid;
+      check (vis in ('public', 'private', 'parents', 'pending', 'gift')) not valid;
   end if;
   if not exists (select 1 from pg_constraint
                   where conrelid = 'public.media'::regclass and conname = 'media_duration_sec_check') then
@@ -247,16 +248,23 @@ begin
   return new;
 end;
 $$;
-create or replace function public.can_see_media_vis(p_vis text, p_uploaded_by uuid)
+create or replace function public.can_see_media_vis(p_vis text, p_uploaded_by uuid, p_gift_to uuid[])
 returns boolean
 language sql stable set search_path = public as $$
   select public.can_view()
      and case coalesce(p_vis, 'public')
+           when 'public'  then true
            when 'parents' then public.can_upload()
+           when 'gift'    then public.can_upload() or coalesce(auth.uid() = any(p_gift_to), false)
            when 'private' then coalesce(p_uploaded_by = auth.uid(), false) or public.is_admin()
            when 'pending' then coalesce(p_uploaded_by = auth.uid(), false) or public.is_admin()
-           else true
+           else false
          end;
+$$;
+create or replace function public.can_see_media_vis(p_vis text, p_uploaded_by uuid)
+returns boolean
+language sql stable set search_path = public as $$
+  select public.can_see_media_vis(p_vis, p_uploaded_by, null::uuid[]);
 $$;
 drop policy if exists media_select       on public.media;
 drop policy if exists media_update_owner on public.media;
@@ -264,7 +272,7 @@ drop policy if exists media_delete_owner on public.media;
 create policy media_select on public.media
   for select using (
     family_id = public.my_family_id()
-    and public.can_see_media_vis(vis, uploaded_by)
+    and public.can_see_media_vis(vis, uploaded_by, gift_to)
   );
 create policy media_update_owner on public.media
   for update using (
@@ -291,7 +299,7 @@ begin
        when auth.uid() = any(coalesce(liked_by,'{}')) then array_remove(liked_by, auth.uid())
        else array_append(coalesce(liked_by,'{}'), auth.uid()) end
    where id = p_media and family_id = public.my_family_id()
-     and public.can_see_media_vis(vis, uploaded_by)
+     and public.can_see_media_vis(vis, uploaded_by, gift_to)
    returning liked_by into v;
   if v is null then raise exception '사진을 찾을 수 없습니다.'; end if;
   return v;
@@ -304,7 +312,7 @@ begin
   if not public.can_view() then raise exception '권한이 없습니다.'; end if;
   update public.media set favorite = not favorite
    where id = p_media and family_id = public.my_family_id()
-     and public.can_see_media_vis(vis, uploaded_by)
+     and public.can_see_media_vis(vis, uploaded_by, gift_to)
    returning favorite into v;
   if v is null then raise exception '사진을 찾을 수 없습니다.'; end if;
   return v;
@@ -317,7 +325,7 @@ language sql stable security definer set search_path = public as $$
       from public.media m
      where p in (m.storage_path, m.preview_path, m.thumb_path)
        and m.family_id = public.my_family_id()
-       and public.can_see_media_vis(m.vis, m.uploaded_by)
+       and public.can_see_media_vis(m.vis, m.uploaded_by, m.gift_to)
        and (
          p in (m.preview_path, m.thumb_path)
          or (nullif(m.preview_path, '') is null and m.type is distinct from 'video')
@@ -697,7 +705,7 @@ begin
   if not exists (select 1 from public.media m
                   where m.id = p_media
                     and m.family_id = public.my_family_id()
-                    and public.can_see_media_vis(m.vis, m.uploaded_by)) then
+                    and public.can_see_media_vis(m.vis, m.uploaded_by, m.gift_to)) then
     return;
   end if;
   insert into public.media_views as v (media_id, user_id) values (p_media, auth.uid())
@@ -786,7 +794,7 @@ language sql stable security definer set search_path = public as $$
     select 1 from public.media m
      where m.id = p_media
        and m.family_id = public.my_family_id()
-       and public.can_see_media_vis(m.vis, m.uploaded_by));
+       and public.can_see_media_vis(m.vis, m.uploaded_by, m.gift_to));
 $$;
 create or replace function public.can_see_comment(p_media uuid, p_author uuid, p_fam uuid, p_reply_to uuid)
 returns boolean
@@ -1006,7 +1014,7 @@ returns jsonb
 language sql stable security definer set search_path = public as $$
   select s.prefs from public.push_subs s where s.endpoint = p_endpoint and s.user_id = auth.uid();
 $$;
-create or replace function public.push_can_see(p_target uuid, p_fam uuid, p_vis text, p_owner uuid)
+create or replace function public.push_can_see(p_target uuid, p_fam uuid, p_vis text, p_owner uuid, p_gift_to uuid[])
 returns boolean
 language sql stable security definer set search_path = public as $$
   select coalesce((
@@ -1015,7 +1023,9 @@ language sql stable security definer set search_path = public as $$
              when 'parents' then m.role in ('admin', 'parent')
              when 'private' then m.user_id = p_owner or m.role = 'admin'
              when 'pending' then m.user_id = p_owner or m.role = 'admin'
-             else true end
+             when 'gift' then m.role in ('admin', 'parent') or coalesce(m.user_id = any(p_gift_to), false)
+             when 'public' then true
+             else false end
       from public.family_members m where m.user_id = p_target and m.family_id = p_fam), false);
 $$;
 /* 글을 올린 사람이 부른다 → {title, body, url, tag, targets:[{endpoint,p256dh,auth}]}
@@ -1035,6 +1045,7 @@ declare
   v_only uuid;                   -- 이 사람에게만 (답장 = 편지 쓴 사람)
   v_reply_to uuid;               -- 답글이면 원래 댓글을 쓴 사람
   v_is_reply boolean := false;
+  v_gift uuid[];                 -- 🎁 지정한 사람들
   v_owner_only boolean := false; -- 관리자 + 올린 사람에게만 (댓글·좋아요)
 begin
   if not public.push_from_server() then
@@ -1063,7 +1074,7 @@ begin
   if v_uid is null or v_fam is null or not public.can_view() then return jsonb_build_object('skip', 'auth'); end if;
   select coalesce(nullif(display_name, ''), '가족') into v_name from public.profiles where id = v_uid;
   if p_kind = 'media' then
-    select m.vis, m.uploaded_by, (m.type = 'video') into v_vis, v_owner, v_ok
+    select m.vis, m.uploaded_by, (m.type = 'video'), m.gift_to into v_vis, v_owner, v_ok, v_gift
       from public.media m
      where m.id = p_ref and m.family_id = v_fam and m.uploaded_by = v_uid
        and m.uploaded_at > now() - interval '30 minutes';
@@ -1071,12 +1082,15 @@ begin
     if exists (select 1 from public.push_log l where l.kind = 'media' and l.ref = p_ref) then
       return jsonb_build_object('skip', 'dup');
     end if;
-    if exists (select 1 from public.push_log l where l.user_id = v_uid and l.kind = 'media' and l.at > now() - interval '2 minutes') then
+    if v_vis <> 'gift' and exists (select 1 from public.push_log l where l.user_id = v_uid and l.kind = 'media' and l.at > now() - interval '2 minutes') then
       return jsonb_build_object('skip', 'cooldown');
     end if;
     if v_vis = 'pending' then
       v_title := '⏳ 승인할 사진이 있어요';
       v_body := v_name || '님이 ' || case when v_n > 1 then v_n || '장을' else '사진을' end || ' 올렸어요';
+    elsif v_vis = 'gift' then
+      v_title := '🎁 나에게 온 ' || case when v_ok then '영상' else '사진' end;
+      v_body := v_name || '님이 골라서 보냈어요. 열어 보세요 🎀';
     else
       v_title := case when v_ok then '🎬 새 영상' else '📸 새 사진' end;
       v_body := v_name || '님이 ' || case when v_ok then '영상' else '사진' end
@@ -1085,8 +1099,8 @@ begin
     end if;
     v_url := '#/gallery/p-' || p_ref::text; v_tag := 'media';
   elsif p_kind = 'comment' then
-    select m.vis, m.uploaded_by, left(c.body, 80), m.id::text, c.reply_to is not null, o.user_id
-      into v_vis, v_owner, v_body, v_url, v_is_reply, v_reply_to
+    select m.vis, m.uploaded_by, left(c.body, 80), m.id::text, c.reply_to is not null, o.user_id, m.gift_to
+      into v_vis, v_owner, v_body, v_url, v_is_reply, v_reply_to, v_gift
       from public.media_comments c join public.media m on m.id = c.media_id
       left join public.media_comments o on o.id = c.reply_to
      where c.id = p_ref and c.family_id = v_fam and c.user_id = v_uid
@@ -1096,10 +1110,10 @@ begin
     v_url := '#/gallery/p-' || v_url; v_tag := 'comment';     -- 누르면 그 사진이 열린다
     v_owner_only := true;
   elsif p_kind = 'like' then
-    select m.vis, m.uploaded_by into v_vis, v_owner
+    select m.vis, m.uploaded_by, m.gift_to into v_vis, v_owner, v_gift
       from public.media m
      where m.id = p_ref and m.family_id = v_fam and v_uid = any(coalesce(m.liked_by, '{}'))
-       and public.can_see_media_vis(m.vis, m.uploaded_by);
+       and public.can_see_media_vis(m.vis, m.uploaded_by, m.gift_to);
     if v_owner is null then return jsonb_build_object('skip', 'not_found'); end if;
     v_key := md5('like:' || p_ref::text || ':' || v_uid::text)::uuid;
     v_title := '❤️ 좋아요';
@@ -1151,9 +1165,10 @@ begin
     from public.push_subs s
    where exists (select 1 from public.family_members fm where fm.user_id = s.user_id and fm.family_id = v_fam)
      and coalesce(s.prefs ->> p_kind, 'true') <> 'false'
-     and public.push_can_see(s.user_id, v_fam, v_vis, v_owner)
+     and public.push_can_see(s.user_id, v_fam, v_vis, v_owner, v_gift)
      and case
            when v_only is not null then s.user_id = v_only            -- 답장: 편지 쓴 사람만 (본인이어도)
+           when p_kind = 'media' and v_vis = 'gift' then s.user_id <> v_uid and s.user_id = any(v_gift)   -- 🎁 받는 사람만
            when v_owner_only then s.user_id <> v_uid                  -- 댓글·좋아요: 관리자와 사진 올린 사람
              and (exists (select 1 from public.family_members p where p.user_id = s.user_id and p.family_id = v_fam and p.role = 'admin')
                   or (v_is_reply and s.user_id = v_reply_to)          -- 답글: 원래 댓글 쓴 사람
@@ -1163,6 +1178,7 @@ begin
   return jsonb_build_object('title', v_title, 'body', v_body, 'url', v_url, 'tag', v_tag, 'targets', v_targets);
 end;
 $$;
+drop function if exists public.push_can_see(uuid, uuid, text, uuid);   -- 🎁 가 없던 때의 판
 create or replace function public.push_self()
 returns jsonb
 language sql stable security definer set search_path = public as $$
@@ -1178,7 +1194,7 @@ $$;
 revoke execute on function public.push_subscribe(text, text, text, jsonb) from public;
 revoke execute on function public.push_unsubscribe(text) from public;
 revoke execute on function public.push_mine(text) from public;
-revoke execute on function public.push_can_see(uuid, uuid, text, uuid) from public;
+revoke execute on function public.push_can_see(uuid, uuid, text, uuid, uuid[]) from public;
 revoke execute on function public.push_claim(text, uuid, int) from public;
 revoke execute on function public.push_self() from public;
 revoke execute on function public.push_gone(text) from public;
@@ -1188,13 +1204,13 @@ begin
     execute 'revoke execute on function public.push_subscribe(text, text, text, jsonb) from anon';
     execute 'revoke execute on function public.push_unsubscribe(text) from anon';
     execute 'revoke execute on function public.push_mine(text) from anon';
-    execute 'revoke execute on function public.push_can_see(uuid, uuid, text, uuid) from anon';
+    execute 'revoke execute on function public.push_can_see(uuid, uuid, text, uuid, uuid[]) from anon';
     execute 'revoke execute on function public.push_claim(text, uuid, int) from anon';
     execute 'revoke execute on function public.push_self() from anon';
     execute 'revoke execute on function public.push_gone(text) from anon';
   end if;
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    execute 'revoke execute on function public.push_can_see(uuid, uuid, text, uuid) from authenticated';
+    execute 'revoke execute on function public.push_can_see(uuid, uuid, text, uuid, uuid[]) from authenticated';
     execute 'grant execute on function public.push_subscribe(text, text, text, jsonb) to authenticated';
     execute 'grant execute on function public.push_unsubscribe(text) to authenticated';
     execute 'grant execute on function public.push_mine(text) to authenticated';
@@ -1208,6 +1224,39 @@ alter table public.media add column if not exists flag_name text;
 alter table public.media add column if not exists flag_note text;
 alter table public.media add column if not exists flag_prev text;
 alter table public.media add column if not exists flag_at   timestamptz;
+create or replace function public.gift_clean(p_fam uuid, p_to uuid[])
+returns uuid[]
+language plpgsql stable security definer set search_path = public as $$
+declare v uuid[];
+begin
+  select array_agg(m.user_id order by m.user_id) into v from public.family_members m
+   where m.family_id = p_fam and m.approved and not m.disabled and m.user_id = any(coalesce(p_to, '{}'));
+  if v is null then raise exception '사진을 받을 사람을 골라 주세요.' using errcode = 'check_violation'; end if;
+  return v;
+end;
+$$;
+revoke execute on function public.gift_clean(uuid, uuid[]) from public;
+create or replace function public.gift_people()
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when not public.can_upload() then null
+         else coalesce((
+           select jsonb_agg(jsonb_build_object('id', m.user_id, 'name', coalesce(nullif(p.display_name, ''), '이름없음')) order by p.display_name, m.user_id)
+             from public.family_members m join public.profiles p on p.id = m.user_id
+            where m.family_id = public.my_family_id() and m.approved and not m.disabled and m.role not in ('admin', 'parent')), '[]'::jsonb) end;
+$$;
+revoke execute on function public.gift_people() from public;
+do $gpg$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke execute on function public.gift_people() from anon';
+    execute 'revoke execute on function public.gift_clean(uuid, uuid[]) from anon';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    execute 'grant execute on function public.gift_people() to authenticated';
+    execute 'revoke execute on function public.gift_clean(uuid, uuid[]) from authenticated';
+  end if;
+end $gpg$;
 create or replace function public.media_pending_guard()
 returns trigger
 language plpgsql
@@ -1222,11 +1271,29 @@ begin
     if not public.can_upload() then
       new.vis := 'pending';     -- 관람자 사진은 앱이 뭘 보내든 승인 대기
       new.album_id := null;     -- 앨범은 부모가 정한다
+      new.gift_to := null;      -- 받을 사람도 부모만 정한다
     elsif new.vis = 'pending' then
       raise exception '승인 대기는 관람자가 올린 사진에만 씁니다.' using errcode = 'insufficient_privilege';
     end if;
     new.flag_by := null; new.flag_name := null; new.flag_note := null; new.flag_prev := null; new.flag_at := null;
+    if new.vis = 'gift' then
+      new.gift_to := public.gift_clean(new.family_id, new.gift_to);
+    else
+      new.gift_to := null;
+    end if;
     return new;
+  end if;
+  if old.vis = 'gift' and coalesce(new.vis, 'public') = 'public' and new.gift_to is not distinct from old.gift_to then
+    new.vis := 'gift';
+  end if;
+  if new.vis = 'gift' then
+    if new.gift_to is distinct from old.gift_to or old.vis not in ('gift', 'pending') or new.gift_to is null then
+      new.gift_to := public.gift_clean(new.family_id, new.gift_to);
+    end if;
+  elsif new.vis = 'pending' then
+    new.gift_to := old.gift_to;                 -- 🚩 가리기 요청 → 다시 보이기 때 그대로 돌아온다
+  else
+    new.gift_to := null;
   end if;
   if (new.flag_by, new.flag_at, new.flag_note, new.flag_prev, new.flag_name)
      is distinct from (old.flag_by, old.flag_at, old.flag_note, old.flag_prev, old.flag_name)
@@ -1265,8 +1332,8 @@ begin
          flag_name = (select coalesce(nullif(display_name, ''), '가족') from public.profiles where id = v_uid),
          flag_note = nullif(left(btrim(coalesce(p_note, '')), 200), '')
    where m.id = p_media and m.family_id = v_fam
-     and m.vis in ('public', 'parents')
-     and public.can_see_media_vis(m.vis, m.uploaded_by);
+     and m.vis in ('public', 'parents', 'gift')
+     and public.can_see_media_vis(m.vis, m.uploaded_by, m.gift_to);
   get diagnostics v_n = row_count;
   perform set_config('toto.flagging', 'off', true);
   return v_n = 1;

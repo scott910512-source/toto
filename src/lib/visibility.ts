@@ -13,9 +13,15 @@ export interface Ownable {
   vis?: string | null;
   uploadedBy?: string | null;
   createdBy?: string | null;
+  giftTo?: string[] | null;
 }
 
 const isPrivate = (vis: unknown): boolean => (vis || "public") === "private";
+
+/** 🎁 나에게 온 사진인가 (지정한 사람 중에 내가 있다) */
+export function isGiftFor(p: Ownable | null | undefined, uid: string | null | undefined): boolean {
+  return !!p && !!uid && p.vis === "gift" && Array.isArray(p.giftTo) && p.giftTo.includes(uid);
+}
 
 /** 사진을 볼 수 있는가 (olderBy = uploadedBy) */
 export function canSeePhoto(p: Ownable | null | undefined, uid: string | null, isAdmin: boolean, isParent: boolean = isAdmin): boolean {
@@ -25,6 +31,8 @@ export function canSeePhoto(p: Ownable | null | undefined, uid: string | null, i
   if ((p.vis || "") === "parents") return isParent;
   // ⏳ 승인 대기 (관람자가 올린 사진) — 올린 사람과 관리자만
   if ((p.vis || "") === "pending") return !!uid && p.uploadedBy === uid;
+  // 🎁 지정한 사람만 — 엄마·아빠와 받은 사람
+  if ((p.vis || "") === "gift") return isParent || isGiftFor(p, uid);
   if (!isPrivate(p.vis)) return true;
   // 나만보기는 올린 사람만. uid 가 없으면(로그인 전) 볼 수 없다.
   return !!uid && p.uploadedBy === uid;

@@ -60,7 +60,7 @@ const PHOTO_COLS: Record<string, string> = {
   storagePath: "storage_path", previewPath: "preview_path", thumbPath: "thumb_path",
   caption: "caption", category: "category", uploaderName: "uploader_name",
   uploadedBy: "uploaded_by", takenAt: "captured_at", createdAt: "uploaded_at",
-  people: "people", place: "place", gps: "gps", vis: "vis", likedBy: "liked_by",
+  people: "people", place: "place", gps: "gps", vis: "vis", giftTo: "gift_to", likedBy: "liked_by",
   favorite: "favorite", width: "width", height: "height", bytes: "bytes", mime: "mime",
   // 앨범 1차 (006) — tags·duration_sec 는 006 이 있을 때만 화면이 보낸다
   type: "type", tags: "tags", durationSec: "duration_sec",
@@ -79,7 +79,7 @@ const photos: Mapper = {
     uploaderName: r.uploader_name, uploadedBy: r.uploaded_by,
     createdAt: r.uploaded_at, takenAt: r.captured_at,
     people: r.people || [], place: r.place || "", gps: r.gps || null,
-    vis: r.vis || "public", likedBy: r.liked_by || [], favorite: !!r.favorite,
+    vis: r.vis || "public", giftTo: Array.isArray(r.gift_to) ? r.gift_to : [], likedBy: r.liked_by || [], favorite: !!r.favorite,
     width: r.width, height: r.height, bytes: r.bytes, mime: r.mime || null,
     type: r.type === "video" ? "video" : "image",
     tags: Array.isArray(r.tags) ? r.tags : [],
