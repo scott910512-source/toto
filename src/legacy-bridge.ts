@@ -47,6 +47,7 @@ import * as Dedupe from "@/lib/dedupe";
 import * as Slides from "@/lib/slideshow";
 import * as Egress from "@/lib/egress";
 import * as Report from "@/lib/report";
+import * as DayClock from "@/lib/dayClock";
 import { escapeHtml, safeImgSrc, maskEmail } from "@/lib/html";
 
 export const TotoCore = {
@@ -72,6 +73,8 @@ export const TotoCore = {
   canSeePhoto, canSeeLetter, likeCountOf, likedByMe, isGiftFor,
   // 일·주·월 통계와 AI 용 요약 글
   Report,
+  // 하루 일과 — 24시간 생활 시계 (언제 먹고 자고 갈았는지)
+  DayClock,
   // 메달
   MEDALS, medalStats, earnedMedals, medalProgress, newMedals,
   accessSummary, ACCESS_HIDDEN, timeAgo,

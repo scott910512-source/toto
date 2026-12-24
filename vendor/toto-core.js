@@ -882,7 +882,7 @@ var TotoCoreBundle = function(exports) {
         if (!res.ok) h = { ok: false, error: `HTTP ${res.status}` };
         else {
           const j = await res.json().catch(() => ({}));
-          h = { ok: j.ok !== false, used: num$1(j.used), free: num$1(j.free), files: num$1(j.files), version: typeof j.version === "string" ? j.version : void 0 };
+          h = { ok: j.ok !== false, used: num$2(j.used), free: num$2(j.free), files: num$2(j.files), version: typeof j.version === "string" ? j.version : void 0 };
         }
       } catch (e) {
         h = { ok: false, error: e instanceof Error && e.name === "AbortError" ? "응답 없음 (꺼져 있거나 주소가 틀려요)" : "연결할 수 없어요" };
@@ -917,7 +917,7 @@ var TotoCoreBundle = function(exports) {
       }
       if (!res.ok) throw fail(res);
       const j = await res.json().catch(() => ({}));
-      return { bytes: (_b2 = num$1(j.bytes)) != null ? _b2 : sizeOf(body) };
+      return { bytes: (_b2 = num$2(j.bytes)) != null ? _b2 : sizeOf(body) };
     }
     async function get(key) {
       const res = await doFetch(objUrl(key), { method: "GET", headers: await authed() });
@@ -1058,11 +1058,11 @@ var TotoCoreBundle = function(exports) {
       running: o.running === true,
       at: typeof o.at === "string" && o.at ? o.at : null,
       nextRunAt: strOrNull(o.nextRunAt),
-      keepDays: (_b = num$1(o.keepDays)) != null ? _b : null,
+      keepDays: (_b = num$2(o.keepDays)) != null ? _b : null,
       lastRun,
       ok: lastRun || lr ? okv : null,
       counts,
-      bytes: (_d = (_c = lr ? num$1(lr.bytes) : void 0) != null ? _c : num$1(o.bytes)) != null ? _d : null,
+      bytes: (_d = (_c = lr ? num$2(lr.bytes) : void 0) != null ? _c : num$2(o.bytes)) != null ? _d : null,
       error: errv
     };
   }
@@ -1105,7 +1105,7 @@ var TotoCoreBundle = function(exports) {
       return "";
     }
   }
-  const num$1 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
+  const num$2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
   const sizeOf = (b) => b instanceof Blob ? b.size : b.byteLength;
   const SUPABASE_FREE_BYTES = 1024 ** 3;
   const VARIANT_BYTES_PER_PHOTO = 450 * 1024;
@@ -2042,7 +2042,7 @@ var TotoCoreBundle = function(exports) {
   }, Symbol.toStringTag, { value: "Module" }));
   const REPORT_TYPES = ["feeding", "pump", "sleep", "diaper", "solid", "growth"];
   const REPORT_COUNT = { day: 31, week: 12, month: 12 };
-  const num = (v) => {
+  const num$1 = (v) => {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
@@ -2097,8 +2097,8 @@ var TotoCoreBundle = function(exports) {
     for (const { r, at } of live) {
       const row = byKey.get(ymd(startOf(at, period)));
       if (!row) continue;
-      const amount = num(r.amount);
-      const dur = clampMinutes(num(r.durationMin));
+      const amount = num$1(r.amount);
+      const dur = clampMinutes(num$1(r.durationMin));
       switch (r.type) {
         case "feeding": {
           if (r.kind === "breast") {
@@ -2136,7 +2136,7 @@ var TotoCoreBundle = function(exports) {
           row.solid++;
           break;
         case "growth": {
-          const g = { date: ymd(at), height: num(r.height) || null, weight: num(r.weight) || null, head: num(r.head) || null };
+          const g = { date: ymd(at), height: num$1(r.height) || null, weight: num$1(r.weight) || null, head: num$1(r.head) || null };
           if (g.height || g.weight || g.head) growth.push(g);
           continue;
         }
@@ -2223,8 +2223,8 @@ var TotoCoreBundle = function(exports) {
   const FEED = { breast: "직수", formula: "분유", expressed: "모유", mixed: "혼합" };
   function lineOf(r) {
     var _a, _b;
-    const amount = num(r.amount);
-    const dur = clampMinutes(num(r.durationMin));
+    const amount = num$1(r.amount);
+    const dur = clampMinutes(num$1(r.durationMin));
     const side = SIDE[String(r.side)] ? ` (${SIDE[String(r.side)]})` : "";
     switch (r.type) {
       case "feeding":
@@ -2243,11 +2243,11 @@ var TotoCoreBundle = function(exports) {
         return `이유식${food ? ` ${food}` : ""}${react}`;
       }
       case "growth": {
-        const parts = [num(r.height) && `키 ${num(r.height)}cm`, num(r.weight) && `몸무게 ${num(r.weight)}kg`, num(r.head) && `머리둘레 ${num(r.head)}cm`];
+        const parts = [num$1(r.height) && `키 ${num$1(r.height)}cm`, num$1(r.weight) && `몸무게 ${num$1(r.weight)}kg`, num$1(r.head) && `머리둘레 ${num$1(r.head)}cm`];
         return parts.filter(Boolean).join(" ");
       }
       case "health":
-        return num(r.temp) ? `체온 ${num(r.temp)}℃` : "";
+        return num$1(r.temp) ? `체온 ${num$1(r.temp)}℃` : "";
       default:
         return "";
     }
@@ -2303,6 +2303,276 @@ var TotoCoreBundle = function(exports) {
     perDay,
     reportSince,
     reportToText
+  }, Symbol.toStringTag, { value: "Module" }));
+  const LANES = ["feeding", "sleep", "diaper", "pump"];
+  const DAY_MIN = 1440;
+  const MIN_MS = 6e4;
+  const DAY_MS = DAY_MIN * MIN_MS;
+  const angleOfMinute = (minute) => 2 * Math.PI * minute / DAY_MIN;
+  function clockPoint(cx, cy, radius, minute) {
+    const a = angleOfMinute(minute);
+    return { x: cx + radius * Math.sin(a), y: cy - radius * Math.cos(a) };
+  }
+  const f2 = (n) => (Math.round(n * 100) / 100).toString();
+  function arcPath(cx, cy, radius, startMinute, endMinute) {
+    const s = Math.max(0, Math.min(DAY_MIN, startMinute));
+    const e = Math.max(0, Math.min(DAY_MIN, endMinute));
+    if (!(e > s)) return "";
+    if (e - s >= DAY_MIN) {
+      const top = clockPoint(cx, cy, radius, 0), bottom = clockPoint(cx, cy, radius, DAY_MIN / 2);
+      return `M ${f2(top.x)} ${f2(top.y)} A ${f2(radius)} ${f2(radius)} 0 1 1 ${f2(bottom.x)} ${f2(bottom.y)} A ${f2(radius)} ${f2(radius)} 0 1 1 ${f2(top.x)} ${f2(top.y)}`;
+    }
+    const p0 = clockPoint(cx, cy, radius, s), p1 = clockPoint(cx, cy, radius, e);
+    const large = e - s > DAY_MIN / 2 ? 1 : 0;
+    return `M ${f2(p0.x)} ${f2(p0.y)} A ${f2(radius)} ${f2(radius)} 0 ${large} 1 ${f2(p1.x)} ${f2(p1.y)}`;
+  }
+  function sectorPath(cx, cy, radius, startMinute, endMinute) {
+    const arc = arcPath(cx, cy, radius, startMinute, endMinute);
+    if (!arc) return "";
+    if (endMinute - startMinute >= DAY_MIN) return arc + " Z";
+    return `M ${f2(cx)} ${f2(cy)} L ${arc.slice(2)} Z`;
+  }
+  function minuteAt(cx, cy, x, y) {
+    const dx = x - cx, dy = y - cy;
+    let a = Math.atan2(dx, -dy);
+    if (a < 0) a += 2 * Math.PI;
+    return { minute: a / (2 * Math.PI) * DAY_MIN, radius: Math.hypot(dx, dy) };
+  }
+  const circularGap = (a, b) => {
+    const d = Math.abs(a - b) % DAY_MIN;
+    return Math.min(d, DAY_MIN - d);
+  };
+  function nearestItem(items, lane, minute, tolerance = 30) {
+    let best = null, bestGap = Infinity;
+    for (const it of items) {
+      if (it.lane !== lane) continue;
+      const gap = it.point || it.endMinute == null ? circularGap(it.startMinute, minute) : minute >= it.startMinute && minute <= it.endMinute ? 0 : Math.min(circularGap(it.startMinute, minute), circularGap(it.endMinute, minute));
+      if (gap < bestGap) {
+        best = it;
+        bestGap = gap;
+      }
+    }
+    return bestGap <= tolerance ? best : null;
+  }
+  function dayRange(day) {
+    if (!isValidYmd(day)) return null;
+    const start = /* @__PURE__ */ new Date(`${day}T00:00:00`);
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+    return { start, end };
+  }
+  function shiftDay(day, n) {
+    const r = dayRange(day);
+    if (!r) return day;
+    return ymd(new Date(r.start.getFullYear(), r.start.getMonth(), r.start.getDate() + n));
+  }
+  const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
+  function dayLabel(day) {
+    const r = dayRange(day);
+    return r ? `${r.start.getMonth() + 1}월 ${r.start.getDate()}일 (${WEEK[r.start.getDay()]})` : "";
+  }
+  function clockHm(minute) {
+    const m = Math.max(0, Math.min(DAY_MIN, Math.round(minute)));
+    return `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
+  }
+  const num = (v) => {
+    const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+    return Number.isFinite(n) ? n : null;
+  };
+  const keyOf = (r, i) => {
+    var _a;
+    return `${String((_a = r.type) != null ? _a : "")}_${r.id == null ? "i" + i : String(r.id)}`;
+  };
+  function unionMs(spans) {
+    const s = spans.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+    let total = 0, curA = NaN, curB = NaN;
+    for (const [a, b] of s) {
+      if (Number.isNaN(curA)) {
+        curA = a;
+        curB = b;
+      } else if (a <= curB) curB = Math.max(curB, b);
+      else {
+        total += curB - curA;
+        curA = a;
+        curB = b;
+      }
+    }
+    return Number.isNaN(curA) ? total : total + (curB - curA);
+  }
+  const median = (xs) => {
+    var _a, _b;
+    if (!xs.length) return null;
+    const s = [...xs].sort((a, b) => a - b), h = Math.floor(s.length / 2);
+    const hi = (_a = s[h]) != null ? _a : 0, lo = (_b = s[h - 1]) != null ? _b : hi;
+    return s.length % 2 ? hi : Math.round((lo + hi) / 2);
+  };
+  function buildDay(records2, day, now = /* @__PURE__ */ new Date()) {
+    const empty = {
+      fedMl: 0,
+      bottleCount: 0,
+      unmeasured: 0,
+      breastCount: 0,
+      breastMin: 0,
+      gapMedianMin: null,
+      gapCount: 0,
+      sleepMin: 0,
+      sleepCount: 0,
+      sleepOverlap: false,
+      sleepOngoing: false,
+      pee: 0,
+      poo: 0,
+      diaperChanges: 0,
+      pumpCount: 0,
+      pumpMl: 0
+    };
+    const range = dayRange(day);
+    const today = ymd(now);
+    const status = day === today ? "today" : day > today ? "future" : "past";
+    const out = { day, status, nowMinute: null, items: [], summary: empty, untimed: 0, openEnded: 0 };
+    if (!range) return out;
+    const t0 = range.start.getTime(), t1 = range.end.getTime(), nowMs = now.getTime();
+    if (status === "today") out.nowMinute = now.getHours() * 60 + now.getMinutes();
+    const minuteIn = (d) => {
+      const t = d.getTime();
+      if (t <= t0) return 0;
+      if (t >= t1) return DAY_MIN;
+      return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+    };
+    const live = records2.filter((r) => !r.deleted_at);
+    const s = out.summary;
+    const sleepSpans = [];
+    let sleepSum = 0;
+    const feedTimes = live.filter((r) => r.type === "feeding").map((r) => {
+      var _a, _b;
+      return (_b = (_a = toDate$1(r.at)) == null ? void 0 : _a.getTime()) != null ? _b : NaN;
+    }).filter((t) => !Number.isNaN(t)).sort((a, b) => a - b);
+    const gaps = [];
+    live.forEach((r, i) => {
+      var _a, _b, _c, _d, _e;
+      const type = String((_a = r.type) != null ? _a : "");
+      if (type === "sleep") {
+        const st = (_b = toDate$1(r.start)) != null ? _b : toDate$1(r.at);
+        if (!st) {
+          out.untimed++;
+          return;
+        }
+        let en = toDate$1(r.end);
+        let ongoing = false;
+        if (!en) {
+          const dur = num(r.durationMin);
+          if (dur != null && dur > 0) en = new Date(st.getTime() + Math.min(DAY_MIN, dur) * MIN_MS);
+          else if (nowMs >= st.getTime() && nowMs - st.getTime() <= DAY_MS) {
+            en = now;
+            ongoing = true;
+          } else {
+            if (st.getTime() < t1 && st.getTime() >= t0 - DAY_MS) out.openEnded++;
+            return;
+          }
+        }
+        if (!(en.getTime() > st.getTime())) return;
+        const a = Math.max(st.getTime(), t0), b = Math.min(en.getTime(), t1);
+        if (!(b > a)) return;
+        sleepSpans.push([a, b]);
+        sleepSum += b - a;
+        s.sleepCount++;
+        if (ongoing) s.sleepOngoing = true;
+        out.items.push({
+          key: keyOf(r, i),
+          lane: "sleep",
+          point: false,
+          ongoing,
+          startMinute: minuteIn(new Date(a)),
+          endMinute: minuteIn(new Date(b)),
+          fromPrevDay: st.getTime() < t0,
+          toNextDay: en.getTime() > t1,
+          startAt: st,
+          endAt: ongoing ? null : en,
+          totalMin: Math.round((en.getTime() - st.getTime()) / MIN_MS),
+          inDayMin: Math.round((b - a) / MIN_MS),
+          gapMin: null,
+          record: r
+        });
+        return;
+      }
+      if (type !== "feeding" && type !== "diaper" && type !== "pump") return;
+      const at = toDate$1(r.at);
+      if (!at) {
+        out.untimed++;
+        return;
+      }
+      const t = at.getTime();
+      if (t < t0 || t >= t1) return;
+      let gapMin = null;
+      if (type === "feeding") {
+        const kind = String((_c = r.kind) != null ? _c : "");
+        const amount = num(r.amount);
+        if (kind === "breast") {
+          s.breastCount++;
+          s.breastMin += Math.max(0, (_d = num(r.durationMin)) != null ? _d : 0);
+        } else {
+          s.bottleCount++;
+          if (amount != null && amount > 0) s.fedMl += amount;
+          else s.unmeasured++;
+        }
+        let prev = NaN;
+        for (const ft of feedTimes) {
+          if (ft < t) prev = ft;
+          else break;
+        }
+        if (!Number.isNaN(prev)) {
+          gapMin = Math.round((t - prev) / MIN_MS);
+          gaps.push(gapMin);
+        }
+      } else if (type === "diaper") {
+        const k = String((_e = r.diaperType) != null ? _e : "");
+        s.diaperChanges++;
+        if (k === "pee" || k === "both") s.pee++;
+        if (k === "poo" || k === "both") s.poo++;
+      } else {
+        s.pumpCount++;
+        const amount = num(r.amount);
+        if (amount != null && amount > 0) s.pumpMl += amount;
+      }
+      out.items.push({
+        key: keyOf(r, i),
+        lane: type,
+        point: true,
+        ongoing: false,
+        startMinute: minuteIn(at),
+        endMinute: null,
+        fromPrevDay: false,
+        toNextDay: false,
+        startAt: at,
+        endAt: null,
+        totalMin: null,
+        inDayMin: null,
+        gapMin,
+        record: r
+      });
+    });
+    const union = unionMs(sleepSpans);
+    s.sleepMin = Math.round(union / MIN_MS);
+    s.sleepOverlap = sleepSum - union >= MIN_MS;
+    s.gapMedianMin = median(gaps);
+    s.gapCount = gaps.length;
+    out.items.sort((x, y) => x.startMinute - y.startMinute || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
+    return out;
+  }
+  const DayClock = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+    __proto__: null,
+    DAY_MIN,
+    LANES,
+    angleOfMinute,
+    arcPath,
+    buildDay,
+    circularGap,
+    clockHm,
+    clockPoint,
+    dayLabel,
+    dayRange,
+    minuteAt,
+    nearestItem,
+    sectorPath,
+    shiftDay
   }, Symbol.toStringTag, { value: "Module" }));
   const MAP = {
     "&": "&amp;",
@@ -2394,6 +2664,8 @@ var TotoCoreBundle = function(exports) {
     isGiftFor,
     // 일·주·월 통계와 AI 용 요약 글
     Report,
+    // 하루 일과 — 24시간 생활 시계 (언제 먹고 자고 갈았는지)
+    DayClock,
     // 메달
     MEDALS,
     medalStats,
