@@ -2156,7 +2156,7 @@ var TotoCoreBundle = function(exports) {
     if (m < 60) return `${m}분`;
     return m % 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${Math.floor(m / 60)}시간`;
   };
-  const perDay = (total, row) => row.recordedDays ? Math.round(total / row.recordedDays * 10) / 10 : 0;
+  const perDay$1 = (total, row) => row.recordedDays ? Math.round(total / row.recordedDays * 10) / 10 : 0;
   const PERIOD_NAME = { day: "일별", week: "주별", month: "월별" };
   function reportToText(report, opts = {}) {
     var _a;
@@ -2220,7 +2220,7 @@ var TotoCoreBundle = function(exports) {
   }
   const LOG_TYPES = [...REPORT_TYPES, "health"];
   const SIDE = { left: "왼쪽", right: "오른쪽", both: "양쪽" };
-  const FEED = { breast: "직수", formula: "분유", expressed: "모유", mixed: "혼합" };
+  const FEED$1 = { breast: "직수", formula: "분유", expressed: "모유", mixed: "혼합" };
   function lineOf(r) {
     var _a, _b;
     const amount = num$1(r.amount);
@@ -2228,7 +2228,7 @@ var TotoCoreBundle = function(exports) {
     const side = SIDE[String(r.side)] ? ` (${SIDE[String(r.side)]})` : "";
     switch (r.type) {
       case "feeding":
-        return `${(_a = FEED[String(r.kind)]) != null ? _a : "수유"}${amount ? ` ${amount}mL` : ""}${dur ? ` ${dur}분` : ""}${side}`;
+        return `${(_a = FEED$1[String(r.kind)]) != null ? _a : "수유"}${amount ? ` ${amount}mL` : ""}${dur ? ` ${dur}분` : ""}${side}`;
       case "pump":
         return `유축${amount ? ` ${amount}mL` : ""}${dur ? ` ${dur}분` : ""}${side}`;
       case "sleep": {
@@ -2300,14 +2300,14 @@ var TotoCoreBundle = function(exports) {
     buildReport,
     dailyLog,
     minutesText,
-    perDay,
+    perDay: perDay$1,
     reportSince,
     reportToText
   }, Symbol.toStringTag, { value: "Module" }));
   const LANES = ["feeding", "sleep", "diaper", "pump"];
   const DAY_MIN = 1440;
-  const MIN_MS = 6e4;
-  const DAY_MS = DAY_MIN * MIN_MS;
+  const MIN_MS$1 = 6e4;
+  const DAY_MS = DAY_MIN * MIN_MS$1;
   const angleOfMinute = (minute) => 2 * Math.PI * minute / DAY_MIN;
   function clockPoint(cx, cy, radius, minute) {
     const a = angleOfMinute(minute);
@@ -2459,7 +2459,7 @@ var TotoCoreBundle = function(exports) {
         let ongoing = false;
         if (!en) {
           const dur = num(r.durationMin);
-          if (dur != null && dur > 0) en = new Date(st.getTime() + Math.min(DAY_MIN, dur) * MIN_MS);
+          if (dur != null && dur > 0) en = new Date(st.getTime() + Math.min(DAY_MIN, dur) * MIN_MS$1);
           else if (nowMs >= st.getTime() && nowMs - st.getTime() <= DAY_MS) {
             en = now;
             ongoing = true;
@@ -2486,8 +2486,8 @@ var TotoCoreBundle = function(exports) {
           toNextDay: en.getTime() > t1,
           startAt: st,
           endAt: ongoing ? null : en,
-          totalMin: Math.round((en.getTime() - st.getTime()) / MIN_MS),
-          inDayMin: Math.round((b - a) / MIN_MS),
+          totalMin: Math.round((en.getTime() - st.getTime()) / MIN_MS$1),
+          inDayMin: Math.round((b - a) / MIN_MS$1),
           gapMin: null,
           record: r
         });
@@ -2519,7 +2519,7 @@ var TotoCoreBundle = function(exports) {
           else break;
         }
         if (!Number.isNaN(prev)) {
-          gapMin = Math.round((t - prev) / MIN_MS);
+          gapMin = Math.round((t - prev) / MIN_MS$1);
           gaps.push(gapMin);
         }
       } else if (type === "diaper") {
@@ -2550,8 +2550,8 @@ var TotoCoreBundle = function(exports) {
       });
     });
     const union = unionMs(sleepSpans);
-    s.sleepMin = Math.round(union / MIN_MS);
-    s.sleepOverlap = sleepSum - union >= MIN_MS;
+    s.sleepMin = Math.round(union / MIN_MS$1);
+    s.sleepOverlap = sleepSum - union >= MIN_MS$1;
     s.gapMedianMin = median(gaps);
     s.gapCount = gaps.length;
     out.items.sort((x, y) => x.startMinute - y.startMinute || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
@@ -2573,6 +2573,452 @@ var TotoCoreBundle = function(exports) {
     nearestItem,
     sectorPath,
     shiftDay
+  }, Symbol.toStringTag, { value: "Module" }));
+  const MIN_DAYS = 3;
+  const MIN_PAIRS = 5;
+  const LINK_MAX_MIN = 240;
+  const MIN_MS = 6e4;
+  function buildRange(records2, endDay, days, now = /* @__PURE__ */ new Date(), minDay = "") {
+    const out = [];
+    for (let i = days - 1; i >= 0; i--) {
+      const day = shiftDay(endDay, -i);
+      if (minDay && day < minDay) continue;
+      const clock = buildDay(records2, day, now);
+      out.push({ day, clock, state: clock.status === "today" ? "today" : clock.items.length ? "recorded" : "empty" });
+    }
+    return out;
+  }
+  function mergeSpans(spans) {
+    const s = spans.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+    const out = [];
+    for (const [a, b] of s) {
+      const last = out[out.length - 1];
+      if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+      else out.push([a, b]);
+    }
+    return out;
+  }
+  function dayBins(clock, binMin = 60) {
+    const n = Math.ceil(DAY_MIN / binMin);
+    const z = () => Array.from({ length: n }, () => 0);
+    const out = { feed: z(), diaper: z(), sleep: z() };
+    const at = (m) => Math.min(n - 1, Math.max(0, Math.floor(m / binMin)));
+    const add = (arr, i, v) => {
+      var _a;
+      arr[i] = ((_a = arr[i]) != null ? _a : 0) + v;
+    };
+    const spans = [];
+    for (const it of clock.items) {
+      if (it.lane === "feeding") add(out.feed, at(it.startMinute), 1);
+      else if (it.lane === "diaper") add(out.diaper, at(it.startMinute), 1);
+      else if (it.lane === "sleep" && it.endMinute != null) spans.push([it.startMinute, it.endMinute]);
+    }
+    for (const [a, b] of mergeSpans(spans)) {
+      for (let i = at(a); i <= at(Math.max(a, b - 1e-9)); i++) {
+        const lo = Math.max(a, i * binMin), hi = Math.min(b, (i + 1) * binMin);
+        if (hi > lo) add(out.sleep, i, hi - lo);
+      }
+    }
+    return out;
+  }
+  function hourBins(days, binMin = 60) {
+    const n = Math.ceil(DAY_MIN / binMin);
+    return Array.from({ length: n }, (_, i) => {
+      var _a, _b, _c;
+      const b = { start: i * binMin, feedCount: 0, feedDays: 0, sleepMin: 0, sleepDays: 0, diaperCount: 0, diaperDays: 0 };
+      for (const d of days) {
+        const f = (_a = d.feed[i]) != null ? _a : 0, s = (_b = d.sleep[i]) != null ? _b : 0, p = (_c = d.diaper[i]) != null ? _c : 0;
+        b.feedCount += f;
+        if (f > 0) b.feedDays++;
+        b.sleepMin += s;
+        if (s >= binMin / 2) b.sleepDays++;
+        b.diaperCount += p;
+        if (p > 0) b.diaperDays++;
+      }
+      b.sleepMin = Math.round(b.sleepMin);
+      return b;
+    });
+  }
+  const medianOf = (xs) => {
+    var _a, _b;
+    if (!xs.length) return null;
+    const s = [...xs].sort((a, b) => a - b), h = Math.floor(s.length / 2);
+    const hi = (_a = s[h]) != null ? _a : 0, lo = (_b = s[h - 1]) != null ? _b : hi;
+    return s.length % 2 ? hi : (lo + hi) / 2;
+  };
+  const laneDay = (c, lane) => lane === "feeding" ? c.summary.bottleCount + c.summary.breastCount > 0 : c.summary.sleepCount > 0;
+  function repeatSlots(all, lane, binMin = 60) {
+    const clocks = all.filter((c) => laneDay(c, lane));
+    const of = clocks.length;
+    if (all.length < MIN_DAYS || of < MIN_DAYS) return [];
+    const per = clocks.map((c) => dayBins(c, binMin));
+    const bins = hourBins(per, binMin);
+    const need = Math.max(MIN_DAYS, Math.ceil(of / 2));
+    const ok = bins.map((b) => (lane === "feeding" ? b.feedDays : b.sleepDays) >= need);
+    const n = bins.length;
+    if (!ok.some(Boolean)) return [];
+    const groups = [];
+    if (ok.every(Boolean)) groups.push([0, n]);
+    else {
+      for (let i = 0; i < n; i++) {
+        if (!ok[i] || ok[(i + n - 1) % n]) continue;
+        let len = 1;
+        while (ok[(i + len) % n]) len++;
+        groups.push([i, len]);
+      }
+    }
+    return groups.map(([i, len]) => {
+      const start = i * binMin, spanMin = Math.min(DAY_MIN, len * binMin);
+      const end = spanMin >= DAY_MIN ? DAY_MIN : (start + spanMin - 1) % DAY_MIN + 1;
+      const inside = (m) => {
+        const off = ((m - start) % DAY_MIN + DAY_MIN) % DAY_MIN;
+        return off < spanMin ? off : null;
+      };
+      let days = 0, count = 0, sleepSum = 0;
+      const offs = [];
+      clocks.forEach((c, d) => {
+        var _a, _b;
+        if (lane === "feeding") {
+          let seen = false;
+          for (const it of c.items) {
+            if (it.lane !== "feeding") continue;
+            const off = inside(Math.min(it.startMinute, DAY_MIN - 1e-9));
+            if (off == null) continue;
+            seen = true;
+            count++;
+            offs.push(off);
+          }
+          if (seen) days++;
+        } else {
+          let m = 0;
+          for (let k = 0; k < len; k++) m += (_b = (_a = per[d]) == null ? void 0 : _a.sleep[(i + k) % n]) != null ? _b : 0;
+          sleepSum += m;
+          if (m >= binMin / 2) days++;
+        }
+      });
+      const med = medianOf(offs);
+      return {
+        lane,
+        start,
+        end,
+        spanMin,
+        days,
+        of,
+        count,
+        centerMinute: med == null ? null : Math.round(start + med) % DAY_MIN,
+        avgMin: lane === "sleep" ? Math.round(sleepSum / of) : null
+      };
+    });
+  }
+  function dist(xs, minN = MIN_PAIRS) {
+    var _a, _b;
+    const s = xs.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
+    const n = s.length;
+    if (n < minN || n === 0) return { n, enough: false, median: null, q1: null, q3: null, min: null, max: null };
+    const q = (p) => {
+      var _a2, _b2;
+      const pos = (n - 1) * p, lo = Math.floor(pos), hi = Math.ceil(pos);
+      const a = (_a2 = s[lo]) != null ? _a2 : 0, b = (_b2 = s[hi]) != null ? _b2 : a;
+      return Math.round(a + (b - a) * (pos - lo));
+    };
+    return { n, enough: true, median: q(0.5), q1: q(0.25), q3: q(0.75), min: (_a = s[0]) != null ? _a : null, max: (_b = s[n - 1]) != null ? _b : null };
+  }
+  const timeOf = (v) => {
+    var _a, _b;
+    return (_b = (_a = toDate$1(v)) == null ? void 0 : _a.getTime()) != null ? _b : NaN;
+  };
+  const liveTimes = (records2, type, pick = (r) => r.at) => records2.filter((r) => r.type === type && !r.deleted_at).map((r) => timeOf(pick(r))).filter((t) => !Number.isNaN(t)).sort((a, b) => a - b);
+  function feedGaps(records2, from, to) {
+    var _a, _b;
+    const t = liveTimes(records2, "feeding");
+    const out = [];
+    for (let i = 1; i < t.length; i++) {
+      const cur = (_a = t[i]) != null ? _a : 0, prev = (_b = t[i - 1]) != null ? _b : 0;
+      if (cur >= from.getTime() && cur < to.getTime() && cur > prev) out.push(Math.round((cur - prev) / MIN_MS));
+    }
+    return out;
+  }
+  function feedLinks(records2, from, to, now = /* @__PURE__ */ new Date()) {
+    const feeds = [...new Set(liveTimes(records2, "feeding"))];
+    const diapers = liveTimes(records2, "diaper");
+    const sleeps = liveTimes(records2, "sleep", (r) => {
+      var _a;
+      return (_a = r.start) != null ? _a : r.at;
+    });
+    const first = (xs, a, b) => {
+      for (const x of xs) {
+        if (x >= b) return null;
+        if (x >= a) return x;
+      }
+      return null;
+    };
+    const out = { diaper: [], sleep: [] };
+    feeds.forEach((f, i) => {
+      var _a;
+      if (f < from.getTime() || f >= to.getTime()) return;
+      const next = Math.min((_a = feeds[i + 1]) != null ? _a : now.getTime(), f + LINK_MAX_MIN * MIN_MS);
+      const d = first(diapers, f, next), s = first(sleeps, f, next);
+      if (d != null) out.diaper.push(Math.round((d - f) / MIN_MS));
+      if (s != null) out.sleep.push(Math.round((s - f) / MIN_MS));
+    });
+    return out;
+  }
+  function periodSum(range) {
+    const p = {
+      days: 0,
+      recorded: 0,
+      feedDays: 0,
+      fedMl: 0,
+      bottleCount: 0,
+      breastCount: 0,
+      breastMin: 0,
+      bottleDays: 0,
+      breastDays: 0,
+      sleepDays: 0,
+      sleepMin: 0,
+      diaperDays: 0,
+      pee: 0,
+      poo: 0,
+      pumpDays: 0,
+      pumpMl: 0,
+      pumpCount: 0
+    };
+    for (const d of range) {
+      if (d.state === "today") continue;
+      p.days++;
+      if (d.state !== "recorded") continue;
+      p.recorded++;
+      const s = d.clock.summary;
+      if (s.bottleCount + s.breastCount > 0) {
+        p.feedDays++;
+        p.fedMl += s.fedMl;
+        p.bottleCount += s.bottleCount;
+        p.breastCount += s.breastCount;
+        p.breastMin += s.breastMin;
+      }
+      if (s.bottleCount - s.unmeasured > 0) p.bottleDays++;
+      if (s.breastCount > 0) p.breastDays++;
+      if (s.sleepCount > 0) {
+        p.sleepDays++;
+        p.sleepMin += s.sleepMin;
+      }
+      if (s.diaperChanges > 0) {
+        p.diaperDays++;
+        p.pee += s.pee;
+        p.poo += s.poo;
+      }
+      if (s.pumpCount > 0) {
+        p.pumpDays++;
+        p.pumpMl += s.pumpMl;
+        p.pumpCount += s.pumpCount;
+      }
+    }
+    return p;
+  }
+  const perDay = (total, days, digits = 0) => {
+    if (!(days > 0)) return null;
+    const k = 10 ** digits;
+    return Math.round(total / days * k) / k;
+  };
+  function analyze(records2, today, days, now = /* @__PURE__ */ new Date(), binMin = 60, minDay = "") {
+    var _a, _b, _c, _d, _e, _f;
+    const range = buildRange(records2, today, days + 1, now, minDay);
+    const past = range.filter((d) => d.state !== "today");
+    const used = past.filter((d) => d.state === "recorded").map((d) => d.clock);
+    const analyzable = used.length;
+    const enough = analyzable >= MIN_DAYS;
+    const from = (_d = (_c = dayRange((_b = (_a = past[0]) == null ? void 0 : _a.day) != null ? _b : today)) == null ? void 0 : _c.start) != null ? _d : now;
+    const to = (_f = (_e = dayRange(today)) == null ? void 0 : _e.start) != null ? _f : now;
+    const links = feedLinks(records2, from, to, now);
+    const cur = periodSum(past);
+    const prev = periodSum(buildRange(records2, shiftDay(today, -days - 1), days, now, minDay));
+    return {
+      days,
+      today,
+      binMin,
+      range,
+      spanDays: past.length,
+      analyzable,
+      enough,
+      feedDaysN: used.filter((c) => laneDay(c, "feeding")).length,
+      sleepDaysN: used.filter((c) => laneDay(c, "sleep")).length,
+      bins: hourBins(used.map((c) => dayBins(c, binMin)), binMin),
+      feedSlots: repeatSlots(used, "feeding", binMin),
+      sleepSlots: repeatSlots(used, "sleep", binMin),
+      gap: dist(feedGaps(records2, from, to)),
+      toDiaper: dist(links.diaper),
+      toSleep: dist(links.sleep),
+      cur,
+      prev,
+      comparable: cur.recorded >= MIN_DAYS && prev.recorded >= MIN_DAYS
+    };
+  }
+  const minText = (min) => {
+    const m = Math.max(0, Math.round(min));
+    return m < 60 ? `${m}분` : m % 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${Math.floor(m / 60)}시간`;
+  };
+  const slotLabel = (s) => s.spanMin >= DAY_MIN ? "하루 내내" : `${clockHm(s.start)}~${clockHm(s.end)}`;
+  const FEED = { breast: "직수", formula: "분유", expressed: "모유", mixed: "혼합" };
+  const DIAPER = { pee: "소변", poo: "대변", both: "소변+대변" };
+  const numOf = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const hmOf = (d) => clockHm(d.getHours() * 60 + d.getMinutes());
+  const RULES = [
+    "- 직수는 젖을 직접 물려 먹인 것(시간만 있음), 모유는 짜 둔 것을 먹인 것, 유축은 짜 놓은 것(먹이지 않음)입니다.",
+    "- 적힌 기록만 있습니다. 빈 시간은 '기록 없음' 이지 깨어 있었다는 뜻이 아닙니다. 빠뜨린 기록이 있을 수 있습니다."
+  ];
+  function dayText(clock, opts = {}) {
+    var _a, _b, _c, _d, _e;
+    const s = clock.summary;
+    const lines = [
+      "# 아기 하루 일과 (시간별)",
+      "",
+      `- 날짜: ${clock.day} ${dayLabel(clock.day).replace(/^.*\(/, "(")}${opts.ageLabel ? ` · ${opts.ageLabel}` : ""}`,
+      clock.status === "today" ? `- 오늘은 진행 중입니다 (${clockHm((_a = clock.nowMinute) != null ? _a : 0)} 현재). 끝난 날과 바로 비교하지 마세요.` : "- 끝난 날짜입니다.",
+      ...RULES,
+      "",
+      "## 합계",
+      feedLine(s),
+      s.sleepCount ? `- 기록된 수면 ${minText(s.sleepMin)} (${s.sleepCount}번${s.sleepOngoing ? ", 지금 자는 중" : ""})` : "- 수면: 기록 없음",
+      s.diaperChanges ? `- 기저귀 소변 ${s.pee} · 대변 ${s.poo}` : "- 기저귀: 기록 없음",
+      s.pumpCount ? `- 유축 ${s.pumpCount}회 ${s.pumpMl}mL (먹인 양과 별개)` : "- 유축: 기록 없음",
+      s.gapCount >= 2 ? `- 수유 기록 간격 가운데값 ${minText((_b = s.gapMedianMin) != null ? _b : 0)} (${s.gapCount}쌍)` : "",
+      "",
+      "## 시간순"
+    ].filter((x, i, a) => !(x === "" && a[i - 1] === ""));
+    if (!clock.items.length) lines.push("- 기록 없음");
+    for (const it of clock.items) {
+      const r = it.record;
+      if (it.lane === "sleep") {
+        const from = `${it.fromPrevDay ? "전날 " : ""}${hmOf(it.startAt)}`;
+        const to = it.ongoing ? "자는 중" : `${it.toNextDay ? "다음 날 " : ""}${it.endAt ? hmOf(it.endAt) : ""}`;
+        lines.push(`- ${from}~${to} ${r.naptype === "night" ? "밤잠" : "낮잠"} ${minText((_c = it.totalMin) != null ? _c : 0)}`);
+      } else if (it.lane === "feeding") {
+        const a = numOf(r.amount), d = numOf(r.durationMin);
+        lines.push(`- ${hmOf(it.startAt)} ${(_d = FEED[String(r.kind)]) != null ? _d : "수유"}${a ? ` ${a}mL` : ""}${d ? ` ${d}분` : ""}`);
+      } else if (it.lane === "diaper") {
+        lines.push(`- ${hmOf(it.startAt)} ${(_e = DIAPER[String(r.diaperType)]) != null ? _e : "기저귀"}`);
+      } else {
+        const a = numOf(r.amount), d = numOf(r.durationMin);
+        lines.push(`- ${hmOf(it.startAt)} 유축${a ? ` ${a}mL` : ""}${d ? ` ${d}분` : ""}`);
+      }
+    }
+    if (clock.untimed) lines.push("", `(시각이 없는 기록 ${clock.untimed}건은 뺐습니다)`);
+    return lines.join("\n") + "\n";
+  }
+  function feedLine(s) {
+    const parts = [];
+    if (s.bottleCount) parts.push(`먹인 양 ${s.fedMl}mL (젖병 ${s.bottleCount}회${s.unmeasured ? `, 그중 양 안 적음 ${s.unmeasured}건` : ""})`);
+    if (s.breastCount) parts.push(`직수 ${s.breastCount}회 ${s.breastMin}분`);
+    return parts.length ? `- ${parts.join(" · ")}` : "- 수유: 기록 없음";
+  }
+  const distLine = (name, d) => {
+    var _a, _b, _c;
+    return d.enough ? `- ${name}: 가운데값 ${minText((_a = d.median) != null ? _a : 0)} (가운데 절반 ${minText((_b = d.q1) != null ? _b : 0)}~${minText((_c = d.q3) != null ? _c : 0)}, ${d.n}쌍)` : `- ${name}: 표본 부족 (${d.n}쌍, ${MIN_PAIRS}쌍부터 요약)`;
+  };
+  const avgLine = (label, total, days, unit, fmt2 = (n) => `${n}${unit}`) => {
+    const v = perDay(total, days);
+    return v == null ? `${label} 기록 없음` : `${label} 하루 평균 ${fmt2(v)} (${days}일 기준)`;
+  };
+  const sumLines = (p) => [
+    `  - ${avgLine("먹인 양", p.fedMl, p.bottleDays, "mL")}${p.breastDays ? ` · 직수 기록 ${p.breastDays}일 (양 없음)` : ""}`,
+    `  - ${avgLine("기록된 수면", p.sleepMin, p.sleepDays, "", minText)}`,
+    `  - ${avgLine("소변", p.pee, p.diaperDays, "회")} · ${avgLine("대변", p.poo, p.diaperDays, "회")}`,
+    `  - ${avgLine("유축", p.pumpMl, p.pumpDays, "mL")}`
+  ];
+  function routineText(a, opts = {}) {
+    var _a, _b, _c, _d;
+    const now = (_a = opts.now) != null ? _a : /* @__PURE__ */ new Date();
+    const first = (_c = (_b = a.range[0]) == null ? void 0 : _b.day) != null ? _c : a.today;
+    const lines = [
+      "# 아기 생활 패턴 (기록에서 관찰된 것)",
+      "",
+      `- 만든 날: ${ymd(now)}`,
+      `- 기간: ${first} ~ ${shiftDay(a.today, -1)} (${a.spanDays}일, 오늘 제외) · 기록 있는 날 ${a.analyzable}일`,
+      "- 기록이 있는 날도 다 적었는지는 확인되지 않았습니다. 아래 숫자는 '관찰 빈도' 입니다.",
+      ...RULES,
+      "- 추천 시간표가 아닙니다. 진단·수유량이나 수면 일정 처방·정상/위험 판정은 하지 말아 주세요.",
+      "",
+      "## 날짜별"
+    ];
+    for (const d of a.range) {
+      const s = d.clock.summary;
+      const tag = d.state === "today" ? " (오늘 · 진행 중)" : d.state === "empty" ? " — 기록 없음" : "";
+      lines.push(d.state === "empty" ? `- ${d.day}${tag}` : `- ${d.day}${tag}: 먹인 양 ${s.bottleCount ? `${s.fedMl}mL` : "기록 없음"}${s.breastCount ? ` · 직수 ${s.breastCount}회` : ""} · 수면 ${s.sleepCount ? minText(s.sleepMin) : "기록 없음"} · 기저귀 ${s.diaperChanges ? `소변 ${s.pee} 대변 ${s.poo}` : "기록 없음"} · 유축 ${s.pumpCount ? `${s.pumpMl}mL` : "기록 없음"}`);
+    }
+    lines.push("", "## 자주 기록된 시간대");
+    if (!a.enough) lines.push(`- 기록 있는 날이 ${a.analyzable}일뿐이라 반복되는 시간대를 말하기 어렵습니다 (${MIN_DAYS}일부터).`);
+    else {
+      if (!a.feedSlots.length) lines.push("- 수유: 절반 이상의 날에 겹치는 시간대가 없습니다.");
+      for (const s of a.feedSlots) lines.push(`- 수유 ${slotLabel(s)}: 수유 기록 ${s.of}일 중 ${s.days}일, ${s.count}건${s.centerMinute != null && s.spanMin < DAY_MIN ? `, 가운데 ${clockHm(s.centerMinute)}` : ""}`);
+      if (!a.sleepSlots.length) lines.push("- 수면: 절반 이상의 날에 겹치는 시간대가 없습니다.");
+      for (const s of a.sleepSlots) lines.push(`- 수면 ${slotLabel(s)}: 수면 기록 ${s.of}일 중 ${s.days}일, 그 ${s.of}일 평균 ${minText((_d = s.avgMin) != null ? _d : 0)} 기록`);
+    }
+    lines.push("", `## 시간대별 (기록 있는 ${a.analyzable}일을 합친 값)`);
+    for (const b of a.bins) {
+      if (!b.feedCount && !b.sleepMin && !b.diaperCount) continue;
+      const parts = [
+        b.feedCount ? `수유 ${b.feedCount}건 (${b.feedDays}일)` : "",
+        b.sleepMin ? `수면 합계 ${minText(b.sleepMin)} (수면 기록 ${a.sleepDaysN}일)` : "",
+        b.diaperCount ? `기저귀 ${b.diaperCount}건` : ""
+      ].filter(Boolean);
+      lines.push(`- ${clockHm(b.start)}~${clockHm(b.start + a.binMin)}: ${parts.join(" · ")}`);
+    }
+    lines.push("", "## 간격과 순서", distLine("수유 기록 간격", a.gap) + " — 실제 간격이 아니라 기록 사이의 간격입니다", distLine(`수유 → 다음 기저귀 (${LINK_MAX_MIN / 60}시간 안)`, a.toDiaper), distLine(`수유 → 다음 잠 시작 (${LINK_MAX_MIN / 60}시간 안)`, a.toSleep));
+    lines.push("", `## 지난 ${a.days}일과 그 앞 ${a.days}일`, `- 지난 ${a.spanDays}일 (기록 있는 날 ${a.cur.recorded}일)`, ...sumLines(a.cur), `- 그 앞 ${a.days}일 (기록 있는 날 ${a.prev.recorded}일)`, ...sumLines(a.prev));
+    if (!a.comparable) lines.push(`- 한쪽 기간의 기록 있는 날이 ${MIN_DAYS}일보다 적어 늘었다·줄었다를 말하기 어렵습니다.`);
+    return lines.join("\n") + "\n";
+  }
+  const PLAN_MAX = 12;
+  const PLAN_LABEL_MAX = 12;
+  function hmToMinute(v) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(v != null ? v : "").trim());
+    if (!m) return null;
+    const h = Number(m[1]), mi = Number(m[2]);
+    return h <= 23 && mi <= 59 ? h * 60 + mi : null;
+  }
+  function cleanPlans(raw) {
+    var _a, _b;
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const x of raw) {
+      if (!x || typeof x !== "object") continue;
+      const label = String((_a = x.label) != null ? _a : "").replace(/\s+/g, " ").trim().slice(0, PLAN_LABEL_MAX);
+      const minute = typeof x.minute === "number" ? Math.round(x.minute) : NaN;
+      const id = String((_b = x.id) != null ? _b : "");
+      if (!label || !id || seen.has(id) || !Number.isFinite(minute) || minute < 0 || minute >= DAY_MIN) continue;
+      seen.add(id);
+      out.push({ id, label, minute });
+      if (out.length >= PLAN_MAX) break;
+    }
+    return out.sort((a, b) => a.minute - b.minute || (a.id < b.id ? -1 : 1));
+  }
+  const Routine = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+    __proto__: null,
+    LINK_MAX_MIN,
+    MIN_DAYS,
+    MIN_PAIRS,
+    PLAN_LABEL_MAX,
+    PLAN_MAX,
+    analyze,
+    buildRange,
+    cleanPlans,
+    dayBins,
+    dayText,
+    dist,
+    feedGaps,
+    feedLinks,
+    hmToMinute,
+    hourBins,
+    minText,
+    perDay,
+    periodSum,
+    repeatSlots,
+    routineText,
+    slotLabel
   }, Symbol.toStringTag, { value: "Module" }));
   const MAP = {
     "&": "&amp;",
@@ -2666,6 +3112,8 @@ var TotoCoreBundle = function(exports) {
     Report,
     // 하루 일과 — 24시간 생활 시계 (언제 먹고 자고 갈았는지)
     DayClock,
+    // 생활 패턴 — 여러 날을 겹쳐 자주 기록된 시간대를 본다
+    Routine,
     // 메달
     MEDALS,
     medalStats,

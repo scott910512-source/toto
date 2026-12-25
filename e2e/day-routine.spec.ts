@@ -141,7 +141,7 @@ test("4) 마커를 누르면 상세가 뜨고, 시간표로 바꿔도 날짜·�
   await expect(picked).toContainText("분유 · 60ml · 20분");
   await expect(picked).toContainText("직전 수유 기록부터 1시간 14분");   // 05:01 → 06:15
 
-  await dlg.getByRole("button", { name: /시간표/ }).click();
+  await dlg.getByRole("group", { name: "보기 방식" }).getByRole("button", { name: /시간표/ }).click();
   await expect(dlg.locator(".day-table")).toBeVisible();
   await expect(dlg.locator(".day-clock")).toHaveCount(0);
   await expect(dlg.locator(".day-date")).toHaveText("12월 25일 (금)");
@@ -185,4 +185,158 @@ test("7) 시계가 휴대폰 화면 폭을 넘지 않는다", async ({ page }) =
   expect(svg.x).toBeGreaterThanOrEqual(0);
   expect(svg.x + svg.width).toBeLessThanOrEqual(vw);
   expect(Math.abs(svg.width - svg.height)).toBeLessThan(1);
+});
+
+/* ── 주간 · 패턴 · 정해 둔 일정 (v9.25) ─────────────────────────────────────
+   하루 시계를 여러 날 겹쳐 "어느 시간대에 자주 적혔나" 를 본다.
+   추천 시간표가 아니라 관찰이다 — 분모(기록 있는 날 수)를 항상 같이 보여 주고,
+   기록이 적으면 반복 시간대를 정하지 않는다. */
+let wseq = 0;
+const wk = (type: string, d: number, h: number, m: number, data: Record<string, unknown>) =>
+  ({ id: `w${++wseq}`, type, at: at(d, h, m), created_at: at(d, h, m), data });
+const napOf = (d: number, h: number, m: number, mins: number) => {
+  const st = new Date(2026, 11, d, h, m, 0);
+  return wk("sleep", d, h, m, { naptype: "night", start: st.toISOString(), end: new Date(st.getTime() + mins * 60000).toISOString(), durationMin: mins });
+};
+const dayOf = (d: number) => [
+  wk("feeding", d, 3, 0, { kind: "formula", amount: 60 }), wk("feeding", d, 6, 0, { kind: "formula", amount: 60 }),
+  wk("feeding", d, 9, 0, { kind: "formula", amount: 60 }), wk("feeding", d, 12, 0, { kind: "formula", amount: 60 }),
+  wk("diaper", d, 6, 15, { diaperType: "pee" }), napOf(d, 0, 0, 150), napOf(d, 6, 40, 90),
+];
+const WEEK = [18, 19, 20, 21, 22, 23, 24].flatMap(dayOf);
+
+async function openTab(page: Page, seed: Seed, tab: "주간" | "패턴") {
+  const dlg = await open(page, seed);
+  await dlg.getByRole("group", { name: "보는 범위" }).getByRole("button", { name: tab }).click();
+  return dlg;
+}
+
+test("8) 주간: 지난 7일 + 오늘이 나란히, 기록 없는 날도 빠지지 않고, 날짜를 누르면 그 날 시계로", async ({ page }) => {
+  const recs = [...WEEK.filter((r) => new Date(r.at).getDate() !== 21), ...rows(DAY25)];
+  const dlg = await openTab(page, { extraRecords: recs }, "주간");
+  const week = dlg.locator(".day-week");
+  await expect(week).toHaveAttribute("data-analyzable", "6");
+  await expect(week.locator("[data-week-day]")).toHaveCount(8);
+  await expect(week.locator('[data-week-day="2026-12-25"]')).toHaveAttribute("data-state", "today");
+  await expect(week.locator('[data-week-day="2026-12-21"]')).toHaveAttribute("data-state", "empty");
+  await expect(week.locator('[data-week-day="2026-12-25"] .week-future')).toHaveCount(1);
+  await expect(week.locator('[data-week-day="2026-12-24"] .week-future')).toHaveCount(0);
+  await expect(week.locator(".pattern-denominator")).toContainText("지난 7일 중 기록 있는 날 6일");
+  // 날짜별 목록 — 오늘이 맨 위, 없는 날은 '기록 없음'
+  const list = week.locator(".week-list button");
+  await expect(list).toHaveCount(8);
+  await expect(list.first()).toContainText("진행 중");
+  await expect(list.filter({ hasText: "21일" })).toContainText("기록 없음");
+  for (const b of await list.all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // 칸을 누르면 숫자가 나온다 (06시대)
+  const heat = week.locator(".hour-heat svg");
+  await heat.scrollIntoViewIfNeeded();
+  const hb = (await heat.boundingBox())!;
+  await page.mouse.click(hb.x + ((44 + 6.5 * 12) / 340) * hb.width, hb.y + hb.height * 0.2);
+  await expect(week.locator(".heat-detail")).toContainText("06:00~07:00 · 수유 6건 (6일 중 6일)");
+  // 칸이 좁으니 단추로도 옮길 수 있다
+  await week.getByRole("button", { name: /뒤 시간대/ }).click();
+  await expect(week.locator(".heat-detail")).toContainText("07:00~08:00 · 수유 0건");
+  // 달이 바뀌지 않아도 맨 앞에 몇 월인지 적는다
+  await expect(week.locator(".week-raster .week-month").first()).toHaveText("12월");
+  // 14일로 넓히면 15칸
+  await dlg.getByRole("radio", { name: "14일" }).click();
+  await expect(dlg.locator(".day-week [data-week-day]")).toHaveCount(15);
+  // 그 날 시계로
+  await dlg.locator(".week-list button").filter({ hasText: "24일" }).click();
+  await expect(dlg.locator(".day-routine")).toHaveAttribute("data-tab", "day");
+  await expect(dlg.locator(".day-date")).toHaveText("12월 24일 (목)");
+  await expect(sum(dlg, "fed")).toHaveText("240ml");
+});
+
+test("9) 작은 시계 8개 — 같은 방향·같은 색, 누르면 그 날로", async ({ page }) => {
+  const dlg = await openTab(page, { extraRecords: [...WEEK, ...rows(DAY25)] }, "주간");
+  await dlg.getByRole("button", { name: /작은 시계/ }).click();
+  await expect(dlg.locator(".mini-clock")).toHaveCount(8);
+  await expect(dlg.locator('[data-mini-day="2026-12-24"]')).toContainText("12/24 (목)");
+  await expect(dlg.locator('[data-mini-day="2026-12-24"]')).toContainText("4시간 0분");
+  await expect(dlg.locator('[data-mini-day="2026-12-25"]')).toContainText("오늘");
+  await dlg.locator('[data-mini-day="2026-12-23"]').click();
+  await expect(dlg.locator(".day-date")).toHaveText("12월 23일 (수)");
+});
+
+test("10) 패턴: 자주 기록된 시간대·간격·순서를 분모와 함께, 이름 없이", async ({ page }) => {
+  const dlg = await openTab(page, { extraRecords: [...WEEK, ...rows(DAY25)] }, "패턴");
+  const pat = dlg.locator(".day-pattern");
+  await expect(pat).toHaveAttribute("data-enough", "true");
+  await expect(pat.locator(".routine-ring")).toBeVisible();
+  await expect(pat.locator(".routine-ring [data-ring-feed]")).toHaveCount(4);
+  await expect(pat.locator('.slot-list [data-slot="feeding"]')).toHaveCount(4);
+  await expect(pat.locator('.slot-list [data-slot="feeding"]').nth(1)).toContainText("06:00~07:00");
+  await expect(pat.locator('.slot-list [data-slot="feeding"]').nth(1)).toContainText("7일 중 7일 · 7건 · 가운데 06:00");
+  await expect(pat.locator('.slot-list [data-slot="sleep"]').first()).toContainText("00:00~03:00");
+  const links = pat.locator(".link-list li");
+  await expect(links.nth(0)).toContainText("가운데값 3시간");
+  await expect(links.nth(1)).toContainText("가운데값 15분");
+  await expect(links.nth(1)).toContainText("7쌍");      // 24일 12:00 수유 → 14시간 뒤 기저귀는 잇지 않는다 (4시간 안만)
+  await expect(links.nth(1)).toContainText("4시간 안");
+  // 앞 기간에는 기록이 없다 — 늘었다·줄었다를 말하지 않는다
+  await expect(pat.locator(".period-compare tbody tr").first()).toContainText("240ml (7일)");
+  await expect(pat.locator(".period-compare tbody tr").first()).toContainText("기록 없음");
+  await expect(pat.locator(".compare-note")).toContainText("말하기 어려워요");
+  // 복사될 글
+  await pat.getByText("복사될 내용 미리 보기").click();
+  const text = await pat.locator(".pattern-text").innerText();
+  expect(text).toContain("기간: 2026-12-18 ~ 2026-12-24 (7일, 오늘 제외) · 기록 있는 날 7일");
+  expect(text).toContain("추천 시간표가 아닙니다");
+  expect(text).toContain("2026-12-25 (오늘 · 진행 중)");
+  expect(text).not.toContain("또또");
+  expect(text).not.toContain("아부지요");
+  expect(text).not.toContain("직수 0회");          // 없는 것을 0 으로 적지 않는다
+});
+
+test("11) 기록 있는 날이 2일뿐이면 반복 시간대를 정하지 않는다", async ({ page }) => {
+  const dlg = await openTab(page, { extraRecords: [...dayOf(23), ...dayOf(24)] }, "패턴");
+  const pat = dlg.locator(".day-pattern");
+  await expect(pat).toHaveAttribute("data-enough", "false");
+  await expect(pat.locator(".pattern-short")).toContainText("기록 있는 날이 2일이에요");
+  await expect(pat.locator(".routine-ring")).toHaveCount(0);
+  await expect(pat.locator(".slot-list")).toHaveCount(0);
+  await expect(pat.locator(".link-list li").nth(1)).toContainText("아직 2쌍이라 요약하지 않아요");
+});
+
+test("12) 정해 둔 일정: 점선으로만 보이고 합계는 그대로 · 지우면 사라진다", async ({ page }) => {
+  const dlg = await open(page, { extraRecords: rows(DAY25) });
+  const plans = dlg.locator(".day-plans");
+  await expect(plans).toContainText("정해 둔 일정이 없어요");
+  await plans.getByLabel("일정 이름").fill("목욕");
+  await plans.getByLabel("일정 시각").fill("19:30");
+  await plans.getByRole("button", { name: "일정 넣기" }).click();
+  await expect(plans.locator("[data-plan]")).toHaveCount(1);
+  await expect(plans.locator("[data-plan]")).toContainText("19:30");
+  await expect(plans.locator("[data-plan]")).toContainText("목욕");
+  const mark = dlg.locator(".day-clock [data-plan-mark]");
+  await expect(mark).toHaveCount(1);
+  await expect(mark).toHaveAttribute("data-minute", "1170");
+  // 기록이 아니다 — 합계도 기록 개수도 그대로
+  await expect(sum(dlg, "fed")).toHaveText("180ml");
+  await expect(dlg.locator(".day-list button")).toHaveCount(10);
+  // 다른 날에도 같은 시각에 보인다
+  await dlg.getByRole("button", { name: "전날", exact: true }).click();
+  await expect(dlg.locator(".day-clock [data-plan-mark]")).toHaveCount(1);
+  // 가까운 일정 둘 — 시간표에서 이름표가 서로 비켜 선다
+  await plans.getByLabel("일정 이름").fill("약");
+  await plans.getByLabel("일정 시각").fill("19:40");
+  await plans.getByRole("button", { name: "일정 넣기" }).click();
+  await expect(plans.locator("[data-plan]")).toHaveCount(2);
+  await dlg.getByRole("group", { name: "보기 방식" }).getByRole("button", { name: /시간표/ }).click();
+  const tags = dlg.locator(".day-table [data-plan-mark]");
+  await expect(tags).toHaveCount(2);
+  await expect(tags.nth(0)).toHaveAttribute("data-side", "left");
+  await expect(tags.nth(1)).toHaveAttribute("data-side", "right");
+  // (WebKit 은 SVG 글자의 boundingBox 를 엉뚱하게 돌려준다 — 화면 좌표를 직접 잰다)
+  const [b1, b2] = await tags.locator("text").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width }; }));
+  expect(b1!.width).toBeGreaterThan(10);
+  expect(b1!.right).toBeLessThan(b2!.left);
+  await dlg.getByRole("group", { name: "보기 방식" }).getByRole("button", { name: /시계/ }).click();
+  await plans.getByRole("button", { name: "약 일정 지우기" }).click();
+  await expect(dlg.locator(".day-clock [data-plan-mark]")).toHaveCount(1);
+  await plans.getByRole("button", { name: "목욕 일정 지우기" }).click();
+  await expect(dlg.locator(".day-clock [data-plan-mark]")).toHaveCount(0);
+  await expect(plans).toContainText("정해 둔 일정이 없어요");
 });

@@ -48,6 +48,7 @@ import * as Slides from "@/lib/slideshow";
 import * as Egress from "@/lib/egress";
 import * as Report from "@/lib/report";
 import * as DayClock from "@/lib/dayClock";
+import * as Routine from "@/lib/routine";
 import { escapeHtml, safeImgSrc, maskEmail } from "@/lib/html";
 
 export const TotoCore = {
@@ -75,6 +76,8 @@ export const TotoCore = {
   Report,
   // 하루 일과 — 24시간 생활 시계 (언제 먹고 자고 갈았는지)
   DayClock,
+  // 생활 패턴 — 여러 날을 겹쳐 자주 기록된 시간대를 본다
+  Routine,
   // 메달
   MEDALS, medalStats, earnedMedals, medalProgress, newMedals,
   accessSummary, ACCESS_HIDDEN, timeAgo,

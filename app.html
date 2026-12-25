@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.24"></script>
+  <script src="vendor/toto-core.js?v=9.25"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.24"></script>
+  <script src="vendor/toto-sql.js?v=9.25"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.24" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.25" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -548,7 +548,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.24";
+  const APP_VERSION = "v9.25";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -2015,13 +2015,17 @@
 
   /* 통계·내려받기용 읽기. 서버가 한 번에 1000줄까지만 주므로 나눠 읽는다. */
   const fetchReportRecords = async (types, since, until) => {
-    const all = [];
+    const all = [], seen = new Set();
     for (let from = 0; from < 20000; from += 1000) {
-      let q = sb.from("records").select("type,at,data").in("type", [...types]).gte("at", since);
+      let q = sb.from("records").select("id,type,at,data").in("type", [...types]).gte("at", since);
       if (until) q = q.lt("at", until);
-      const { data, error } = await q.order("at", { ascending: false }).range(from, from + 999);
+      /* 같은 시각의 기록이 쪽 경계에 걸리면 두 번 오거나 빠질 수 있다 — id 로 순서를 고정하고 한 번만 담는다 */
+      const { data, error } = await q.order("at", { ascending: false }).order("id", { ascending: false }).range(from, from + 999);
       if (error) throw error;
-      (data || []).forEach((r) => all.push({ ...(r.data || {}), type: r.type, at: r.at }));
+      (data || []).forEach((r) => {
+        if (r.id != null) { if (seen.has(r.id)) return; seen.add(r.id); }
+        all.push({ ...(r.data || {}), type: r.type, at: r.at });
+      });
       if (!data || data.length < 1000) break;
     }
     return all;
@@ -2218,7 +2222,7 @@
     );
   };
 
-  const DayClockFace = ({ data, items, show, sel, onPick, center }) => {
+  const DayClockFace = ({ data, items, show, sel, onPick, center, plans }) => {
     const DCK = window.TotoCore.DayClock;
     const C = 170;
     const pick = (e) => {
@@ -2250,10 +2254,13 @@
           return (
             <g key={h}>
               <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth={h % 2 ? 1 : 1.5} className="stroke-slate-300 dark:stroke-slate-500" />
-              {h % 2 === 0 && <text x={t.x} y={t.y} textAnchor="middle" dominantBaseline="central" fontSize="12" className="fill-slate-500 dark:fill-slate-400 tabular-nums">{pad2(h)}</text>}
+              {h % 2 === 0 && <text x={t.x} y={t.y} textAnchor="middle" dominantBaseline="central" fontSize="13" className="fill-slate-500 dark:fill-slate-400 tabular-nums">{pad2(h)}</text>}
             </g>
           );
         })}
+        {/* 정해 둔 일정 — 기록이 아니라서 점선 테두리만. 링 바깥에 둔다 */}
+        {(plans || []).map((p) => { const m = DCK.clockPoint(C, C, 141.5, p.minute);
+          return <circle key={p.id} cx={m.x} cy={m.y} r="5" fill="none" strokeWidth="1.5" strokeDasharray="2 2" className="stroke-slate-600 dark:stroke-slate-200" data-plan-mark={p.id} data-minute={p.minute} />; })}
         {/* 수면 — 실제 시작~끝 길이만큼 */}
         {show.sleep && items.filter((it) => it.lane === "sleep").map((it) => (
           <g key={it.key} opacity={sel && sel !== it.key ? 0.3 : 1} data-day-arc={it.key} data-start={Math.round(it.startMinute)} data-end={Math.round(it.endMinute)}>
@@ -2271,15 +2278,15 @@
         {now != null && (() => { const a = DCK.clockPoint(C, C, 50, now), b = DCK.clockPoint(C, C, 152, now);
           return <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth="2" strokeLinecap="round" className="day-now stroke-rose-500" />; })()}
         {/* 가운데 */}
-        <text x={C} y={C - 16} textAnchor="middle" fontSize="12" className="fill-slate-500 dark:fill-slate-400">{center.top}</text>
+        <text x={C} y={C - 16} textAnchor="middle" fontSize="13" className="fill-slate-500 dark:fill-slate-400">{center.top}</text>
         <text x={C} y={C + 6} textAnchor="middle" fontSize="18" fontWeight="700" className="fill-slate-800 dark:fill-white">{center.main}</text>
-        <text x={C} y={C + 24} textAnchor="middle" fontSize="12" className="fill-slate-500 dark:fill-slate-400">{center.sub}</text>
+        <text x={C} y={C + 24} textAnchor="middle" fontSize="13" className="fill-slate-500 dark:fill-slate-400">{center.sub}</text>
       </svg>
     );
   };
 
   /* 세로 시간표 — 같은 기록을 위에서 아래로. 1시간 = 24 */
-  const DayTable = ({ data, items, show, sel, onPick }) => {
+  const DayTable = ({ data, items, show, sel, onPick, plans }) => {
     const DCK = window.TotoCore.DayClock;
     const TOP = 12, HOUR = 24, H = TOP * 2 + HOUR * 24;
     const yOf = (m) => TOP + (m / 60) * HOUR;
@@ -2306,7 +2313,7 @@
           {Array.from({ length: 25 }, (_, h) => (
             <g key={h}>
               <line x1="44" x2="340" y1={yOf(h * 60)} y2={yOf(h * 60)} strokeWidth="1" className={h % 2 ? "stroke-slate-100 dark:stroke-slate-700/60" : "stroke-slate-200 dark:stroke-slate-600"} />
-              {h % 2 === 0 && <text x="38" y={yOf(h * 60)} textAnchor="end" dominantBaseline="central" fontSize="12" className="fill-slate-500 dark:fill-slate-400 tabular-nums">{pad2(h)}:00</text>}
+              {h % 2 === 0 && <text x="38" y={yOf(h * 60)} textAnchor="end" dominantBaseline="central" fontSize="13" className="fill-slate-500 dark:fill-slate-400 tabular-nums">{pad2(h)}:00</text>}
             </g>
           ))}
           {show.sleep && items.filter((it) => it.lane === "sleep").map((it) => (
@@ -2318,14 +2325,426 @@
           {lanes.filter((l) => l.id !== "sleep").map((l) => items.filter((it) => it.lane === l.id).map((it) => (
             <DayMark key={it.key} it={it} x={l.x} y={yOf(it.startMinute)} on={sel === it.key} dim={!!sel && sel !== it.key} />
           )))}
+          {/* 정해 둔 일정 — 이름표는 선 위에. 맨 위에서는 잘리니 선 아래로, 바로 앞 일정과 붙으면 오른쪽 끝으로 비킨다.
+              기록 위에 겹쳐도 읽히게 바탕색 테두리를 두른다 */}
+          {(() => {
+            let prevY = -99, prevRight = false;
+            return [...(plans || [])].sort((p, q) => p.minute - q.minute).map((p) => {
+              const y = yOf(p.minute), right = y - prevY < 16 && !prevRight;
+              prevY = y; prevRight = right;
+              return (
+                <g key={p.id} data-plan-mark={p.id} data-side={right ? "right" : "left"}>
+                  <line x1="44" x2="340" y1={y} y2={y} strokeWidth="1.5" strokeDasharray="4 4" className="stroke-slate-500 dark:stroke-slate-400" />
+                  <text x={right ? 336 : 48} y={y < TOP + 16 ? y + 14 : y - 5} textAnchor={right ? "end" : "start"} fontSize="13" strokeWidth="3" strokeLinejoin="round" style={{ paintOrder: "stroke" }}
+                    className="fill-slate-600 dark:fill-slate-200 stroke-white dark:stroke-slate-800">{p.label}</text>
+                </g>
+              );
+            });
+          })()}
           {now != null && (
             <g className="day-now">
               <line x1="44" x2="340" y1={yOf(now)} y2={yOf(now)} strokeWidth="2" className="stroke-rose-500" />
-              <text x="338" y={yOf(now) - 5} textAnchor="end" fontSize="12" className="fill-rose-500">지금 {DCK.clockHm(now)}</text>
+              <text x="338" y={yOf(now) - 5} textAnchor="end" fontSize="13" strokeWidth="3" strokeLinejoin="round" style={{ paintOrder: "stroke" }} className="fill-rose-600 dark:fill-rose-400 stroke-white dark:stroke-slate-800">지금 {DCK.clockHm(now)}</text>
             </g>
           )}
         </svg>
       </div>
+    );
+  };
+
+  /* ── 주간 · 패턴 (v9.25) ───────────────────────────────────────────────────
+     하루 시계를 여러 날 나란히 놓고 "어느 시간대에 자주 적혔나" 를 본다.
+     계산은 src/lib/routine.ts (window.TotoCore.Routine).
+     · 추천 시간표가 아니다 — 적힌 기록에서 본 것만 말한다.
+     · 오늘은 진행 중이라 패턴에 섞지 않고 따로 보여 준다.
+     · 기록 있는 날이 3일보다 적으면 반복 시간대를 정하지 않는다. */
+  const DAY_PERIODS = [{ value: 7, label: "7일" }, { value: 14, label: "14일" }, { value: 30, label: "30일" }];
+  const DAY_STATE = { today: "진행 중", recorded: "기록 있음", empty: "기록 없음" };
+  const dayShort = (day) => { const d = new Date(`${day}T00:00:00`); return { n: d.getDate(), m: d.getMonth() + 1, w: "일월화수목금토"[d.getDay()], md: `${d.getMonth() + 1}/${d.getDate()}` }; };
+
+  /* 날짜가 가로, 시각이 세로. 시각 축은 고정이고 날짜만 옆으로 민다 */
+  const WeekRaster = ({ range, onOpenDay }) => {
+    const W = range.length > 9 ? 30 : 34, HOUR = 13, TOP = 48, H = TOP + HOUR * 24 + 8;
+    const yOf = (m) => TOP + (m / 60) * HOUR;
+    const box = useRef(null);
+    useEffect(() => { if (box.current) box.current.scrollLeft = box.current.scrollWidth; }, [range.length]);
+    return (
+      <div className="week-raster flex">
+        <svg viewBox={`0 0 38 ${H}`} width="38" height={H} className="shrink-0" aria-hidden="true">
+          {Array.from({ length: 9 }, (_, i) => (
+            <text key={i} x="34" y={yOf(i * 180)} textAnchor="end" dominantBaseline="central" fontSize="12" className="fill-slate-500 dark:fill-slate-400 tabular-nums">{pad2(i * 3)}시</text>
+          ))}
+        </svg>
+        <div ref={box} className="overflow-x-auto flex-1">
+          <svg viewBox={`0 0 ${range.length * W} ${H}`} width={range.length * W} height={H} role="img" className="block mx-auto select-none"
+            aria-label={`최근 ${range.length}일 시간표. 아래 날짜별 목록에서 같은 내용을 글자로 볼 수 있어요.`}>
+            {range.map((d, i) => {
+              const x = i * W, c = x + W / 2, s = dayShort(d.day), now = d.clock.nowMinute;
+              return (
+                <g key={d.day} data-week-day={d.day} data-state={d.state} onClick={() => onOpenDay(d.day)} className="cursor-pointer">
+                  {/* 달이 바뀌는 자리와 맨 앞에는 몇 월인지 — 30일을 보면 "29 30 1 2" 만으로는 알 수 없다 */}
+                  {(i === 0 || s.n === 1) && <text x={x + 2} y="11" fontSize="12" fontWeight="700" className="week-month fill-slate-600 dark:fill-slate-300">{s.m}월</text>}
+                  <text x={c} y="27" textAnchor="middle" fontSize="12" fontWeight={d.state === "today" ? 700 : 400} className={d.state === "today" ? "fill-teal-700 dark:fill-teal-300" : "fill-slate-600 dark:fill-slate-300"}>{s.n}</text>
+                  <text x={c} y="41" textAnchor="middle" fontSize="12" className={s.w === "일" ? "fill-rose-600 dark:fill-rose-400" : "fill-slate-500 dark:fill-slate-400"}>{s.w}</text>
+                  <rect x={x + 2} y={TOP} width={W - 4} height={HOUR * 24} rx="4" className={d.state === "empty" ? "fill-transparent stroke-slate-500 dark:stroke-slate-400" : "fill-slate-50 dark:fill-slate-700/40"} strokeDasharray={d.state === "empty" ? "3 3" : undefined} />
+                  {[6, 12, 18].map((h) => <line key={h} x1={x + 2} x2={x + W - 2} y1={yOf(h * 60)} y2={yOf(h * 60)} strokeWidth="1" className="stroke-slate-200 dark:stroke-slate-600" />)}
+                  {now != null && now < 1440 && <rect x={x + 2} y={yOf(now)} width={W - 4} height={yOf(1440) - yOf(now)} className="week-future fill-slate-300/50 dark:fill-black/40" />}
+                  {d.clock.items.map((it) => it.lane === "sleep"
+                    ? <rect key={it.key} x={c - 8} width="10" rx="2" y={yOf(it.startMinute)} height={Math.max(1.5, yOf(it.endMinute) - yOf(it.startMinute))} className="fill-violet-500 dark:fill-violet-400" />
+                    : it.lane === "feeding"
+                      ? <circle key={it.key} cx={c + 8} cy={yOf(it.startMinute)} r="3" className={it.record.kind === "breast" ? "fill-white dark:fill-slate-800 stroke-teal-600 dark:stroke-teal-400" : "fill-teal-600 dark:fill-teal-400"} strokeWidth="1.5" />
+                      : it.lane === "diaper"
+                        ? <rect key={it.key} x={x + 3} y={yOf(it.startMinute) - 1} width="4" height="2" className="fill-amber-600 dark:fill-amber-400" />
+                        : null)}
+                  {now != null && <line x1={x + 2} x2={x + W - 2} y1={yOf(now)} y2={yOf(now)} strokeWidth="2" className="stroke-rose-500" />}
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      </div>
+    );
+  };
+
+  /* 작은 24시간 시계 — 하루 시계와 같은 방향(0시가 위)·같은 색 */
+  const MiniClock = ({ d, units, onOpenDay }) => {
+    const DCK = window.TotoCore.DayClock;
+    const C = 60, s = dayShort(d.day), sum = d.clock.summary, now = d.clock.nowMinute;
+    return (
+      <button onClick={() => onOpenDay(d.day)} data-mini-day={d.day} aria-label={`${DCK.dayLabel(d.day)} 하루 시계 열기`}
+        className="mini-clock rounded-2xl border border-slate-100 dark:border-slate-700 bg-white dark:bg-slate-800 p-2 text-center">
+        <svg viewBox="0 0 120 120" className="w-full h-auto" aria-hidden="true">
+          <circle cx={C} cy={C} r="50" fill="none" strokeWidth="7" className="stroke-slate-100 dark:stroke-slate-700" />
+          <circle cx={C} cy={C} r="38" fill="none" strokeWidth="9" className="stroke-slate-100 dark:stroke-slate-700" />
+          <circle cx={C} cy={C} r="26" fill="none" strokeWidth="6" className="stroke-slate-100 dark:stroke-slate-700" />
+          {now != null && now < 1440 && <path d={DCK.sectorPath(C, C, 55, now, 1440)} className="fill-slate-300/50 dark:fill-black/40" />}
+          {[0, 360, 720, 1080].map((m) => { const a = DCK.clockPoint(C, C, 55, m), b = DCK.clockPoint(C, C, 58, m); return <line key={m} x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth="1.5" className="stroke-slate-400" />; })}
+          {d.clock.items.map((it) => {
+            if (it.lane === "sleep") return <path key={it.key} d={DCK.arcPath(C, C, 38, it.startMinute, it.endMinute)} fill="none" strokeWidth="8" className="stroke-violet-500 dark:stroke-violet-400" />;
+            if (it.lane === "pump") return null;
+            const p = DCK.clockPoint(C, C, it.lane === "feeding" ? 50 : 26, it.startMinute);
+            if (it.lane === "diaper") return <circle key={it.key} cx={p.x} cy={p.y} r="2.4" className="fill-amber-600 dark:fill-amber-400" />;
+            return <circle key={it.key} cx={p.x} cy={p.y} r="3" strokeWidth="1.5" className={it.record.kind === "breast" ? "fill-white dark:fill-slate-800 stroke-teal-600 dark:stroke-teal-400" : "fill-teal-600 dark:fill-teal-400 stroke-teal-600 dark:stroke-teal-400"} />;
+          })}
+          {now != null && (() => { const a = DCK.clockPoint(C, C, 16, now), b = DCK.clockPoint(C, C, 56, now); return <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth="1.5" className="stroke-rose-500" />; })()}
+          <text x={C} y={C} textAnchor="middle" dominantBaseline="central" fontSize="14" fontWeight="700" className="fill-slate-700 dark:fill-slate-100">{s.n}</text>
+        </svg>
+        <p className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">{s.md} ({s.w}){d.state === "today" ? " · 오늘" : ""}</p>
+        {/* 줄 수를 맞춘다 — 기록 없는 날의 시계만 아래로 내려앉지 않게 */}
+        <p className="text-[12px] text-slate-500 dark:text-slate-400">{d.state === "empty" ? "기록 없음" : `😴 ${sum.sleepCount ? hm(sum.sleepMin) : "기록 없음"}`}</p>
+        <p className="text-[12px] text-slate-500 dark:text-slate-400">{d.state === "empty" ? "\u00a0" : `🍼 ${sum.bottleCount ? units.fmtVol(sum.fedMl) : sum.breastCount ? `직수 ${sum.breastCount}회` : "기록 없음"}`}</p>
+      </button>
+    );
+  };
+
+  /* 시간대별로 얼마나 자주 적혔나 — 짙을수록 여러 날에 적혔다.
+     분모는 종류마다 다르다: 수유는 수유를 적은 날, 수면은 잠을 적은 날 (안 적은 날을 0 으로 치지 않는다).
+     한 번이라도 적힌 칸은 빈 칸과 구별되게 바닥 농도를 준다. */
+  const heatOf = (ratio) => (ratio > 0 ? Math.min(1, 0.28 + 0.72 * ratio) : 0);
+  const HourHeat = ({ a }) => {
+    const RT = window.TotoCore.Routine, DCK = window.TotoCore.DayClock;
+    const [bin, setBin] = useState(null);
+    const X0 = 44, CW = 12, nb = a.bins.length;
+    const pick = (e) => {
+      const box = e.currentTarget.getBoundingClientRect();
+      if (!box.width) return;
+      const i = Math.floor(((e.clientX - box.left) / box.width * 340 - X0) / CW);
+      setBin(i >= 0 && i < nb ? i : null);
+    };
+    const b = bin == null ? null : a.bins[bin];
+    const rows = [
+      ["수유", 4, "fill-teal-600 dark:fill-teal-400", (x) => (a.feedDaysN ? x.feedDays / a.feedDaysN : 0)],
+      ["수면", 28, "fill-violet-500 dark:fill-violet-400", (x) => (a.sleepDaysN ? x.sleepMin / (a.sleepDaysN * a.binMin) : 0)],
+    ];
+    return (
+      <div className="hour-heat">
+        <svg viewBox="0 0 340 74" className="w-full h-auto select-none" role="img" onClick={pick}
+          aria-label="시간대별 기록 빈도. 칸을 누르거나 아래 단추로 옮기면 숫자가 나와요.">
+          {rows.map(([label, y, cls, ratio]) => (
+            <g key={label}>
+              <text x="0" y={y + 10} dominantBaseline="central" fontSize="13" className="fill-slate-500 dark:fill-slate-400">{label}</text>
+              {a.bins.map((x, i) => (
+                <g key={i}>
+                  <rect x={X0 + i * CW} y={y} width={CW - 1.5} height="20" rx="2" className="fill-slate-100 dark:fill-slate-700" />
+                  <rect x={X0 + i * CW} y={y} width={CW - 1.5} height="20" rx="2" className={cls} opacity={heatOf(ratio(x))} data-heat={`${label}-${i}`} />
+                </g>
+              ))}
+            </g>
+          ))}
+          {bin != null && <rect x={X0 + bin * CW - 1} y="2" width={CW + 0.5} height="48" rx="3" className="fill-none stroke-slate-800 dark:stroke-white" strokeWidth="1.5" />}
+          {[0, 6, 12, 18, 24].map((h) => <text key={h} x={X0 + h * CW} y="64" textAnchor="middle" fontSize="13" className="fill-slate-500 dark:fill-slate-400 tabular-nums">{pad2(h)}</text>)}
+        </svg>
+        <p className="heat-detail text-[12px] text-slate-500 dark:text-slate-400 min-h-[34px]" role="status">
+          {b ? `${DCK.clockHm(b.start)}~${DCK.clockHm(b.start + a.binMin)} · 수유 ${b.feedCount}건 (${a.feedDaysN}일 중 ${b.feedDays}일) · ${a.sleepDaysN ? `수면 하루 평균 ${RT.minText(b.sleepMin / a.sleepDaysN)} (잠을 적은 ${a.sleepDaysN}일)` : "수면 기록 없음"} · 기저귀 ${b.diaperCount}건`
+            : `기록 있는 지난 ${a.analyzable}일을 겹친 그림이에요. 칸을 누르면 숫자가 나와요.`}
+        </p>
+        {/* 칸이 좁아 손가락으로 고르기 어렵다 — 한 칸씩 옮기는 단추 */}
+        <div className="grid grid-cols-2 gap-2 mt-1">
+          <button onClick={() => setBin(bin == null ? 0 : (bin + nb - 1) % nb)} className="min-h-[44px] rounded-xl bg-slate-100 dark:bg-slate-700 text-sm text-slate-700 dark:text-slate-200">‹ 앞 시간대</button>
+          <button onClick={() => setBin(bin == null ? 0 : (bin + 1) % nb)} className="min-h-[44px] rounded-xl bg-slate-100 dark:bg-slate-700 text-sm text-slate-700 dark:text-slate-200">뒤 시간대 ›</button>
+        </div>
+      </div>
+    );
+  };
+
+  /* 대표 일과 — 개별 기록을 평균 시각에 옮겨 놓지 않고, 실제로 적힌 시간대의 빈도를 링으로 */
+  const RoutineRing = ({ a }) => {
+    const DCK = window.TotoCore.DayClock;
+    const C = 170, n = a.analyzable;
+    return (
+      <svg viewBox="0 0 340 340" className="routine-ring w-full h-auto" role="img"
+        aria-label={`지난 ${a.days}일 동안 시간대별로 수유와 수면이 얼마나 자주 적혔는지 보여 주는 시계. 아래 목록에 같은 내용이 글자로 있어요.`}>
+        <circle cx={C} cy={C} r="128" fill="none" strokeWidth="18" className="stroke-slate-100 dark:stroke-slate-700/70" />
+        <circle cx={C} cy={C} r="102" fill="none" strokeWidth="20" className="stroke-slate-100 dark:stroke-slate-700/70" />
+        {a.bins.map((b, i) => (
+          <g key={i}>
+            {b.feedDays > 0 && <path d={DCK.arcPath(C, C, 128, b.start + 1.5, b.start + a.binMin - 1.5)} fill="none" strokeWidth="18" opacity={heatOf(a.feedDaysN ? b.feedDays / a.feedDaysN : 0)} className="stroke-teal-600 dark:stroke-teal-400" data-ring-feed={i} />}
+            {b.sleepMin > 0 && <path d={DCK.arcPath(C, C, 102, b.start + 1.5, b.start + a.binMin - 1.5)} fill="none" strokeWidth="20" opacity={heatOf(a.sleepDaysN ? b.sleepMin / (a.sleepDaysN * a.binMin) : 0)} className="stroke-violet-500 dark:stroke-violet-400" data-ring-sleep={i} />}
+          </g>
+        ))}
+        {Array.from({ length: 24 }, (_, h) => {
+          const p = DCK.clockPoint(C, C, h % 2 ? 148 : 146, h * 60), q = DCK.clockPoint(C, C, 152, h * 60), t = DCK.clockPoint(C, C, 162, h * 60);
+          return (
+            <g key={h}>
+              <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} strokeWidth={h % 2 ? 1 : 1.5} className="stroke-slate-300 dark:stroke-slate-500" />
+              {h % 2 === 0 && <text x={t.x} y={t.y} textAnchor="middle" dominantBaseline="central" fontSize="13" className="fill-slate-500 dark:fill-slate-400 tabular-nums">{pad2(h)}</text>}
+            </g>
+          );
+        })}
+        <text x={C} y={C - 14} textAnchor="middle" fontSize="13" className="fill-slate-500 dark:fill-slate-400">지난 {a.spanDays}일</text>
+        <text x={C} y={C + 8} textAnchor="middle" fontSize="18" fontWeight="700" className="fill-slate-800 dark:fill-white">기록 {n}일</text>
+        <text x={C} y={C + 26} textAnchor="middle" fontSize="13" className="fill-slate-500 dark:fill-slate-400">짙을수록 자주</text>
+      </svg>
+    );
+  };
+
+  const DayPatternView = ({ tab, a, failed, period, setPeriod, units, onOpenDay }) => {
+    const RT = window.TotoCore.Routine, DCK = window.TotoCore.DayClock;
+    const toast = useToast();
+    const [mode, setMode] = useState("raster");
+    const chips = <ChipGroup label="볼 기간" value={period} onChange={setPeriod} options={DAY_PERIODS} />;
+    if (failed) return <div className="space-y-4">{chips}<p className="text-sm text-rose-500" role="alert">불러오지 못했어요. {failed}</p></div>;
+    if (!a) return <div className="space-y-4">{chips}<Spinner label="불러오는 중..." /></div>;
+    const note = <p className="pattern-denominator text-[12px] text-slate-500 dark:text-slate-400">지난 {a.spanDays}일 중 <b>기록 있는 날 {a.analyzable}일</b> · 오늘은 진행 중이라 따로 봐요. 다 적은 날인지는 알 수 없어서 아래는 "적힌 기록에서 본 것"이에요.</p>;
+
+    if (tab === "week") {
+      const mini = period === 7 && mode === "mini";
+      return (
+        <div className="day-week space-y-4" data-days={a.days} data-analyzable={a.analyzable}>
+          {chips}
+          {period === 7 && (
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="주간 보기 방식">
+              {[["raster", "📊 시간표"], ["mini", "🕐 작은 시계"]].map(([id, label]) => (
+                <button key={id} onClick={() => setMode(id)} aria-pressed={mode === id}
+                  className={`min-h-[44px] rounded-xl text-sm font-semibold ${mode === id ? "bg-teal-700 text-white" : "bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200"}`}>{label}</button>
+              ))}
+            </div>
+          )}
+          {mini ? (
+            <div>
+              <div className="mini-grid grid grid-cols-2 gap-3">
+                {a.range.map((d) => <MiniClock key={d.day} d={d} units={units} onOpenDay={onOpenDay} />)}
+              </div>
+              <ul className="mini-legend mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[12px] text-slate-500 dark:text-slate-400">
+                <li><span className="text-teal-600 dark:text-teal-400" aria-hidden="true">●</span> 수유 (○ 직수) · 바깥</li>
+                <li><span className="text-violet-500" aria-hidden="true">▬</span> 수면 · 가운데</li>
+                <li><span className="text-amber-600 dark:text-amber-400" aria-hidden="true">●</span> 기저귀 · 안쪽</li>
+                <li><span className="text-rose-500" aria-hidden="true">│</span> 지금</li>
+              </ul>
+            </div>
+          ) : (
+            <Card className="p-3">
+              <WeekRaster range={a.range} onOpenDay={onOpenDay} />
+              <ul className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[12px] text-slate-500 dark:text-slate-400">
+                <li><span className="text-violet-500" aria-hidden="true">▮</span> 수면</li>
+                <li><span className="text-teal-600 dark:text-teal-400" aria-hidden="true">●</span> 수유 (○ 직수)</li>
+                <li><span className="text-amber-600 dark:text-amber-400" aria-hidden="true">▬</span> 기저귀</li>
+                <li>점선 칸 = 기록 없는 날</li>
+                <li><span className="text-rose-500" aria-hidden="true">━</span> 지금 · 그 아래 옅은 곳은 아직 안 온 시간</li>
+              </ul>
+            </Card>
+          )}
+          <Card className="p-4">
+            <h3 className="font-bold text-slate-800 dark:text-white mb-1">🌡 시간대별 기록</h3>
+            {a.analyzable > 0 ? <HourHeat a={a} /> : <p className="text-sm text-slate-400 py-2">기록 있는 지난 날이 아직 없어요.</p>}
+          </Card>
+          <Card className="p-4">
+            <h3 className="font-bold text-slate-800 dark:text-white mb-1">📅 날짜별</h3>
+            <ul className="week-list">
+              {[...a.range].reverse().map((d) => {
+                const s = d.clock.summary;
+                return (
+                  <li key={d.day}>
+                    {/* 두 줄 — 한 줄에 넣으면 폰에서 "9 / 시간 50분" 처럼 끊긴다 */}
+                    <button onClick={() => onOpenDay(d.day)} className="w-full min-h-[44px] py-1.5 text-left rounded-lg px-2">
+                      <span className="flex items-center justify-between gap-2 text-sm">
+                        <span className="text-slate-700 dark:text-slate-200">{DCK.dayLabel(d.day)}</span>
+                        <span className={`text-[12px] shrink-0 ${d.state === "today" ? "text-teal-700 dark:text-teal-400" : "text-slate-500 dark:text-slate-400"}`}>{DAY_STATE[d.state]} ›</span>
+                      </span>
+                      {d.state !== "empty" && (
+                        <span className="block text-[12px] text-slate-500 dark:text-slate-400">
+                          {`🍼 ${s.bottleCount ? units.fmtVol(s.fedMl) : "기록 없음"}${s.breastCount ? ` · 직수 ${s.breastCount}회` : ""} · 😴 ${s.sleepCount ? hm(s.sleepMin) : "기록 없음"}`}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </Card>
+          {note}
+        </div>
+      );
+    }
+
+    /* 패턴 */
+    const distRow = (label, d, hint) => (
+      <li className="py-1.5">
+        <p className="text-sm text-slate-700 dark:text-slate-200">{label}</p>
+        <p className="text-[12px] text-slate-500 dark:text-slate-400">
+          {d.enough ? <><b className="text-slate-700 dark:text-slate-200">가운데값 {RT.minText(d.median)}</b> · 가운데 절반 {RT.minText(d.q1)}~{RT.minText(d.q3)} · {d.n}쌍</>
+            : `아직 ${d.n}쌍이라 요약하지 않아요 (${RT.MIN_PAIRS}쌍부터).`}
+          {hint ? ` ${hint}` : ""}
+        </p>
+      </li>
+    );
+    const avg = (total, days, fmt) => { const v = RT.perDay(total, days); return v == null ? "기록 없음" : `${fmt(v)} (${days}일)`; };
+    const rows = [
+      ["먹인 양", (p) => avg(p.fedMl, p.bottleDays, (v) => units.fmtVol(v))],   // 직수만 한 날은 0ml 로 치지 않는다
+      ["기록된 수면", (p) => avg(p.sleepMin, p.sleepDays, (v) => RT.minText(v))],
+      ["소변", (p) => avg(p.pee, p.diaperDays, (v) => `${v}회`)],
+      ["대변", (p) => avg(p.poo, p.diaperDays, (v) => `${v}회`)],
+      ["유축", (p) => avg(p.pumpMl, p.pumpDays, (v) => units.fmtVol(v))],
+    ];
+    const text = RT.routineText(a);
+    return (
+      <div className="day-pattern space-y-4" data-days={a.days} data-analyzable={a.analyzable} data-enough={String(a.enough)}>
+        {chips}
+        {note}
+        {!a.enough ? (
+          <Card className="pattern-short p-4 text-center">
+            <p className="font-bold text-slate-700 dark:text-slate-200">아직 반복되는 일과를 알기 어려워요</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">기록 있는 날이 {a.analyzable}일이에요. {RT.MIN_DAYS}일부터 자주 겹치는 시간대를 보여 드려요.</p>
+          </Card>
+        ) : (
+          <>
+            <Card className="p-3">
+              <RoutineRing a={a} />
+              <ul className="mt-1 flex flex-wrap justify-center gap-x-3 text-[12px] text-slate-500 dark:text-slate-400">
+                <li><span className="text-teal-600 dark:text-teal-400" aria-hidden="true">●</span> 바깥 = 수유가 적힌 날의 비율</li>
+                <li><span className="text-violet-500" aria-hidden="true">●</span> 안쪽 = 적힌 수면</li>
+              </ul>
+            </Card>
+            <Card className="p-4">
+              <h3 className="font-bold text-slate-800 dark:text-white mb-1">🔁 자주 기록된 시간대</h3>
+              <p className="text-[12px] text-slate-400 mb-1">절반 이상의 날에 겹친 시간대예요. 지켜야 하는 시간표가 아니에요.</p>
+              <ul className="slot-list text-sm text-slate-700 dark:text-slate-200">
+                {a.feedSlots.length === 0 && <li className="py-1 text-slate-400">🍼 수유: 겹치는 시간대가 아직 없어요.</li>}
+                {a.feedSlots.map((s) => (
+                  <li key={"f" + s.start} className="py-1" data-slot="feeding">🍼 <b>{RT.slotLabel(s)}</b> <span className="block pl-6 text-[12px] text-slate-500 dark:text-slate-400">수유를 적은 {s.of}일 중 {s.days}일 · {s.count}건{s.centerMinute != null && s.spanMin < 1440 ? ` · 가운데 ${DCK.clockHm(s.centerMinute)}` : ""}</span></li>
+                ))}
+                {a.sleepSlots.length === 0 && <li className="py-1 text-slate-400">😴 수면: 겹치는 시간대가 아직 없어요.</li>}
+                {a.sleepSlots.map((s) => (
+                  <li key={"s" + s.start} className="py-1" data-slot="sleep">😴 <b>{RT.slotLabel(s)}</b> <span className="block pl-6 text-[12px] text-slate-500 dark:text-slate-400">잠을 적은 {s.of}일 중 {s.days}일 · 그 {s.of}일 평균 {RT.minText(s.avgMin)} 기록</span></li>
+                ))}
+              </ul>
+            </Card>
+          </>
+        )}
+        <Card className="p-4">
+          <h3 className="font-bold text-slate-800 dark:text-white mb-1">⏱ 간격과 순서</h3>
+          <ul className="link-list divide-y divide-slate-100 dark:divide-slate-700">
+            {distRow("수유 기록 사이 간격", a.gap, "기록 사이의 간격이라, 안 적은 수유가 있으면 길게 나와요.")}
+            {distRow(`수유 → 다음 기저귀 (${RT.LINK_MAX_MIN / 60}시간 안)`, a.toDiaper)}
+            {distRow(`수유 → 다음 잠 시작 (${RT.LINK_MAX_MIN / 60}시간 안)`, a.toSleep)}
+          </ul>
+        </Card>
+        <Card className="p-4">
+          <h3 className="font-bold text-slate-800 dark:text-white mb-1">↔ 지난 {a.days}일과 그 앞 {a.days}일</h3>
+          <table className="period-compare w-full text-sm">
+            <thead>
+              <tr className="text-[12px] text-slate-500 dark:text-slate-400">
+                <th className="text-left font-normal py-1">하루 평균</th>
+                <th className="text-right font-normal">지난 {a.days}일</th>
+                <th className="text-right font-normal">그 앞 {a.days}일</th>
+              </tr>
+            </thead>
+            <tbody className="text-slate-700 dark:text-slate-200">
+              {rows.map(([label, f]) => (
+                <tr key={label} className="border-t border-slate-100 dark:border-slate-700">
+                  <th className="text-left font-normal py-1.5">{label}</th>
+                  <td className="text-right tabular-nums">{f(a.cur)}</td>
+                  <td className="text-right tabular-nums text-slate-500 dark:text-slate-400">{f(a.prev)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="compare-note text-[12px] text-slate-400 mt-2">
+            괄호는 그 기록이 있던 날 수예요. {a.comparable ? "적은 기록끼리의 비교라 실제 변화와 다를 수 있어요." : `한쪽 기간의 기록 있는 날이 ${RT.MIN_DAYS}일보다 적어서 늘었다·줄었다를 말하기 어려워요.`}
+          </p>
+        </Card>
+        <Card className="p-4 space-y-2">
+          <h3 className="font-bold text-slate-800 dark:text-white">📋 AI 에게 보여 주기</h3>
+          <Btn variant="ghost" onClick={() => copyReport(text, toast)} className="pattern-copy w-full text-sm py-2.5">패턴 분석 복사</Btn>
+          <details className="text-[12px] text-slate-500 dark:text-slate-400">
+            <summary className="min-h-[44px] flex items-center cursor-pointer">복사될 내용 미리 보기</summary>
+            <pre className="pattern-text whitespace-pre-wrap break-words bg-slate-50 dark:bg-slate-700/40 rounded-xl p-3 max-h-64 overflow-y-auto">{text}</pre>
+          </details>
+          <p className="text-[12px] text-slate-400">숫자와 시각만 담아요. 이름·메모는 빠져요. 자동으로 어디에도 보내지 않아요.</p>
+        </Card>
+      </div>
+    );
+  };
+
+  /* 🗓 부모가 정해 둔 일정 — 기록이 아니다. 통계에 더하지 않고 점선으로만 보인다 */
+  const DayPlans = ({ plans, canEdit, onSaved }) => {
+    const RT = window.TotoCore.Routine, DCK = window.TotoCore.DayClock;
+    const toast = useToast();
+    const [label, setLabel] = useState("");
+    const [time, setTime] = useState("");
+    const [busy, setBusy] = useState(false);
+    /* 화면의 목록이 아니라 저장된 것을 다시 읽어 그 위에서 바꾼다 (다른 가족이 방금 고쳤을 수 있다) */
+    const change = async (fn) => {
+      setBusy(true);
+      try {
+        const s = await COL.settings().get();
+        const next = RT.cleanPlans(fn(RT.cleanPlans(s.data() && s.data().dayPlans)));
+        await COL.settings().set({ dayPlans: next }, { merge: true });
+        onSaved(next);          // 실시간 알림이 늦거나 꺼져 있어도 화면은 바로 따라간다
+        return true;
+      } catch (e) { toast(errMsg(e), "error"); return false; } finally { setBusy(false); }
+    };
+    const add = async () => {
+      const minute = RT.hmToMinute(time), name = label.trim();
+      if (!name || minute == null) { toast("이름과 시각을 넣어 주세요.", "error"); return; }
+      if (plans.length >= RT.PLAN_MAX) { toast(`일정은 ${RT.PLAN_MAX}개까지 둘 수 있어요.`, "error"); return; }
+      if (await change((cur) => [...cur, { id: "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), label: name, minute }])) { setLabel(""); setTime(""); }
+    };
+    return (
+      <Card className="day-plans p-4">
+        <h3 className="font-bold text-slate-800 dark:text-white">🗓 정해 둔 일정</h3>
+        <p className="text-[12px] text-slate-400 mb-1">매일 같은 시각에 점선으로만 보여요. 기록이 아니라서 합계에는 안 들어가고, 알림도 보내지 않아요.</p>
+        {plans.length === 0 ? <p className="text-sm text-slate-400 py-2">정해 둔 일정이 없어요.</p> : (
+          <ul>
+            {plans.map((p) => (
+              <li key={p.id} className="flex items-center gap-2 min-h-[44px] text-sm" data-plan={p.id}>
+                <span className="text-[12px] text-slate-500 dark:text-slate-400 tabular-nums w-12 shrink-0">{DCK.clockHm(p.minute)}</span>
+                <span className="flex-1 text-slate-700 dark:text-slate-200 truncate">{p.label}</span>
+                {canEdit && <button disabled={busy} onClick={() => change((cur) => cur.filter((x) => x.id !== p.id))} aria-label={`${p.label} 일정 지우기`} className="w-11 h-11 rounded-xl text-slate-400 disabled:opacity-40">✕</button>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {canEdit && (
+          <div className="mt-2 space-y-2">
+            <div className="flex gap-2">
+              <label className="flex-1 min-w-0 block"><span className="block text-[12px] text-slate-500 dark:text-slate-400 mb-0.5">이름</span><input className={inputCls} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={RT.PLAN_LABEL_MAX} placeholder="예: 목욕" aria-label="일정 이름" /></label>
+              <label className="w-32 shrink-0 block"><span className="block text-[12px] text-slate-500 dark:text-slate-400 mb-0.5">시각</span><input type="time" className={inputCls} value={time} onChange={(e) => setTime(e.target.value)} aria-label="일정 시각" /></label>
+            </div>
+            <Btn variant="ghost" onClick={add} disabled={busy} className="w-full text-sm py-2.5">일정 넣기</Btn>
+          </div>
+        )}
+      </Card>
     );
   };
 
@@ -2351,6 +2770,39 @@
     const firstDay = baby.birthDate && baby.birthDate <= today ? baby.birthDate : "";
     const canPrev = !firstDay || day > firstDay;
     const canNext = day < today;
+
+    const RT = window.TotoCore.Routine;
+    const toast = useToast();
+    const isParent = useIsParent();
+    const [tab, setTab] = useState("day");
+    const [period, setPeriod] = useState(7);
+    const [plans, setPlans] = useState([]);
+    useEffect(() => {
+      const unsub = COL.settings().onSnapshot((st) => setPlans(RT.cleanPlans(st.data() && st.data().dayPlans)));
+      return () => unsub();
+    }, []);
+    /* 주간·패턴은 기간이 길어 따로 불러온다 (앞 기간과 비교하려고 두 배 + 하루).
+       실시간 목록이 바뀌면 — 가족이 기록을 고치면 — 다시 받아 같이 따라간다. */
+    const sig = useMemo(() => !ready ? "" : [feedings, sleeps, diapers, pumps]
+      .map((arr) => arr.length + ":" + arr.map((r) => `${r.id}${r.at}${r.start || ""}${r.amount || ""}${r.durationMin || ""}${r.end || ""}${r.kind || ""}${r.diaperType || ""}`).join("|"))
+      .join("#"), [feedings, sleeps, diapers, pumps]);
+    const wideKey = `${period}:${today}`;
+    const [wide, setWide] = useState({ key: "", sig: "", recs: null, failed: "" });
+    useEffect(() => {
+      if (tab === "day" || !ready) return;
+      /* 그 날 시계를 열었다 돌아온 것뿐이면 (기간도 기록도 그대로) 다시 받지 않는다 */
+      if (wide.recs && wide.key === wideKey && wide.sig === sig) return;
+      let alive = true;
+      const since = DCK.dayRange(DCK.shiftDay(today, -(period * 2 + 1))).start;
+      fetchReportRecords(["feeding", "sleep", "diaper", "pump"], since.toISOString())
+        .then((recs) => { if (alive) setWide({ key: wideKey, sig, recs, failed: "" }); })
+        .catch((e) => { if (alive) setWide({ key: wideKey, sig, recs: null, failed: errMsg(e) }); });
+      return () => { alive = false; };
+    }, [tab === "day", period, today, sig]);
+    const analysis = useMemo(
+      () => wide.recs && wide.key === wideKey ? RT.analyze(wide.recs, today, period, new Date(nowMs), 60, firstDay) : null,
+      [wide, wideKey, Math.floor(nowMs / 600000)]);
+    const openDay = (d) => { setDay(d); setSel(null); setTab("day"); };
 
     if (!data) return <Modal open onClose={onClose} title="🕐 하루 일과" full><Spinner label="불러오는 중..." /></Modal>;
 
@@ -2381,7 +2833,17 @@
 
     return (
       <Modal open onClose={onClose} title="🕐 하루 일과" full>
-        <div className="day-routine space-y-4" data-day={day} data-status={data.status}>
+        <div className="day-routine space-y-4" data-day={day} data-status={data.status} data-tab={tab}>
+          {/* 하루 / 주간 / 패턴 */}
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="보는 범위">
+            {[["day", "하루"], ["week", "주간"], ["pattern", "패턴"]].map(([id, label]) => (
+              <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}
+                className={`min-h-[44px] rounded-xl text-sm font-bold border ${tab === id ? "border-teal-700 bg-teal-700 text-white" : "border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300"}`}>{label}</button>
+            ))}
+          </div>
+          {tab !== "day" ? (
+            <DayPatternView tab={tab} a={analysis} failed={wide.key === wideKey ? wide.failed : ""} period={period} setPeriod={setPeriod} units={units} onOpenDay={openDay} />
+          ) : (<>
           {/* 날짜 이동 */}
           <div className="flex items-center justify-between gap-2">
             <button onClick={() => move(-1)} disabled={!canPrev} aria-label="전날" className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-lg disabled:opacity-30">‹</button>
@@ -2413,14 +2875,15 @@
 
           <Card className="p-3">
             {view === "clock"
-              ? <DayClockFace data={data} items={items} show={show} sel={sel} onPick={setSel} center={center} />
-              : <DayTable data={data} items={items} show={show} sel={sel} onPick={setSel} />}
+              ? <DayClockFace data={data} items={items} show={show} sel={sel} onPick={setSel} center={center} plans={plans} />
+              : <DayTable data={data} items={items} show={show} sel={sel} onPick={setSel} plans={plans} />}
             {/* 범례 — 모양으로도 구분된다 */}
             <ul className="day-legend mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[12px] text-slate-500 dark:text-slate-400">
               {show.feeding && <li><span className="text-teal-600 dark:text-teal-400" aria-hidden="true">●</span> 분유 <span className="text-teal-600 dark:text-teal-400" aria-hidden="true">◆</span> 모유 <span className="text-teal-600 dark:text-teal-400" aria-hidden="true">○</span> 직수</li>}
               {show.sleep && <li><span className="text-violet-500" aria-hidden="true">▬</span> 수면</li>}
               {show.diaper && <li><span className="text-amber-400" aria-hidden="true">●</span> 소변 <span className="text-amber-700 dark:text-amber-600" aria-hidden="true">■</span> 대변</li>}
               {show.pump && <li><span className="text-pink-500" aria-hidden="true">○</span> 유축</li>}
+              {plans.length > 0 && <li><span aria-hidden="true">◌</span> 정해 둔 일정</li>}
               {isToday && <li><span className="text-rose-500" aria-hidden="true">│</span> 지금 · 옅은 곳은 아직 안 온 시간</li>}
             </ul>
           </Card>
@@ -2472,11 +2935,15 @@
             )}
           </Card>
 
+          {(isParent || plans.length > 0) && <DayPlans plans={plans} canEdit={isParent} onSaved={setPlans} />}
+          <Btn variant="ghost" onClick={() => copyReport(RT.dayText(data, { ageLabel: ageTag(baby, DCK.dayRange(day).start) || "" }), toast)} className="day-copy w-full text-sm py-2.5">📋 이 날 시간표 복사 (AI용)</Btn>
+
           <div className="text-[12px] text-slate-400 space-y-1 leading-relaxed">
             <p>빈 자리는 적힌 기록이 없다는 뜻이에요. 깨어 있었다는 뜻은 아니에요.</p>
             {data.untimed > 0 && <p className="day-untimed">시각이 없는 기록 {data.untimed}건은 시계에 그리지 않았어요.</p>}
             {data.openEnded > 0 && <p className="day-open">일어난 시각이 없는 잠 {data.openEnded}건은 그리지 않았어요 — 기록 탭에서 일어난 시각을 넣어 주세요.</p>}
           </div>
+          </>)}
         </div>
       </Modal>
     );
@@ -10773,7 +11240,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.24"></script>
+  <script src="vendor/app-compiled.js?v=9.25"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
