@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="noindex" />
+  <title>또또 아기수첩으로 이동</title>
+  <!-- 주소를 조금 틀리게 열어도(App.html · app.html/ · 뒤에 글자가 붙은 링크) 앱으로 보낸다.
+       갈 곳은 늘 /toto/app.html 하나로 고정. ?초대코드 와 #화면 은 그대로 넘긴다. -->
+  <script>
+    (function () {
+      var to = "/toto/app.html";
+      if (location.pathname !== to) location.replace(to + location.search + location.hash);
+    })();
+  </script>
+  <style>
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; text-align: center;
+      font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; background: #fdfbf7; color: #334155; }
+    main { padding: 24px; }
+    .i { font-size: 56px; }
+    h1 { font-size: 20px; margin: 12px 0 8px; }
+    p { font-size: 15px; line-height: 1.6; margin: 0 0 20px; }
+    a { display: inline-block; padding: 14px 28px; border-radius: 16px; background: #0f766e; color: #fff; font-weight: 700; text-decoration: none; }
+    @media (prefers-color-scheme: dark) { body { background: #0f172a; color: #e2e8f0; } }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="i" aria-hidden="true">🍼</div>
+    <h1>또또 아기수첩으로 가고 있어요</h1>
+    <p>바로 안 넘어가면 아래 버튼을 눌러 주세요.</p>
+    <a href="/toto/app.html">또또 열기</a>
+  </main>
+</body>
+</html>
