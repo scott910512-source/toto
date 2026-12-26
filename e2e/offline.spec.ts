@@ -98,9 +98,12 @@ test("5) 정적 파일 요청에 앱 화면(HTML)을 돌려주지 않는다", as
   // 없는 .js 를 요청했을 때 HTML 이 오면, 앱이 이상하게 깨진다
   const res = await page.evaluate(async () => {
     const r = await fetch("/없는파일-" + Date.now() + ".js");
-    return { status: r.status, type: r.headers.get("content-type") ?? "" };
+    return { status: r.status, body: await r.text() };
   });
-  expect(res.type).not.toContain("text/html");
+  // 404.html(주소를 틀렸을 때 안내)이 와도 상태가 404 라 .js 로 실행되지 않고 캐시에도 안 담긴다.
+  // 막아야 하는 건 앱 화면이 정상(200)인 척 오는 것이다.
+  expect(res.status).toBe(404);
+  expect(res.body).not.toContain("APP_VERSION");
 });
 
 test("6) 새 버전이 준비되면 배너로 알린다", async ({ page }) => {

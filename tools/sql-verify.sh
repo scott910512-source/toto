@@ -347,6 +347,18 @@ expect "친척이 부모만 사진을 열어도 세지 않는다"      "$(view "
 expect "부모만 사진 조회수 0"                         "$(stat "$A_ADMIN"  "$PAR" total)" 0
 expect "다른집 관리자가 또또네 사진을 열어도 세지 않는다" "$(view "$B_ADMIN" "$PUB")" ok
 expect "그래도 3회"                                   "$(stat "$A_ADMIN"  "$PUB" total)" 3
+echo "▶ v9.26 · 📊 사진 통계 (총관리자만)"
+astat() { askq "$1" "select coalesce((public.album_stats('${3:-{\}}') #>> '{$2}'), 'null')" "${4:-authenticated}"; }
+expect "아빠: 모두 3번"                               "$(astat "$A_ADMIN" views)" 3
+expect "아빠: 가장 많이 본 사진이 맨 위"              "$(astat "$A_ADMIN" top,views,0,id)" "$PUB"
+expect "아빠: 그 사진을 2명이 봤다"                   "$(astat "$A_ADMIN" top,views,0,people)" 2
+expect "아빠: 친척만 순위도 3번"                      "$(astat "$A_ADMIN" top,kin,0,n)" 3
+expect "빼 달라는 계정은 세지 않는다"                 "$(astat "$A_ADMIN" views "{$A_GRAND}")" 1
+expect "사람 목록에서도 빠진다"                       "$(askq "$A_ADMIN" "select count(*) from jsonb_array_elements(public.album_stats(array['$A_GRAND']::uuid[]) -> 'people') x where x ->> 'id' = '$A_GRAND'")" 0
+expect "친척은 통계를 못 본다"                        "$(astat "$A_FAMILY" views)" null
+expect "부모도 통계를 못 본다"                        "$(astat "$A_PARENT" views)" null
+expect "로그인 안 하면 못 부른다"                     "$(astat "" views "{}" anon)" ERR:42501
+expect "다른집 관리자에게 또또네 숫자는 안 나온다"    "$(astat "$B_ADMIN" views)" 0
 expect "조회 기록 표를 직접 읽을 수 없다"             "$(askq "$A_ADMIN"  "select count(*) from public.media_views")" ERR:42501
 expect "조회 기록을 직접 넣을 수 없다"                "$(askq "$A_FAMILY" "insert into public.media_views (media_id, user_id, n) values ('$PUB', '$A_FAMILY', 99) returning 1")" ERR:42501
 expect "로그인 전(anon)은 부를 수 없다"               "$(askq "" "select public.media_view('$PUB')" anon)" ERR:42501
@@ -650,6 +662,7 @@ prof() { # prof <id> <set 절> → 바뀐 줄 수
 }
 expect "family_role_info: 아빠는 총관리자"            "$(askq "$A_ADMIN"  "select public.family_role_info() ->> 'owner'")" true
 expect "family_role_info: 엄마(관리자)는 아님"        "$(askq "$A_PARENT" "select public.family_role_info() ->> 'owner'")" false
+expect "엄마(관리자)도 사진 통계는 못 본다"         "$(askq "$A_PARENT" "select coalesce(public.album_stats()::text, 'null')")" null
 expect "엄마는 대기 계정을 관람전용으로 승인한다"     "$(askq "$A_PARENT" "$(prof $A_PENDING "approved = true, role = 'gallery_only'")")" 1
 expect "엄마는 대기 계정을 가족으로 승인한다"         "$(askq "$A_PARENT" "$(prof $A_PENDING "approved = true, role = 'family'")")" 1
 expect "엄마는 대기 계정을 부모로 승인 못 한다"       "$(askq "$A_PARENT" "$(prof $A_PENDING "approved = true, role = 'parent'")")" ERR:P0001

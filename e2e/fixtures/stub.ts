@@ -76,6 +76,7 @@ export type Seed = {
   quiet?: { enabled: boolean; from: number; to: number; mine: boolean; people: { id: string; name: string; night: boolean; on: boolean }[] } | null;
   /** 🎁 지정할 수 있는 가족 */
   giftPeople?: { id: string; name: string }[];
+  albumStats?: Record<string, unknown> | null;   // 📊 총관리자에게만 돌려준다
   /** 로그인한 사람의 접속 날짜(login_days)·마지막 접속 */
   loginDays?: string[];
   lastLogin?: string;
@@ -95,7 +96,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], likeNames: [], giftPeople: [], quiet: null, loginDays: [], lastLogin: "", egress: { bytes: 0 }, push: "none", kids: null, kidOthers: [],
+    albumReady: false, albumStats: null, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], likeNames: [], giftPeople: [], quiet: null, loginDays: [], lastLogin: "", egress: { bytes: 0 }, push: "none", kids: null, kidOthers: [],
     ...seed,
   };
 
@@ -333,6 +334,10 @@ export function stubScript(seed: Seed = {}): string {
           if (args.p_user === UID) QT.mine = args.p_night;
         }
         return Promise.resolve({ data: fn === "push_quiet_info" ? Object.assign({}, QT, { people: SEED.role === "admin" ? QT.people : null }) : null, error: null });
+      }
+      if (fn === "album_stats") {   // 📊 총관리자만
+        if (!SEED.albumStats) return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function public." + fn } });
+        return Promise.resolve({ data: SEED.role === "admin" && SEED.owner ? SEED.albumStats : null, error: null });
       }
       if (fn === "gift_people") {   // 🎁 부모만
         return Promise.resolve({ data: SEED.role === "admin" || SEED.role === "parent" ? SEED.giftPeople : null, error: null });

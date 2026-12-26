@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.25"></script>
+  <script src="vendor/toto-core.js?v=9.26"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.25"></script>
+  <script src="vendor/toto-sql.js?v=9.26"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.25" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.26" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -548,7 +548,7 @@
   const AL = window.TotoCore.Album;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.25";
+  const APP_VERSION = "v9.26";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -8097,6 +8097,134 @@
     );
   };
 
+  /* 📊 사진 통계 (v9.26) — 총관리자(아빠)만. 엄마도 관리자라서 메뉴를 숨기는 것으로는 모자란다:
+     숫자는 DB 함수 album_stats 가 총관리자에게만 준다. 여기선 메뉴를 보일지만 고른다(모르면 숨긴다). */
+  const useIsOwner = () => {
+    const { isAdmin } = useAuth();
+    const [owner, setOwner] = useState(false);
+    useEffect(() => {
+      if (!isAdmin) { setOwner(false); return; }
+      let alive = true;
+      sb.rpc("family_role_info").then(({ data, error }) => { if (alive) setOwner(!error && !!data && data.owner === true); }, () => {});
+      return () => { alive = false; };
+    }, [isAdmin]);
+    return owner;
+  };
+  const STAT_TABS = [
+    { id: "views",    label: "👀 많이 본",  unit: "번", empty: "아직 연 사진이 없어요." },
+    { id: "kin",      label: "👵 친척만",   unit: "번", empty: "아직 친척이 연 사진이 없어요." },
+    { id: "likes",    label: "❤️ 좋아요",   unit: "개", empty: "아직 좋아요가 없어요." },
+    { id: "comments", label: "💬 댓글",     unit: "개", empty: "아직 댓글이 없어요." },
+  ];
+  const AlbumStats = () => {
+    const { user } = useAuth();
+    const { docs } = useMySaved(user.uid);
+    const [st, setSt] = useState(null);      // null 불러오는 중 · false 못 봄 · "err" · 숫자
+    const [photos, setPhotos] = useState({}); // id -> 사진 (없으면 아직·지워짐)
+    const [tab, setTab] = useState("views");
+    const [detail, setDetail] = useState(null);
+    const [tick, setTick] = useState(0);
+    useEffect(() => {
+      let alive = true;
+      setSt(null);
+      sb.rpc("album_stats", { p_skip: [...ACCESS_HIDDEN] }).then(async ({ data, error }) => {
+        if (!alive) return;
+        if (error) { setSt("err"); return; }
+        if (!data) { setSt(false); return; }
+        setSt(data);
+        const ids = [...new Set(Object.values(data.top || {}).flat().map((x) => x.id))];
+        const snaps = await Promise.all(ids.map((id) => COL.photos().doc(id).get().catch(() => null)));
+        const rows = await withPhotoUrls(snaps.filter((s) => s && s.exists).map((s) => ({ id: s.id, ...s.data() })));
+        if (alive) setPhotos(Object.fromEntries(rows.map((p) => [p.id, p])));
+      }).catch(() => { if (alive) setSt((v) => v || "err"); });
+      return () => { alive = false; };
+    }, [tick]);
+    if (st === null) return <Spinner />;
+    if (st === false) return <div className="p-4"><Card className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">총관리자만 볼 수 있어요.</Card></div>;
+    if (st === "err") return (
+      <div className="p-4"><Card className="p-6 text-center text-sm text-slate-500 dark:text-slate-400 space-y-3">
+        <p>통계를 불러오지 못했어요.</p><Btn variant="ghost" onClick={() => setTick((n) => n + 1)}>다시 불러오기</Btn>
+      </Card></div>
+    );
+    const t = STAT_TABS.find((x) => x.id === tab);
+    const rows = (st.top && st.top[tab]) || [];
+    const list = rows.map((r) => photos[r.id]).filter(Boolean);
+    const people = [...(st.people || [])].sort((a, b) => b.views - a.views || a.name.localeCompare(b.name));
+    const max = Math.max(1, ...people.map((p) => p.views));
+    const since = st.since ? new Date(st.since) : null;
+    return (
+      <div className="p-4 space-y-4 album-stats">
+        <Card className="p-4">
+          <div className="grid grid-cols-3 text-center">
+            {[["👀 본 횟수", st.views], ["❤️ 좋아요", st.likes], ["💬 댓글", st.comments]].map(([k, n]) => (
+              <div key={k}><p className="text-xl font-bold text-slate-800 dark:text-white tabular-nums">{Number(n).toLocaleString()}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{k}</p></div>
+            ))}
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-3 text-center">
+            사진 {st.photos}장 중 <b>{st.opened}장</b>을 누군가 크게 열어 봤어요{since ? ` (${since.getMonth() + 1}월 ${since.getDate()}일부터)` : ""}
+          </p>
+        </Card>
+
+        <Card className="p-4">
+          <h2 className="font-bold text-slate-800 dark:text-white mb-2">인기 사진 TOP 10</h2>
+          <div className="grid grid-cols-4 gap-1.5 mb-3" role="group" aria-label="순위 기준">
+            {STAT_TABS.map((x) => (
+              <button key={x.id} onClick={() => { setTab(x.id); setDetail(null); }} aria-pressed={tab === x.id}
+                className={`min-h-[44px] rounded-xl text-[13px] font-bold whitespace-nowrap ${tab === x.id ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-200"}`}>{x.label}</button>
+            ))}
+          </div>
+          {rows.length === 0 ? <p className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">{t.empty}</p> : (
+            <ol className="divide-y divide-slate-100 dark:divide-slate-700">
+              {rows.map((r, i) => {
+                const p = photos[r.id];
+                return (
+                  <li key={r.id}>
+                    <button className="stat-row w-full flex items-center gap-3 py-2 text-left" disabled={!p} onClick={() => setDetail(list.indexOf(p))}
+                      aria-label={`${i + 1}위 사진 열기, ${r.n}${t.unit}`}>
+                      <span className="w-6 text-center font-bold text-slate-600 dark:text-slate-300 tabular-nums" aria-hidden="true">{["🥇", "🥈", "🥉"][i] || i + 1}</span>
+                      {p && (p.thumbUrl || p.url)
+                        ? <img src={p.thumbUrl || p.url} alt="" loading="lazy" className="w-16 h-16 shrink-0 object-cover rounded-xl bg-slate-100 dark:bg-slate-700" />
+                        : <span className="w-16 h-16 shrink-0 rounded-xl bg-slate-100 dark:bg-slate-700 flex items-center justify-center text-2xl" aria-hidden="true">🖼️</span>}
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-sm font-bold text-slate-800 dark:text-white">{r.n}{t.unit} <span className="font-normal text-slate-500 dark:text-slate-400">· {r.people}명</span></span>
+                        <span className="block text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">{(r.who || []).map((w) => tab === "likes" ? w.name : `${w.name} ${w.n}`).join(" · ")}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </Card>
+
+        <Card className="p-4">
+          <h2 className="font-bold text-slate-800 dark:text-white mb-3">누가 많이 봤나</h2>
+          <ul className="space-y-3">
+            {people.map((p) => (
+              <li key={p.id} className="stat-person">
+                <div className="flex justify-between gap-2 text-sm">
+                  <span className="font-bold text-slate-800 dark:text-white truncate">{p.name}</span>
+                  <span className="shrink-0 text-slate-600 dark:text-slate-300 tabular-nums">{p.views}번 · {p.photos}장</span>
+                </div>
+                <div className="h-2 mt-1 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden" aria-hidden="true">
+                  <div className="h-full rounded-full bg-teal-500" style={{ width: `${p.views / max * 100}%` }} />
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  ❤️ {p.likes} · 💬 {p.comments}{p.last_at ? ` · 마지막 ${timeAgo(p.last_at, new Date())}` : " · 아직 연 사진 없음"}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </Card>
+        <p className="px-1 text-xs text-slate-500 dark:text-slate-400">사진을 크게 연 것만 세요. 같은 사람이 10분 안에 다시 열면 한 번이에요. 이 화면은 총관리자에게만 보여요.</p>
+        {detail != null && detail >= 0 && (
+          <PhotoDetail list={list} index={detail} setIndex={setDetail} uid={user.uid} saved={new Set(docs.map((d) => d.id))} onClose={() => setDetail(null)} />
+        )}
+      </div>
+    );
+  };
+
   /* 💌 편지 사진은 Storage 에 둔다 (v9.10) — 예전에는 편지 글(data.image) 속에 통째로 들어 있어
      편지함을 불러올 때마다 사진까지 다시 받았다(1MB 가까이). 이제 경로(data.imagePath)만 남긴다.
      경로: <가족>/letters/<편지 id>/<이름>_p.jpg — 누가 볼 수 있는지는 DB 가 그 편지와 똑같이 정한다
@@ -10307,6 +10435,7 @@
   const MORE_ITEMS = [
     { id: "saved",    icon: "🔖", label: "저장한 사진", desc: "나중에 볼 사진 모음" },
     { id: "medals",   icon: "🏅", label: "메달",        desc: "접속·편지 기록" },
+    { id: "stats",    icon: "📊", label: "사진 통계",   desc: "많이 본 사진 · 누가 많이 봤나", ownerOnly: true },
     { id: "family",   icon: "👥", label: "가족 관리",   desc: "승인 · 권한 · 초대", adminOnly: true },
     { id: "baby",     icon: "👶", label: "아기 정보",   desc: "이름 · 출산예정일" },
     { id: "push",     icon: "🔔", label: "알림",        desc: "새 사진·댓글·편지 알림" },
@@ -10320,7 +10449,8 @@
 
   const MoreMenu = ({ nav }) => {
     const { isAdmin, profile } = useAuth();
-    const items = MORE_ITEMS.filter((m) => !m.adminOnly || isAdmin);
+    const owner = useIsOwner();
+    const items = MORE_ITEMS.filter((m) => (!m.adminOnly || isAdmin) && (!m.ownerOnly || owner));
     return (
       <div className="p-4 space-y-4 pb-safe">
         <div className="px-1">
@@ -11050,6 +11180,7 @@ Script.complete();
           <h1 className="text-lg font-bold text-slate-800 dark:text-white">{title}</h1>
         </div>
         {section === "saved" && <Saved />}
+        {section === "stats" && <AlbumStats />}
         {section === "medals" && <div className="p-4"><MyMedals /></div>}
         {section === "push" && <div className="p-4"><PushCard /></div>}
         {section === "kids" && <div className="p-4"><Card className="p-4"><KidsPanel /></Card></div>}
@@ -11240,7 +11371,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.25"></script>
+  <script src="vendor/app-compiled.js?v=9.26"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
