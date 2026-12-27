@@ -31,6 +31,12 @@ export const STICKER_CATS: ReadonlyArray<{ id: string; label: string }> = [
   { id: "deco", label: "꾸미기" },
   { id: "baby", label: "아기" },
   { id: "text", label: "글자" },
+  { id: "t_cry", label: "응애" },
+  { id: "t_eat", label: "냠냠" },
+  { id: "t_sleep", label: "쿨쿨" },
+  { id: "t_happy", label: "기분" },
+  { id: "t_daily", label: "하루" },
+  { id: "t_praise", label: "칭찬" },
 ];
 
 const def = (cat: string, list: Array<[string, string]>): StickerDef[] => list.map(([key, label]) => ({ key, label, cat }));
@@ -57,6 +63,34 @@ export const STICKERS: ReadonlyArray<StickerDef> = [
     ["text_toto", "또또"], ["text_horse_baby", "말띠 아기"], ["text_first", "첫!"], ["text_dol", "첫돌"],
     ["text_2026", "2026"], ["text_50days", "50일"], ["text_100days", "100일"],
     ["badge_dday_blank", "빈 배지"], ["bubble_blank", "빈 말풍선"],
+    ["txt_ihing", "이히힝"], ["txt_dageudak", "다그닥"], ["txt_mal_an_deureo", "말 안 들어"], ["txt_mallangmal", "말랑 말"],
+    ["txt_jilju", "질주 본능"], ["txt_malttae", "말띠 파워"], ["txt_danggeun", "당근 줘"],
+  ]),
+  // 말풍선 글자 72개 (v9.28) — 이름은 그림에 적힌 글자 그대로
+  ...def("t_cry", [
+    ["txt_euaang", "으아앙"], ["txt_eungaeae", "응애애"], ["txt_hing", "힝..."], ["txt_ppijim", "삐짐"], ["txt_euaaaang_long", "으아아아아앙"],
+    ["txt_heuing", "흐잉"], ["txt_anajwo", "안아줘"], ["txt_silheo", "싫어!"], ["txt_seoreowo", "서러워"], ["txt_jjajeung", "짜증 났음"],
+  ]),
+  ...def("t_eat", [
+    ["txt_baegopa", "배고파"], ["txt_mamma", "맘마 줘"], ["txt_kkeok", "꺼억"], ["txt_baebulleo", "배불러"], ["txt_deo_jwo", "더 줘"],
+    ["txt_kkulkkeok", "꿀꺽꿀꺽"], ["txt_jjopjjop", "쫍쫍"], ["txt_wansyat", "완샷!"], ["txt_gegeo", "게웠음"], ["txt_meokbang", "먹방 중"],
+  ]),
+  ...def("t_sleep", [
+    ["txt_kkulljam", "꿀잠"], ["txt_jollyeo", "졸려"], ["txt_saegeun", "새근새근"], ["txt_kkumnara", "꿈나라"], ["txt_jamtujeong", "잠투정 중"],
+    ["txt_an_jal_geoya", "안 잘 거야"], ["txt_tongjam", "통잠 성공"], ["txt_kkaesseo", "깼다!"], ["txt_swit", "쉿!"],
+  ]),
+  ...def("t_happy", [
+    ["txt_hehe", "헤헤"], ["txt_kkareureu", "까르르"], ["txt_sinna", "신나!"], ["txt_joa", "좋아"], ["txt_bangsil", "방실방실"],
+    ["txt_haengbok", "행복해"], ["txt_gibunjoa", "기분 최고"], ["txt_baengeut", "배냇짓"], ["txt_yaho", "야호"], ["txt_saranghae", "사랑해"],
+  ]),
+  ...def("t_daily", [
+    ["txt_ongal", "옹알옹알"], ["txt_abu", "아부부"], ["txt_ppung", "뿡!"], ["txt_eoheung", "어흥"], ["txt_aang", "아앙~"],
+    ["txt_euung", "으응?"], ["txt_etchwi", "에취"], ["txt_ttalkkuk", "딸꾹"], ["txt_puu", "푸우"], ["txt_mueot", "뭘 봐"], ["txt_meong", "멍..."],
+    ["txt_ssasseo", "쌌어요"], ["txt_eungga", "응가 중"], ["txt_gara_jwo", "갈아 줘"], ["txt_cheombeong", "첨벙첨벙"], ["txt_gaeun", "개운해"],
+  ]),
+  ...def("t_praise", [
+    ["txt_bosong", "뽀송뽀송"], ["txt_tongtong", "통통"], ["txt_ppojak", "뽀짝"], ["txt_simkung", "심쿵"], ["txt_gwiyeowo", "귀여워"],
+    ["txt_oneul_keot", "오늘의 컷"], ["txt_insaeng_shot", "인생샷"], ["txt_eomma_dalm", "엄마 닮음"], ["txt_appa_dalm", "아빠 닮음"], ["txt_jalhaesseo", "잘했어요"],
   ]),
 ];
 

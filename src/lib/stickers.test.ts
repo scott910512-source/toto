@@ -1,10 +1,17 @@
+import { readdirSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import * as S from "./stickers";
 
 describe("스티커 목록", () => {
-  it("앱에 든 스티커는 50개이고 이름이 겹치지 않는다", () => {
-    expect(S.STICKERS.length).toBe(50);
-    expect(new Set(S.STICKERS.map((s) => s.key)).size).toBe(50);
+  it("목록과 그림 파일이 꼭 맞고, 아기 얼굴·이름 그림은 앱(공개 저장소)에 없다", () => {
+    const files = readdirSync("vendor/stickers").map((f) => f.replace(/\.webp$/, "")).sort();
+    expect(files).toEqual(S.STICKERS.map((s) => s.key).sort());
+    expect(files.filter((f) => /yugeon|ttotto/.test(f))).toEqual([]);
+    expect(new Set(S.STICKERS.map((s) => s.cat + s.label)).size).toBe(S.STICKERS.length);
+  });
+  it("앱에 든 스티커는 122개이고 이름이 겹치지 않는다", () => {
+    expect(S.STICKERS.length).toBe(122);
+    expect(new Set(S.STICKERS.map((s) => s.key)).size).toBe(122);
   });
   it("모든 스티커가 아는 묶음에 속한다", () => {
     const cats = new Set(S.STICKER_CATS.map((c) => c.id));
