@@ -882,7 +882,7 @@ var TotoCoreBundle = function(exports) {
         if (!res.ok) h = { ok: false, error: `HTTP ${res.status}` };
         else {
           const j = await res.json().catch(() => ({}));
-          h = { ok: j.ok !== false, used: num$2(j.used), free: num$2(j.free), files: num$2(j.files), version: typeof j.version === "string" ? j.version : void 0 };
+          h = { ok: j.ok !== false, used: num$3(j.used), free: num$3(j.free), files: num$3(j.files), version: typeof j.version === "string" ? j.version : void 0 };
         }
       } catch (e) {
         h = { ok: false, error: e instanceof Error && e.name === "AbortError" ? "응답 없음 (꺼져 있거나 주소가 틀려요)" : "연결할 수 없어요" };
@@ -917,7 +917,7 @@ var TotoCoreBundle = function(exports) {
       }
       if (!res.ok) throw fail(res);
       const j = await res.json().catch(() => ({}));
-      return { bytes: (_b2 = num$2(j.bytes)) != null ? _b2 : sizeOf(body) };
+      return { bytes: (_b2 = num$3(j.bytes)) != null ? _b2 : sizeOf(body) };
     }
     async function get(key) {
       const res = await doFetch(objUrl(key), { method: "GET", headers: await authed() });
@@ -1058,11 +1058,11 @@ var TotoCoreBundle = function(exports) {
       running: o.running === true,
       at: typeof o.at === "string" && o.at ? o.at : null,
       nextRunAt: strOrNull(o.nextRunAt),
-      keepDays: (_b = num$2(o.keepDays)) != null ? _b : null,
+      keepDays: (_b = num$3(o.keepDays)) != null ? _b : null,
       lastRun,
       ok: lastRun || lr ? okv : null,
       counts,
-      bytes: (_d = (_c = lr ? num$2(lr.bytes) : void 0) != null ? _c : num$2(o.bytes)) != null ? _d : null,
+      bytes: (_d = (_c = lr ? num$3(lr.bytes) : void 0) != null ? _c : num$3(o.bytes)) != null ? _d : null,
       error: errv
     };
   }
@@ -1105,7 +1105,7 @@ var TotoCoreBundle = function(exports) {
       return "";
     }
   }
-  const num$2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
+  const num$3 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
   const sizeOf = (b) => b instanceof Blob ? b.size : b.byteLength;
   const SUPABASE_FREE_BYTES = 1024 ** 3;
   const VARIANT_BYTES_PER_PHOTO = 450 * 1024;
@@ -1340,16 +1340,16 @@ var TotoCoreBundle = function(exports) {
     const b = parse$1(birth);
     if (!b) return [];
     const [y, m, d] = b;
-    return DEFS.map((def) => {
+    return DEFS.map((def2) => {
       let t;
-      if (def.days) t = utc(y, m, d) + (def.days - 1) * DAY$1;
+      if (def2.days) t = utc(y, m, d) + (def2.days - 1) * DAY$1;
       else {
-        const total = m - 1 + (def.months || 0);
+        const total = m - 1 + (def2.months || 0);
         const ty = y + Math.floor(total / 12), tm = total % 12 + 1;
         const last = new Date(Date.UTC(ty, tm, 0)).getUTCDate();
         t = utc(ty, tm, Math.min(d, last));
       }
-      return { key: def.key, label: def.label, emoji: def.emoji, date: fmt(t) };
+      return { key: def2.key, label: def2.label, emoji: def2.emoji, date: fmt(t) };
     }).sort((a, b2) => a.date.localeCompare(b2.date));
   }
   function milestoneNow(birth, today, celebrateDays = 3) {
@@ -2042,7 +2042,7 @@ var TotoCoreBundle = function(exports) {
   }, Symbol.toStringTag, { value: "Module" }));
   const REPORT_TYPES = ["feeding", "pump", "sleep", "diaper", "solid", "growth"];
   const REPORT_COUNT = { day: 31, week: 12, month: 12 };
-  const num$1 = (v) => {
+  const num$2 = (v) => {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
@@ -2097,8 +2097,8 @@ var TotoCoreBundle = function(exports) {
     for (const { r, at } of live) {
       const row = byKey.get(ymd(startOf(at, period)));
       if (!row) continue;
-      const amount = num$1(r.amount);
-      const dur = clampMinutes(num$1(r.durationMin));
+      const amount = num$2(r.amount);
+      const dur = clampMinutes(num$2(r.durationMin));
       switch (r.type) {
         case "feeding": {
           if (r.kind === "breast") {
@@ -2136,7 +2136,7 @@ var TotoCoreBundle = function(exports) {
           row.solid++;
           break;
         case "growth": {
-          const g = { date: ymd(at), height: num$1(r.height) || null, weight: num$1(r.weight) || null, head: num$1(r.head) || null };
+          const g = { date: ymd(at), height: num$2(r.height) || null, weight: num$2(r.weight) || null, head: num$2(r.head) || null };
           if (g.height || g.weight || g.head) growth.push(g);
           continue;
         }
@@ -2223,8 +2223,8 @@ var TotoCoreBundle = function(exports) {
   const FEED$1 = { breast: "직수", formula: "분유", expressed: "모유", mixed: "혼합" };
   function lineOf(r) {
     var _a, _b;
-    const amount = num$1(r.amount);
-    const dur = clampMinutes(num$1(r.durationMin));
+    const amount = num$2(r.amount);
+    const dur = clampMinutes(num$2(r.durationMin));
     const side = SIDE[String(r.side)] ? ` (${SIDE[String(r.side)]})` : "";
     switch (r.type) {
       case "feeding":
@@ -2243,11 +2243,11 @@ var TotoCoreBundle = function(exports) {
         return `이유식${food ? ` ${food}` : ""}${react}`;
       }
       case "growth": {
-        const parts = [num$1(r.height) && `키 ${num$1(r.height)}cm`, num$1(r.weight) && `몸무게 ${num$1(r.weight)}kg`, num$1(r.head) && `머리둘레 ${num$1(r.head)}cm`];
+        const parts = [num$2(r.height) && `키 ${num$2(r.height)}cm`, num$2(r.weight) && `몸무게 ${num$2(r.weight)}kg`, num$2(r.head) && `머리둘레 ${num$2(r.head)}cm`];
         return parts.filter(Boolean).join(" ");
       }
       case "health":
-        return num$1(r.temp) ? `체온 ${num$1(r.temp)}℃` : "";
+        return num$2(r.temp) ? `체온 ${num$2(r.temp)}℃` : "";
       default:
         return "";
     }
@@ -2374,7 +2374,7 @@ var TotoCoreBundle = function(exports) {
     const m = Math.max(0, Math.min(DAY_MIN, Math.round(minute)));
     return `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
   }
-  const num = (v) => {
+  const num$1 = (v) => {
     const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
     return Number.isFinite(n) ? n : null;
   };
@@ -2458,7 +2458,7 @@ var TotoCoreBundle = function(exports) {
         let en = toDate$1(r.end);
         let ongoing = false;
         if (!en) {
-          const dur = num(r.durationMin);
+          const dur = num$1(r.durationMin);
           if (dur != null && dur > 0) en = new Date(st.getTime() + Math.min(DAY_MIN, dur) * MIN_MS$1);
           else if (nowMs >= st.getTime() && nowMs - st.getTime() <= DAY_MS) {
             en = now;
@@ -2504,10 +2504,10 @@ var TotoCoreBundle = function(exports) {
       let gapMin = null;
       if (type === "feeding") {
         const kind = String((_c = r.kind) != null ? _c : "");
-        const amount = num(r.amount);
+        const amount = num$1(r.amount);
         if (kind === "breast") {
           s.breastCount++;
-          s.breastMin += Math.max(0, (_d = num(r.durationMin)) != null ? _d : 0);
+          s.breastMin += Math.max(0, (_d = num$1(r.durationMin)) != null ? _d : 0);
         } else {
           s.bottleCount++;
           if (amount != null && amount > 0) s.fedMl += amount;
@@ -2529,7 +2529,7 @@ var TotoCoreBundle = function(exports) {
         if (k === "poo" || k === "both") s.poo++;
       } else {
         s.pumpCount++;
-        const amount = num(r.amount);
+        const amount = num$1(r.amount);
         if (amount != null && amount > 0) s.pumpMl += amount;
       }
       out.items.push({
@@ -3020,6 +3020,207 @@ var TotoCoreBundle = function(exports) {
     routineText,
     slotLabel
   }, Symbol.toStringTag, { value: "Module" }));
+  const STICKER_LIMIT = 3;
+  const STICKER_TOTAL_MAX = 30;
+  const SIZE_MIN = 0.08;
+  const SIZE_MAX = 0.6;
+  const SIZE_DEFAULT = 0.22;
+  const FAM_PREFIX = "fam:";
+  const STICKER_DIR = "vendor/stickers/";
+  const PACK_DATA_MAX = 16e4;
+  const PACK_MAX = 60;
+  const STICKER_CATS = [
+    { id: "fam", label: "또또" },
+    { id: "horse", label: "말" },
+    { id: "deco", label: "꾸미기" },
+    { id: "baby", label: "아기" },
+    { id: "text", label: "글자" }
+  ];
+  const def = (cat, list) => list.map(([key, label]) => ({ key, label, cat }));
+  const STICKERS = [
+    ...def("horse", [
+      ["horse_smile", "웃는 말"],
+      ["horse_sleep", "자는 말"],
+      ["horse_cry", "우는 말"],
+      ["horse_bottle", "젖병 무는 말"],
+      ["horse_bath", "목욕하는 말"],
+      ["horse_heart", "하트 안은 말"],
+      ["horse_yawn", "하품하는 말"],
+      ["horse_run", "달리는 말"],
+      ["horse_diaper", "기저귀 찬 말"],
+      ["horse_surprise", "놀란 말"],
+      ["horse_good", "엄지척 말"],
+      ["horse_hello", "인사하는 말"],
+      ["rocking_horse", "흔들목마"],
+      ["xmas", "산타 모자 말"],
+      ["newyear", "한복 입은 말"]
+    ]),
+    ...def("deco", [
+      ["heart", "하트"],
+      ["star", "별"],
+      ["sparkle", "반짝이"],
+      ["crown", "왕관"],
+      ["ribbon", "리본"],
+      ["horseshoe", "편자"],
+      ["carrot", "당근"],
+      ["hoofprint", "말발굽"],
+      ["moon_zzz", "달과 쿨쿨"],
+      ["rainbow", "무지개"],
+      ["tear", "눈물방울"],
+      ["note", "음표"],
+      ["snowman", "눈사람"],
+      ["cherry_blossom", "벚꽃"]
+    ]),
+    ...def("baby", [
+      ["first_bath", "첫 목욕"],
+      ["first_smile", "첫 미소"],
+      ["first_outing", "첫 외출"],
+      ["first_roll", "첫 뒤집기"],
+      ["first_food", "첫 이유식"],
+      ["first_step", "첫 걸음"],
+      ["hospital", "병원"],
+      ["weight", "몸무게"],
+      ["cake", "케이크"],
+      ["bottle", "젖병"],
+      ["pacifier", "쪽쪽이"],
+      ["rattle", "딸랑이"]
+    ]),
+    ...def("text", [
+      ["text_toto", "또또"],
+      ["text_horse_baby", "말띠 아기"],
+      ["text_first", "첫!"],
+      ["text_dol", "첫돌"],
+      ["text_2026", "2026"],
+      ["text_50days", "50일"],
+      ["text_100days", "100일"],
+      ["badge_dday_blank", "빈 배지"],
+      ["bubble_blank", "빈 말풍선"]
+    ])
+  ];
+  const KEY_RE = /^[a-z0-9_]{1,40}$/;
+  const BUNDLED = new Set(STICKERS.map((s) => s.key));
+  const isFamKey = (key) => typeof key === "string" && key.startsWith(FAM_PREFIX) && KEY_RE.test(key.slice(FAM_PREFIX.length));
+  const famKey = (name) => FAM_PREFIX + name;
+  const famName = (key) => isFamKey(key) ? key.slice(FAM_PREFIX.length) : "";
+  const isBundledKey = (key) => typeof key === "string" && BUNDLED.has(key);
+  const isStickerKey = (key) => isBundledKey(key) || isFamKey(key);
+  const stickerSrc = (key, version = "") => isBundledKey(key) ? `${STICKER_DIR}${key}.webp${version ? `?v=${encodeURIComponent(version)}` : ""}` : null;
+  const stickerLabel = (key, pack) => {
+    const hit = STICKERS.find((s) => s.key === key);
+    if (hit) return hit.label;
+    const name = famName(key);
+    const p = pack && pack.find((q) => q.key === name);
+    return p && p.label || "스티커";
+  };
+  const num = (v, fallback) => {
+    const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const clamp01 = (v) => clamp(num(v, 0.5), 0, 1);
+  const clampSize = (v) => clamp(num(v, SIZE_DEFAULT), SIZE_MIN, SIZE_MAX);
+  const containBox = (cw, ch, aspect) => {
+    if (!(cw > 0) || !(ch > 0) || !(aspect > 0) || !Number.isFinite(aspect)) return null;
+    const wide = cw / ch > aspect;
+    const width = wide ? ch * aspect : cw;
+    const height = wide ? ch : cw / aspect;
+    return { left: (cw - width) / 2, top: (ch - height) / 2, width, height };
+  };
+  const stickerPx = (size, box) => clampSize(size) * Math.min(box.width, box.height);
+  const pointToFrac = (px, py, box) => ({
+    x: clamp01(box.width > 0 ? (px - box.left) / box.width : 0.5),
+    y: clamp01(box.height > 0 ? (py - box.top) / box.height : 0.5)
+  });
+  const normalizeStickers = (rows) => {
+    if (!Array.isArray(rows)) return [];
+    const out = [];
+    for (const r of rows) {
+      if (!r || typeof r !== "object" || !r.id || !isStickerKey(r.sticker)) continue;
+      out.push({
+        id: String(r.id),
+        media_id: String(r.media_id || ""),
+        user_id: r.user_id ? String(r.user_id) : null,
+        author_name: typeof r.author_name === "string" ? r.author_name : null,
+        sticker: r.sticker,
+        x: clamp01(r.x),
+        y: clamp01(r.y),
+        size: clampSize(r.size),
+        rot: clamp(num(r.rot, 0), -180, 180),
+        created_at: typeof r.created_at === "string" ? r.created_at : null
+      });
+    }
+    return out.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+  };
+  const mineCount = (list, uid) => uid ? list.filter((s) => s.user_id === uid).length : 0;
+  const canAddSticker = (list, uid) => {
+    if (mineCount(list, uid) >= STICKER_LIMIT) return "limit";
+    if (list.length >= STICKER_TOTAL_MAX) return "full";
+    return "ok";
+  };
+  const errText = (e) => {
+    const o = e && typeof e === "object" ? e : {};
+    return `${o.code || ""} ${o.message || ""} ${o.details || ""}` + (typeof e === "string" ? e : "");
+  };
+  const isStickerLimitError = (e) => /sticker_limit/.test(errText(e));
+  const isStickerFullError = (e) => /sticker_full/.test(errText(e));
+  const isNoStickerTable = (e) => /PGRST205|42P01|could not find the table|does not exist/i.test(errText(e));
+  const nextSpot = (n) => {
+    var _a;
+    const spots = [[0.5, 0.5], [0.3, 0.3], [0.7, 0.3], [0.3, 0.7], [0.7, 0.7], [0.5, 0.25], [0.5, 0.75]];
+    const i = Number.isFinite(n) ? (Math.trunc(n) % spots.length + spots.length) % spots.length : 0;
+    const [x, y] = (_a = spots[i]) != null ? _a : [0.5, 0.5];
+    return { x, y };
+  };
+  const packKeyFromName = (fileName) => {
+    const base = String(fileName || "").replace(/\.[^.]*$/, "").toLowerCase();
+    const key = base.replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+    return key || "sticker";
+  };
+  const packDataUrl = (mime, data) => (mime === "image/webp" || mime === "image/png") && typeof data === "string" && /^[A-Za-z0-9+/=]+$/.test(data) && data.length <= PACK_DATA_MAX ? `data:${mime};base64,${data}` : null;
+  const PAYWALL = {
+    title: "💳 결제가 필요합니다",
+    message: `스티커는 사진 한 장에 ${STICKER_LIMIT}개까지 무료예요.
+${STICKER_LIMIT + 1}개째부터는 프리미엄 요금제(월 당근 100개 🥕)에 가입해야 해요.`,
+    ok: "🥕 당근으로 결제",
+    fail: "결제 실패 🐴 또또가 당근을 벌써 다 먹었어요. 하나 떼고 다시 붙여 주세요!"
+  };
+  const Stickers = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+    __proto__: null,
+    FAM_PREFIX,
+    PACK_DATA_MAX,
+    PACK_MAX,
+    PAYWALL,
+    SIZE_DEFAULT,
+    SIZE_MAX,
+    SIZE_MIN,
+    STICKERS,
+    STICKER_CATS,
+    STICKER_DIR,
+    STICKER_LIMIT,
+    STICKER_TOTAL_MAX,
+    canAddSticker,
+    clamp,
+    clamp01,
+    clampSize,
+    containBox,
+    famKey,
+    famName,
+    isBundledKey,
+    isFamKey,
+    isNoStickerTable,
+    isStickerFullError,
+    isStickerKey,
+    isStickerLimitError,
+    mineCount,
+    nextSpot,
+    normalizeStickers,
+    packDataUrl,
+    packKeyFromName,
+    pointToFrac,
+    stickerLabel,
+    stickerPx,
+    stickerSrc
+  }, Symbol.toStringTag, { value: "Module" }));
   const MAP = {
     "&": "&amp;",
     "<": "&lt;",
@@ -3169,6 +3370,8 @@ var TotoCoreBundle = function(exports) {
     Slides,
     // 📊 Supabase 전송량 추정
     Egress,
+    // 🎀 사진 스티커 — 목록·개수 제한·위치 계산
+    Stickers,
     // 인쇄 창처럼 HTML 을 직접 만드는 자리의 이스케이프
     escapeHtml,
     safeImgSrc,

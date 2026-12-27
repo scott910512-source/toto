@@ -70,6 +70,12 @@ export type Seed = {
   push?: "ok" | "nokey" | "none";
   /** 미리 있는 댓글 */
   mediaComments?: Array<Record<string, unknown>>;
+  /** 006 v9.27(사진 스티커)이 DB 에 있나. 기본 true (albumReady 일 때) */
+  stickers?: boolean;
+  /** 미리 붙어 있는 스티커 { id, media_id, user_id, author_name, sticker, x, y, size, rot, created_at } */
+  mediaStickers?: Array<Record<string, unknown>>;
+  /** 미리 있는 가족 스티커 { key, label, mime, data } */
+  stickerPack?: Array<Record<string, unknown>>;
   /** 좋아요 누른 사람 이름 (관리자만) */
   likeNames?: string[];
   /** 🌙 밤 알림 설정 (null = DB 에 아직 없음) */
@@ -96,7 +102,7 @@ export function stubScript(seed: Seed = {}): string {
     privatePhotos: 1, privateOwner: "me", email: "me@t.com",
     loggedOut: false, signInError: "", migrated: true, dbError: "",
     ongoingSleep: false, deskUrl: "", deskEnabled: false, deskPhotos: 0,
-    albumReady: false, albumStats: null, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], likeNames: [], giftPeople: [], quiet: null, loginDays: [], lastLogin: "", egress: { bytes: 0 }, push: "none", kids: null, kidOthers: [],
+    albumReady: false, stickers: true, mediaStickers: [], stickerPack: [], albumStats: null, albumVersion: 7, mediaPatch: {}, extraRecords: [], owner: true, extraProfiles: [], inviteExpiresAt: "", recoveryUser: { id: "", email: "" }, totoReply: "none", replyLimit: true, viewCounts: true, mediaViews: [], comments: true, mediaComments: [], likeNames: [], giftPeople: [], quiet: null, loginDays: [], lastLogin: "", egress: { bytes: 0 }, push: "none", kids: null, kidOthers: [],
     ...seed,
   };
 
@@ -111,6 +117,9 @@ export function stubScript(seed: Seed = {}): string {
   function readErr(t) {
     if (t === "media_comments" && (!SEED.albumReady || SEED.comments === false)) {
       return { code: "PGRST205", message: "Could not find the table 'public.media_comments' in the schema cache" };
+    }
+    if ((t === "media_stickers" || t === "sticker_pack") && (!SEED.albumReady || SEED.stickers === false)) {
+      return { code: "PGRST205", message: "Could not find the table 'public." + t + "' in the schema cache" };
     }
     if (!window.__E2E.dbError || t === "profiles") return null;
     return { message: window.__E2E.dbError, code: /JWT/.test(window.__E2E.dbError) ? "PGRST301" : "" };
@@ -194,6 +203,8 @@ export function stubScript(seed: Seed = {}): string {
     }],
     saved_photos: [],
     media_comments: (SEED.mediaComments || []).slice(),
+    media_stickers: (SEED.mediaStickers || []).slice(),   // 🎀 사진 스티커 (v9.27)
+    sticker_pack: (SEED.stickerPack || []).slice(),
     media_private: (SEED.mediaPrivate || []).slice(),   // 📍 찍은 위치 — 부모만 (v9.9)
     settings: [{ id: "baby", data: {} }]
   };
@@ -250,6 +261,8 @@ export function stubScript(seed: Seed = {}): string {
         var row = Object.assign({ id: "n" + Math.random().toString(36).slice(2, 8), family_id: "fam-1" }, o);
         // 💬 댓글: 진짜 DB 트리거처럼 쓴 사람·이름·시각을 채운다 (006 12장)
         if (t === "media_comments") Object.assign(row, { user_id: UID, author_name: "아부지요", created_at: new Date().toISOString() });
+        // 🎀 스티커: 붙인 사람·이름·시각은 DB 가 채운다 (006 v9.27)
+        if (t === "media_stickers") Object.assign(row, { user_id: UID, author_name: "아부지요", rot: 0, created_at: new Date().toISOString() });
         var dup = o && o.id && (DB[t] || []).some(function (r) { return r.id === o.id; });
         var res;
         if (dup) {

@@ -49,6 +49,7 @@ import * as Egress from "@/lib/egress";
 import * as Report from "@/lib/report";
 import * as DayClock from "@/lib/dayClock";
 import * as Routine from "@/lib/routine";
+import * as Stickers from "@/lib/stickers";
 import { escapeHtml, safeImgSrc, maskEmail } from "@/lib/html";
 
 export const TotoCore = {
@@ -99,6 +100,8 @@ export const TotoCore = {
   Slides,
   // 📊 Supabase 전송량 추정
   Egress,
+  // 🎀 사진 스티커 — 목록·개수 제한·위치 계산
+  Stickers,
   // 인쇄 창처럼 HTML 을 직접 만드는 자리의 이스케이프
   escapeHtml, safeImgSrc, maskEmail,
 } as const;
