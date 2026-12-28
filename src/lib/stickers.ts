@@ -5,7 +5,7 @@
      (가족만 읽는다). 그런 스티커의 key 는 "fam:<이름>" 이다.
    · 위치: x·y 는 사진 너비·높이에 대한 비율(0~1, 스티커 가운데),
      size 는 사진 짧은 변에 대한 스티커 너비 비율. 화면 크기가 달라도 같은 자리에 보인다.
-   · 한 사람이 사진 한 장에 3개까지. 막는 것은 DB(006 media_sticker_guard)이고 여기는 안내용. */
+   · 한 사람이 사진 한 장에 3개까지, 엄마·아빠(부모)는 제한 없음 (v9.29). 막는 것은 DB(006 media_sticker_guard)이고 여기는 안내용. */
 
 export const STICKER_LIMIT = 3;
 export const STICKER_TOTAL_MAX = 30;
@@ -133,6 +133,12 @@ export const containBox = (cw: number, ch: number, aspect: number): Box | null =
   return { left: (cw - width) / 2, top: (ch - height) / 2, width, height };
 };
 
+/** 네모 썸네일(object-cover — 가운데만 보인다) 안의 자리. 모두 썸네일 한 변에 대한 비율이고, 잘린 곳이면 0~1 을 벗어난다 */
+export const coverSpot = (s: { x: number; y: number; size: number }, aspect: number): { x: number; y: number; size: number } => {
+  const r = aspect > 0 && Number.isFinite(aspect) ? aspect : 1;
+  return { x: 0.5 + (s.x - 0.5) * Math.max(1, r), y: 0.5 + (s.y - 0.5) * Math.max(1, 1 / r), size: clampSize(s.size) };
+};
+
 /** 스티커 너비(px) */
 export const stickerPx = (size: unknown, box: Box): number => clampSize(size) * Math.min(box.width, box.height);
 
@@ -161,9 +167,9 @@ export const normalizeStickers = (rows: unknown): StickerRow[] => {
 export const mineCount = (list: ReadonlyArray<{ user_id: string | null }>, uid: string | null | undefined): number =>
   (uid ? list.filter((s) => s.user_id === uid).length : 0);
 
-/** 더 붙일 수 있나: ok · limit(내 3개를 다 씀) · full(사진 한 장 전체가 가득) */
-export const canAddSticker = (list: ReadonlyArray<{ user_id: string | null }>, uid: string | null | undefined): "ok" | "limit" | "full" => {
-  if (mineCount(list, uid) >= STICKER_LIMIT) return "limit";
+/** 더 붙일 수 있나: ok · limit(내 3개를 다 씀 — 부모는 해당 없음) · full(사진 한 장 전체가 가득) */
+export const canAddSticker = (list: ReadonlyArray<{ user_id: string | null }>, uid: string | null | undefined, parent = false): "ok" | "limit" | "full" => {
+  if (!parent && mineCount(list, uid) >= STICKER_LIMIT) return "limit";
   if (list.length >= STICKER_TOTAL_MAX) return "full";
   return "ok";
 };

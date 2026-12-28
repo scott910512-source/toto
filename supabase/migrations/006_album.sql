@@ -2221,7 +2221,7 @@ end $asg$;
 -- ============================================================================
 -- 🎀 v9.27 사진 스티커 — 사진 위에 작은 그림을 붙인다
 --    · 보기: 그 사진을 볼 수 있는 가족 모두
---    · 붙이기: 그 사진을 볼 수 있으면 누구나. 한 사람이 사진 한 장에 3개까지, 사진 한 장에 모두 30개까지
+--    · 붙이기: 그 사진을 볼 수 있으면 누구나. 한 사람이 사진 한 장에 3개까지(엄마·아빠는 제한 없음, v9.29), 사진 한 장에 모두 30개까지
 --    · 옮기기·크기: 붙인 사람만 · 떼기: 붙인 사람 또는 관리자
 --    · 붙인 사람·이름·가족·시각은 DB 가 정한다 (앱이 보낸 값은 덮어쓴다)
 --    · x·y 는 사진 너비·높이에 대한 비율(0~1, 스티커 가운데), size 는 사진 짧은 변에 대한 비율
@@ -2257,7 +2257,7 @@ begin
     new.updated_at  := null;
     -- 같은 사람이 동시에 눌러도 3개를 넘지 않게 줄을 세운다
     perform pg_advisory_xact_lock(hashtext(new.media_id::text || ':' || auth.uid()::text));
-    if (select count(*) from public.media_stickers s
+    if not public.can_upload() and (select count(*) from public.media_stickers s
          where s.media_id = new.media_id and s.user_id = auth.uid()) >= 3 then
       raise exception 'sticker_limit: 스티커는 사진 한 장에 3개까지 붙일 수 있어요.' using errcode = 'check_violation';
     end if;

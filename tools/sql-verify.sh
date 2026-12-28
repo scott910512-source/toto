@@ -807,6 +807,18 @@ one "update public.families set storage_ok = true where id = '$NF'" >/dev/null
 expect "운영자가 켜 주면 올라간다"                    "$(nup)" ok
 one "delete from auth.users where id = '$NU'" >/dev/null
 
+echo "▶ v9.29 · 🎀 스티커 — 친척 3개, 엄마·아빠 제한 없음, 사진 한 장 30개"
+stk() { askq "$1" "with u as (insert into public.media_stickers (media_id, sticker) select '$2', 'heart' from generate_series(1, $3) returning 1) select count(*) from u" authenticated commit; }
+expect "친척은 3개까지 붙인다"                        "$(stk "$A_FAMILY" "$PUB" 1)$(stk "$A_FAMILY" "$PUB" 1)$(stk "$A_FAMILY" "$PUB" 1)" 111
+expect "친척의 4개째는 막힌다"                        "$(stk "$A_FAMILY" "$PUB" 1)" ERR:23514
+for i in 1 2 3 4 5; do R=$(stk "$A_ADMIN" "$PUB" 1); M=$(stk "$A_PARENT" "$PUB" 1); done
+expect "아빠와 엄마는 5개째도 붙인다"                 "$R|$M" "1|1"
+expect "친척은 부모만 사진에 못 붙인다"               "$(stk "$A_FAMILY" "$PAR" 1)" ERR:42501
+expect "다른집 관리자는 못 붙인다"                    "$(stk "$B_ADMIN" "$PUB" 1)" ERR:42501
+one "insert into public.media_stickers (media_id, family_id, sticker) select '$PUB', '$FA', 'star' from generate_series(1, 17)" >/dev/null
+expect "아빠도 한 장에 30개는 못 넘긴다"              "$(stk "$A_ADMIN" "$PUB" 1)" ERR:23514
+one "delete from public.media_stickers where media_id = '$PUB'" >/dev/null
+
 echo "▶ v9.14 · 알림 주소는 진짜 알림 서버만"
 subto() { askq "$A_GRAND" "select public.push_subscribe('$1', '$KEY_P', '$KEY_A')"; }
 for h in fcm.googleapis.com/fcm/send/x updates.push.services.mozilla.com/wpush/v2/x wns2-par02p.notify.windows.com/w/x web.push.apple.com/Qx; do

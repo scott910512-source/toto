@@ -3217,6 +3217,10 @@ var TotoCoreBundle = function(exports) {
     const height = wide ? ch : cw / aspect;
     return { left: (cw - width) / 2, top: (ch - height) / 2, width, height };
   };
+  const coverSpot = (s, aspect) => {
+    const r = aspect > 0 && Number.isFinite(aspect) ? aspect : 1;
+    return { x: 0.5 + (s.x - 0.5) * Math.max(1, r), y: 0.5 + (s.y - 0.5) * Math.max(1, 1 / r), size: clampSize(s.size) };
+  };
   const stickerPx = (size, box) => clampSize(size) * Math.min(box.width, box.height);
   const pointToFrac = (px, py, box) => ({
     x: clamp01(box.width > 0 ? (px - box.left) / box.width : 0.5),
@@ -3243,8 +3247,8 @@ var TotoCoreBundle = function(exports) {
     return out.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
   };
   const mineCount = (list, uid) => uid ? list.filter((s) => s.user_id === uid).length : 0;
-  const canAddSticker = (list, uid) => {
-    if (mineCount(list, uid) >= STICKER_LIMIT) return "limit";
+  const canAddSticker = (list, uid, parent = false) => {
+    if (!parent && mineCount(list, uid) >= STICKER_LIMIT) return "limit";
     if (list.length >= STICKER_TOTAL_MAX) return "full";
     return "ok";
   };
@@ -3294,6 +3298,7 @@ ${STICKER_LIMIT + 1}개째부터는 프리미엄 요금제(월 당근 100개 �
     clamp01,
     clampSize,
     containBox,
+    coverSpot,
     famKey,
     famName,
     isBundledKey,

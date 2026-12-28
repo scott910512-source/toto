@@ -44,7 +44,7 @@ begin
     new.created_at  := now();
     new.updated_at  := null;
     perform pg_advisory_xact_lock(hashtext(new.media_id::text || ':' || auth.uid()::text));
-    if (select count(*) from public.media_stickers s
+    if not public.can_upload() and (select count(*) from public.media_stickers s
          where s.media_id = new.media_id and s.user_id = auth.uid()) >= 3 then
       raise exception 'sticker_limit: 스티커는 사진 한 장에 3개까지 붙일 수 있어요.' using errcode = 'check_violation';
     end if;

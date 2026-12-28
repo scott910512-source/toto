@@ -189,3 +189,41 @@ test("9) 사진을 앞뒤로 넘겨도 앱이 죽지 않고, 스티커는 제 �
   await expect(d.locator(".detail-actions")).toBeVisible();
   expect(errs).toEqual([]);
 });
+
+test("10) 엄마·아빠는 4개째도 결제 창 없이 붙는다", async ({ page }) => {
+  const d = await openPhoto(page, { role: "parent", mediaStickers: [stk("s1", ME, "heart", 0.3, 0.3), stk("s2", ME, "star", 0.7, 0.3), stk("s3", ME, "carrot", 0.5, 0.7)] });
+  await d.locator(".detail-stk-btn").click();
+  await expect(d.locator(".sticker-count")).toHaveText("내가 붙인 것 3개");
+  await d.getByRole("button", { name: "웃는 말 붙이기" }).click();
+  await expect(d.locator(".photo-sticker")).toHaveCount(4);
+  await expect(d.locator(".sticker-count")).toHaveText("내가 붙인 것 4개");
+  await expect(page.getByRole("dialog", { name: "💳 결제가 필요합니다" })).toHaveCount(0);
+});
+
+test("11) 썸네일에도 같은 자리에 보이고, 붙이고 떼면 바로 바뀐다", async ({ page }) => {
+  const d = await openPhoto(page, { role: "admin", stickerPack: [{ key: "smile", label: "방긋", mime: "image/png", data: DOT, created_at: at(1) }],
+    mediaStickers: [stk("s1", ME, "heart", 0.5, 0.4), stk("s2", OTHER, "fam:smile", 0.4, 0.5)] });
+  const first = page.locator(".photo-card").first(), thumbs = page.locator(".thumb-sticker");
+  await expect(thumbs).toHaveCount(2);
+  await expect(first.locator(".thumb-sticker")).toHaveCount(2);
+  await expect(first.locator('.thumb-sticker[src^="data:image/png"]')).toHaveCount(1);
+  // 보이는 자리 = 사진의 (0.5, 0.4)
+  const got = await first.evaluate((el) => {
+    const im = el.querySelector("button img") as HTMLImageElement, s = el.querySelector('.thumb-sticker[src*="heart"]')!.getBoundingClientRect(), b = im.getBoundingClientRect();
+    const r = im.naturalWidth / im.naturalHeight, h = Math.max(b.height, b.width / r);
+    return { x: (s.left + s.width / 2 - b.left) / b.width, dy: s.top + s.height / 2 - (b.top + b.height / 2) - (0.4 - 0.5) * h, w: s.width / b.width };
+  });
+  expect(got.x).toBeCloseTo(0.5, 1); expect(Math.abs(got.dy)).toBeLessThan(2); expect(got.w).toBeCloseTo(0.22, 1);
+  // 받은 가족 그림은 기기에 담긴다 (다음엔 다시 안 받는다)
+  expect(await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("totto_sticker_pack") || "{}")).length)).toBe(1);
+  // 떼고 붙이면 썸네일도 따라간다. 옆 사진으로 넘겨도 섞이지 않는다
+  await d.locator(".detail-stk-btn").click();
+  await d.locator('.photo-sticker[data-sticker="heart"]').click();
+  await d.locator(".sticker-edit").getByRole("button", { name: "떼기" }).click();
+  await expect(thumbs).toHaveCount(1);
+  await d.getByRole("button", { name: "다음 사진" }).click();
+  await expect(d.getByText(/^2 \/ 2$/)).toBeVisible();
+  await page.waitForTimeout(400);
+  await expect(first.locator(".thumb-sticker")).toHaveCount(1);
+  await expect(thumbs).toHaveCount(1);
+});

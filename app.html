@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.28"></script>
+  <script src="vendor/toto-core.js?v=9.29"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.28"></script>
+  <script src="vendor/toto-sql.js?v=9.29"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.28" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.29" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -549,7 +549,7 @@
   const STK = window.TotoCore.Stickers;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.28";
+  const APP_VERSION = "v9.29";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -844,6 +844,7 @@
     purgeLegacyCredentials();
     photoStore.clearSignedUrlCache();   // 다음 사람에게 남의 사진이 보이지 않게
     homePreview.reset();
+    thumbStk.reset();
     famPack.reset();                   // 다음 사람에게 남의 집 가족 스티커가 보이지 않게
     // 서비스워커가 담아 둔 썸네일·미리보기도 지운다 (sw.js THUMBS)
     // 로그아웃을 기다리게 하지 않는다 — 지우기는 뒤에서 끝난다
@@ -3441,6 +3442,7 @@
                   aria-label={`${photoDay(p)} ${AL.isVideo(p) ? "영상" : "사진"} 보기`}>
                   {(p.thumbUrl || p.url) ? <img src={p.thumbUrl || p.url} alt={p.caption || "최근 사진"} className="w-full h-full object-cover" />
                     : <span className="absolute inset-0 flex items-center justify-center text-2xl" aria-hidden="true">{AL.isVideo(p) ? "🎬" : "🖼️"}</span>}
+                  <ThumbStickers photo={p} />
                   <LimitedFrame photo={p} uid={user.uid} className="rounded-lg" />
                   {AL.isVideo(p) && <span className="absolute bottom-1 right-1 text-[12px] bg-black/60 text-white rounded-full px-1.5">▶ {AL.fmtDuration(p.durationSec)}</span>}
                   {ageTag(baby, p.takenAt || p.createdAt) && <span className="absolute top-1 left-1 text-[12px] bg-black/50 text-white rounded-full px-1.5">{ageTag(baby, p.takenAt || p.createdAt)}</span>}
@@ -6224,6 +6226,7 @@
               {cs.unread && <span className="comment-new ml-0.5 bg-rose-600 text-white rounded-full px-1 font-bold leading-tight" aria-hidden="true">N</span>}
             </span>
           )}
+          <ThumbStickers photo={photo} />
           <LimitedFrame photo={photo} uid={uid} />
           {mine && <span className={`gift-tag${video && photo.durationSec != null ? " gift-tag-up" : ""}`}>{(photo.giftTo || []).length > 1 ? "🎁 선물" : "🎁 나에게만"}</span>}
           {video && photo.durationSec != null && <span className="video-len absolute bottom-1 left-1 text-[12px] bg-black/55 text-white rounded-full px-1.5 tabular-nums">{AL.isLive(photo) ? "◉ 라이브포토" : AL.fmtDuration(photo.durationSec)}</span>}
@@ -7485,7 +7488,7 @@
 
   /* ========================================================================
      21-a. 🎀 사진 스티커 (v9.27) — 사진 위에 작은 그림을 붙인다
-     · 그 사진을 볼 수 있는 가족 모두에게 보인다. 붙이기도 누구나, 한 사람이 사진 한 장에 3개까지.
+     · 그 사진을 볼 수 있는 가족 모두에게 보인다. 붙이기도 누구나, 한 사람이 사진 한 장에 3개까지 (엄마·아빠는 제한 없음).
      · 옮기기·크기는 붙인 사람만, 떼기는 붙인 사람 또는 관리자 (막는 것은 DB, 006 v9.27 장).
      · 위치는 사진에 대한 비율로 저장한다 — 폰·아이패드 어디서 봐도 같은 자리 (src/lib/stickers.ts).
      · 아기 얼굴·이름이 든 그림은 앱(공개 저장소)에 없다. DB 의 sticker_pack(가족 스티커)에서 받는다.
@@ -7497,16 +7500,33 @@
     let list = null, asked = null;
     const subs = new Set();
     const tell = (v) => { list = v; subs.forEach((f) => f()); return v; };
+    /* 그림은 이 기기에 담아 두고 새로 생긴 것만 받는다 (v9.29) — 썸네일에도 스티커가 보이면서 앱을 열 때마다
+       그림 전부(수백 KB)를 다시 받게 되어서. 무엇을 볼 수 있는지는 늘 DB 가 준 목록을 따르고, 로그아웃하면 지운다 */
+    const BOX = "totto_sticker_pack";
+    const stamp = (r) => `${r.key}|${r.created_at}`;
+    const fetchPack = async () => {
+      const { data: rows, error } = await sb.from("sticker_pack").select("key,label,created_at").order("created_at", { ascending: true }).limit(STK.PACK_MAX);
+      if (error) throw error;
+      let box = {};
+      try { box = JSON.parse(localStorage.getItem(BOX) || "{}") || {}; } catch (e) { box = {}; }
+      const need = (rows || []).filter((r) => !box[stamp(r)]).map((r) => r.key), got = {};
+      if (need.length) {
+        const res = await sb.from("sticker_pack").select("key,mime,data").in("key", need).limit(STK.PACK_MAX);
+        if (res.error) throw res.error;
+        (res.data || []).forEach((r) => { got[r.key] = STK.packDataUrl(r.mime, r.data); });
+      }
+      const next = {};
+      const out = (rows || []).map((r) => { const src = box[stamp(r)] || got[r.key]; if (src) next[stamp(r)] = src; return { key: r.key, label: r.label || "", src }; }).filter((r) => r.src);
+      try { localStorage.setItem(BOX, JSON.stringify(next)); } catch (e) { try { localStorage.removeItem(BOX); } catch (e2) { /* 못 담아도 그만 */ } }
+      return out;
+    };
     const load = (refresh = false) => {
       if (!sb) return Promise.resolve([]);
       if (asked && !refresh) return asked;
-      asked = Promise.resolve()
-        .then(() => sb.from("sticker_pack").select("key,label,mime,data").order("created_at", { ascending: true }).limit(STK.PACK_MAX))
-        .then(({ data, error }) => tell(error ? [] : (data || []).map((r) => ({ key: r.key, label: r.label || "", src: STK.packDataUrl(r.mime, r.data) })).filter((r) => r.src)),
-          () => tell([]));
+      asked = fetchPack().then(tell, () => tell(list || []));
       return asked;
     };
-    return { load, get: () => list, reset: () => { list = null; asked = null; }, subscribe: (f) => { subs.add(f); return () => subs.delete(f); } };
+    return { load, get: () => list, reset: () => { list = null; asked = null; try { localStorage.removeItem(BOX); } catch (e) { /* 무시 */ } }, subscribe: (f) => { subs.add(f); return () => subs.delete(f); } };
   })();
   const useFamPack = (want) => {
     const v = React.useSyncExternalStore(famPack.subscribe, famPack.get);
@@ -7519,8 +7539,75 @@
     const hit = pack && pack.find((q) => q.key === STK.famName(key));
     return hit ? hit.src : null;
   };
+  /* 🖼️ 썸네일에 보일 스티커 (v9.29) — 내가 볼 수 있는 사진의 것을 한 번에 받아 나눠 쓴다.
+     1분이 지나 사진첩을 다시 열면 새로 받고, 사진을 크게 보며 붙이고 떼면 바로 따라간다. */
+  const NO_STK = [];
+  const thumbStk = (() => {
+    let map = new Map(), at = 0, busy = false, gen = 0, fresh = new Map();   // fresh: 받는 동안 크게 보기에서 온 더 새 값
+    const subs = new Set(), emit = () => subs.forEach((f) => f());
+    const load = async () => {
+      if (!sb || busy || stickerDb.off || Date.now() - at < 60000) return;
+      busy = true;
+      fresh = new Map();
+      const g = gen;
+      try {
+        const rows = [], STEP = 1000;
+        for (let i = 0; i < 20; i++) {
+          const { data, error } = await sb.from("media_stickers").select("id,media_id,user_id,sticker,x,y,size,rot,created_at")
+            .order("created_at", { ascending: true }).order("id", { ascending: true }).range(i * STEP, (i + 1) * STEP - 1);
+          if (error) { if (STK.isNoStickerTable(error)) stickerDb.off = true; return; }
+          rows.push(...(data || []));
+          if (!data || data.length < STEP) break;
+        }
+        if (g !== gen) return;            // 받는 사이 로그아웃했다
+        const next = new Map();
+        for (const s of STK.normalizeStickers(rows)) { const l = next.get(s.media_id); if (l) l.push(s); else next.set(s.media_id, [s]); }
+        fresh.forEach((v, id) => { if (v.length) next.set(id, v); else next.delete(id); });   // 옛 것으로 덮지 않는다
+        map = next;
+        emit();
+      } catch (e) { /* 못 받으면 썸네일에 안 보일 뿐 */ } finally { at = g === gen ? Date.now() : 0; busy = false; }
+    };
+    return {
+      load, get: (id) => map.get(id) || NO_STK, subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
+      put: (id, rows) => { fresh.set(id, rows); if (!rows.length && !map.has(id)) return; map = new Map(map); if (rows.length) map.set(id, rows); else map.delete(id); emit(); },
+      reset: () => { gen++; map = new Map(); at = 0; emit(); },
+    };
+  })();
+  /* 네모 썸네일 위의 스티커. 누르기는 그대로 사진이 받는다. 비율은 옆에 있는 썸네일 그림에서 읽는다 */
+  const ThumbStickers = ({ photo }) => {
+    const list = React.useSyncExternalStore(thumbStk.subscribe, () => thumbStk.get(photo.id));
+    const show = list.length > 0 && !AL.isVideo(photo);
+    const pack = useFamPack(show && list.some((s) => STK.isFamKey(s.sticker)));
+    const ref = useRef(null);
+    const [asp, setAsp] = useState(null);
+    useEffect(() => { thumbStk.load(); }, []);
+    useEffect(() => {
+      const im = show && ref.current && ref.current.parentElement.querySelector("img:not(.thumb-sticker)");
+      if (!im) return;
+      const read = () => { if (im.naturalWidth && im.naturalHeight) setAsp(im.naturalWidth / im.naturalHeight); };
+      read();
+      im.addEventListener("load", read);
+      return () => im.removeEventListener("load", read);
+    }, [show, photo.thumbUrl, photo.url]);
+    if (!show) return null;
+    return (
+      <span ref={ref} className="thumb-stickers absolute inset-0 overflow-hidden rounded-xl pointer-events-none" aria-hidden="true">
+        {asp && list.map((s) => {
+          const src = stickerImg(s.sticker, pack);
+          if (!src) return null;
+          const c = STK.coverSpot(s, asp);
+          return <img key={s.id} src={src} alt="" draggable={false} className="thumb-sticker absolute"
+            style={{ left: `${c.x * 100}%`, top: `${c.y * 100}%`, width: `${c.size * 100}%`, maxWidth: "none", height: "auto", transform: `translate(-50%, -50%) rotate(${s.rot}deg)` }} />;
+        })}
+      </span>
+    );
+  };
   const usePhotoStickers = (mediaId, want) => {
-    const [list, setList] = useState(null);
+    /* { id, rows } — 어느 사진의 것인지 함께 둔다. 사진을 넘긴 바로 그 순간에 옆 사진 것으로 썸네일을 고치지 않게 */
+    const [st, setSt] = useState(null);
+    const list = st && st.id === mediaId ? st.rows : null;
+    const setList = (f) => setSt((v) => (v && v.id === mediaId ? { ...v, rows: f(v.rows) } : v));
+    useEffect(() => { if (st && !st.bad) thumbStk.put(st.id, st.rows); }, [st]);
     const [off, setOff] = useState(stickerDb.off);
     const cur = useRef(mediaId);
     cur.current = mediaId;
@@ -7530,10 +7617,10 @@
       const { data, error } = await sb.from("media_stickers").select("id,media_id,user_id,author_name,sticker,x,y,size,rot,created_at")
         .eq("media_id", id).order("created_at", { ascending: true }).limit(STK.STICKER_TOTAL_MAX + 10);
       if (cur.current !== id) return;      // 그 사이 다른 사진으로 넘어갔다
-      if (error) { if (STK.isNoStickerTable(error)) { stickerDb.off = true; setOff(true); } setList([]); return; }
-      setList(STK.normalizeStickers(data));
+      if (error) { if (STK.isNoStickerTable(error)) { stickerDb.off = true; setOff(true); } setSt({ id, rows: [], bad: true }); return; }
+      setSt({ id, rows: STK.normalizeStickers(data) });
     };
-    useEffect(() => { setList(null); if (want) load().catch(() => setList([])); }, [mediaId, want]);
+    useEffect(() => { setSt(null); if (want) load().catch(() => setSt({ id: mediaId, rows: [], bad: true })); }, [mediaId, want]);
     return { list: list || [], setList, off, reload: load };
   };
   /* 사진 위 스티커 층 — 사진이 실제로 차지하는 네모(object-contain)에 맞춰 놓는다.
@@ -7616,7 +7703,7 @@
     } finally { URL.revokeObjectURL(url); }
   };
   /* 스티커 고르는 판 — 사진 상세 아래 패널 ("stk") */
-  const StickerPanel = ({ list, uid, isAdmin, pack, selRow, busy, onAdd, onSize, onRemove, onDone, onPackChanged }) => {
+  const StickerPanel = ({ list, uid, isAdmin, free, pack, selRow, busy, onAdd, onSize, onRemove, onDone, onPackChanged }) => {
     const toast = useToast();
     const confirm = useConfirm();
     const [cat, setCat] = useState(null);
@@ -7664,7 +7751,7 @@
     return (
       <div id="detail-stickers" className="sticker-panel rounded-xl bg-slate-50 dark:bg-slate-900 p-3 space-y-2" role="region" aria-label="스티커 붙이기">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-sm font-bold text-slate-700 dark:text-slate-200">🎀 스티커 <span className="sticker-count font-normal text-slate-500 dark:text-slate-400">내가 붙인 것 {mine}/{STK.STICKER_LIMIT}</span></p>
+          <p className="text-sm font-bold text-slate-700 dark:text-slate-200">🎀 스티커 <span className="sticker-count font-normal text-slate-500 dark:text-slate-400">내가 붙인 것 {free ? `${mine}개` : `${mine}/${STK.STICKER_LIMIT}`}</span></p>
           <Btn variant="ghost" className="text-sm py-2 px-4 shrink-0" onClick={onDone}>완료</Btn>
         </div>
         {selRow ? (
@@ -8038,7 +8125,7 @@
     };
     const stkAdd = async (key) => {
       if (stkBusy) return;
-      const can = STK.canAddSticker(stk.list, user.uid);
+      const can = STK.canAddSticker(stk.list, user.uid, parent);
       if (can === "limit") { stkPaywall(); return; }
       if (can === "full") { toast("이 사진에는 스티커가 가득 찼어요 🎈", "error"); return; }
       setStkBusy(true);
@@ -8165,7 +8252,7 @@
             </div>
           )}
           {stkEdit && (
-            <StickerPanel list={stk.list} uid={user.uid} isAdmin={isAdmin} pack={pack} selRow={stk.list.find((s) => s.id === stkSel) || null} busy={stkBusy}
+            <StickerPanel list={stk.list} uid={user.uid} isAdmin={isAdmin} free={parent} pack={pack} selRow={stk.list.find((s) => s.id === stkSel) || null} busy={stkBusy}
               onAdd={stkAdd} onSize={stkSize} onRemove={stkRemove} onDone={() => setPanel(null)} onPackChanged={() => stk.reload()} />
           )}
           {isVid && !parent && videoErr && <p className="viewer-video-note text-[12px] text-slate-400">🎬 지금은 첫 장면만 볼 수 있어요. 잠시 뒤 다시 열어 주세요.</p>}
@@ -11692,7 +11779,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.28"></script>
+  <script src="vendor/app-compiled.js?v=9.29"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.
