@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.29"></script>
+  <script src="vendor/toto-core.js?v=9.30"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.29"></script>
+  <script src="vendor/toto-sql.js?v=9.30"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.29" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.30" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -549,7 +549,7 @@
   const STK = window.TotoCore.Stickers;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.29";
+  const APP_VERSION = "v9.30";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -7489,7 +7489,7 @@
   /* ========================================================================
      21-a. 🎀 사진 스티커 (v9.27) — 사진 위에 작은 그림을 붙인다
      · 그 사진을 볼 수 있는 가족 모두에게 보인다. 붙이기도 누구나, 한 사람이 사진 한 장에 3개까지 (엄마·아빠는 제한 없음).
-     · 옮기기·크기는 붙인 사람만, 떼기는 붙인 사람 또는 관리자 (막는 것은 DB, 006 v9.27 장).
+     · 옮기기·크기·각도는 붙인 사람만, 떼기는 붙인 사람 또는 관리자 (막는 것은 DB, 006 v9.27 장).
      · 위치는 사진에 대한 비율로 저장한다 — 폰·아이패드 어디서 봐도 같은 자리 (src/lib/stickers.ts).
      · 아기 얼굴·이름이 든 그림은 앱(공개 저장소)에 없다. DB 의 sticker_pack(가족 스티커)에서 받는다.
      · 표가 아직 없으면(006 을 다시 실행하지 않았으면) 단추도 안 보인다.
@@ -7703,7 +7703,7 @@
     } finally { URL.revokeObjectURL(url); }
   };
   /* 스티커 고르는 판 — 사진 상세 아래 패널 ("stk") */
-  const StickerPanel = ({ list, uid, isAdmin, free, pack, selRow, busy, onAdd, onSize, onRemove, onDone, onPackChanged }) => {
+  const StickerPanel = ({ list, uid, isAdmin, free, pack, selRow, busy, onAdd, onSize, onRot, onRemove, onDone, onPackChanged }) => {
     const toast = useToast();
     const confirm = useConfirm();
     const [cat, setCat] = useState(null);
@@ -7755,17 +7755,28 @@
           <Btn variant="ghost" className="text-sm py-2 px-4 shrink-0" onClick={onDone}>완료</Btn>
         </div>
         {selRow ? (
-          <div className="sticker-edit flex items-center gap-2">
-            {selRow.user_id === uid ? (
-              <label className="flex-1 min-w-0 flex items-center gap-2 text-[12px] text-slate-500 dark:text-slate-400">크기
-                <input type="range" className="flex-1 min-w-0 min-h-[44px]" min={Math.round(STK.SIZE_MIN * 100)} max={Math.round(STK.SIZE_MAX * 100)} step="1"
-                  value={Math.round(selRow.size * 100)} onChange={(e) => onSize(selRow.id, Number(e.target.value) / 100)} aria-label="스티커 크기" />
-              </label>
-            ) : <p className="flex-1 min-w-0 text-[12px] text-slate-500 dark:text-slate-400">{selRow.author_name || "가족"}님이 붙인 스티커예요</p>}
-            <Btn variant="danger" className="text-sm py-2 px-4 shrink-0" disabled={busy} onClick={() => onRemove(selRow)}>떼기</Btn>
+          <div className="sticker-edit space-y-1">
+            <div className="flex items-center gap-2">
+              {selRow.user_id === uid ? (
+                <label className="flex-1 min-w-0 flex items-center gap-2 text-[12px] text-slate-500 dark:text-slate-400"><span className="w-7 shrink-0">크기</span>
+                  <input type="range" className="flex-1 min-w-0 min-h-[44px]" min={Math.round(STK.SIZE_MIN * 100)} max={Math.round(STK.SIZE_MAX * 100)} step="1"
+                    value={Math.round(selRow.size * 100)} onChange={(e) => onSize(selRow.id, Number(e.target.value) / 100)} aria-label="스티커 크기" />
+                </label>
+              ) : <p className="flex-1 min-w-0 text-[12px] text-slate-500 dark:text-slate-400">{selRow.author_name || "가족"}님이 붙인 스티커예요</p>}
+              <Btn variant="danger" className="w-20 text-sm py-2 px-2 shrink-0" disabled={busy} onClick={() => onRemove(selRow)}>떼기</Btn>
+            </div>
+            {selRow.user_id === uid && (
+              <div className="flex items-center gap-2">
+                <label className="flex-1 min-w-0 flex items-center gap-2 text-[12px] text-slate-500 dark:text-slate-400"><span className="w-7 shrink-0">각도</span>
+                  <input type="range" className="flex-1 min-w-0 min-h-[44px]" min="-180" max="180" step="1" value={Math.round(selRow.rot)}
+                    onChange={(e) => onRot(selRow.id, Number(e.target.value))} aria-label="스티커 각도" aria-valuetext={`${Math.round(selRow.rot)}도`} />
+                </label>
+                <Btn variant="ghost" className="w-20 text-sm py-2 px-2 shrink-0" disabled={Math.round(selRow.rot) === 0} onClick={() => onRot(selRow.id, 0)}>똑바로</Btn>
+              </div>
+            )}
           </div>
         ) : (
-          <p className="sticker-hint text-[12px] text-slate-500 dark:text-slate-400">그림을 누르면 사진에 붙어요. 붙인 스티커는 손가락으로 끌어 옮기고, 누르면 크기를 바꾸거나 뗄 수 있어요.</p>
+          <p className="sticker-hint text-[12px] text-slate-500 dark:text-slate-400">그림을 누르면 사진에 붙어요. 붙인 스티커는 손가락으로 끌어 옮기고, 누르면 크기와 각도를 바꾸거나 뗄 수 있어요.</p>
         )}
         <div className="flex gap-1.5 overflow-x-auto" role="tablist" aria-label="스티커 묶음">
           {cats.map((c) => (
@@ -7893,6 +7904,7 @@
     const [asp, setAsp] = useState(null);          // { id, r } 큰 사진의 너비÷높이
     const aspNow = useRef(null);                   // 같은 값을 또 저장하지 않으려고 (noteAsp 는 그릴 때마다 불린다)
     const stkTimer = useRef(null);
+    const stkPend = useRef(null);                  // 아직 저장 안 한 크기·각도 { id, patch }
     useEffect(() => { setStkSel(null); }, [pid, stkEdit]);
     const pack = useFamPack(stkOn && (stkEdit || stk.list.some((s) => STK.isFamKey(s.sticker))));
     useEffect(() => {
@@ -8113,12 +8125,23 @@
     const stkSave = (id, patch) => Promise.resolve(sb.from("media_stickers").update(patch).eq("id", id))
       .then((res) => { if (res && res.error) toast(errMsg(res.error), "error"); }, (e) => toast(errMsg(e), "error"));
     const stkMoveEnd = (id, pos) => { stkSave(id, { x: pos.x, y: pos.y }); };
-    const stkSize = (id, size) => {
-      const v = STK.clampSize(size);
-      stkPatch(id, { size: v });
-      clearTimeout(stkTimer.current);          // 막대를 끄는 동안에는 저장하지 않고, 멈추면 한 번
-      stkTimer.current = setTimeout(() => stkSave(id, { size: v }), 350);
+    /* 막대(크기·각도)를 끄는 동안에는 저장하지 않고, 멈추면 한 번. 크기 다음에 바로 각도를 바꿔도, 다른 스티커로
+       바로 넘어가도 앞의 것을 잃지 않게 모아 둔다 */
+    const stkFlush = () => {
+      clearTimeout(stkTimer.current);
+      const w = stkPend.current;
+      stkPend.current = null;
+      return w ? stkSave(w.id, w.patch) : Promise.resolve();
     };
+    const stkLater = (id, patch) => {
+      stkPatch(id, patch);
+      if (stkPend.current && stkPend.current.id !== id) stkFlush();
+      stkPend.current = { id, patch: { ...(stkPend.current ? stkPend.current.patch : {}), ...patch } };
+      clearTimeout(stkTimer.current);
+      stkTimer.current = setTimeout(stkFlush, 350);
+    };
+    const stkSize = (id, size) => stkLater(id, { size: STK.clampSize(size) });
+    const stkRot = (id, rot) => stkLater(id, { rot: STK.clampRot(rot) });
     /* 💳 4개째 — 장난 결제 창. 진짜 결제는 없다 */
     const stkPaywall = async () => {
       if (await confirm(STK.PAYWALL.message, { title: STK.PAYWALL.title, ok: STK.PAYWALL.ok, variant: "primary" })) toast(STK.PAYWALL.fail, "error", { ms: 6000 });
@@ -8130,6 +8153,7 @@
       if (can === "full") { toast("이 사진에는 스티커가 가득 찼어요 🎈", "error"); return; }
       setStkBusy(true);
       try {
+        await stkFlush();                      // 다시 받기 전에 바꾸던 것부터 저장
         const spot = STK.nextSpot(stk.list.length);
         const { data, error } = await sb.from("media_stickers").insert({ media_id: p.id, sticker: key, x: spot.x, y: spot.y, size: STK.SIZE_DEFAULT }).select("id").single();
         if (error) throw error;
@@ -8145,6 +8169,7 @@
       if (stkBusy) return;
       setStkBusy(true);
       try {
+        await stkFlush();
         const { error } = await sb.from("media_stickers").delete().eq("id", s.id);
         if (error) throw error;
         setStkSel(null);
@@ -8253,7 +8278,7 @@
           )}
           {stkEdit && (
             <StickerPanel list={stk.list} uid={user.uid} isAdmin={isAdmin} free={parent} pack={pack} selRow={stk.list.find((s) => s.id === stkSel) || null} busy={stkBusy}
-              onAdd={stkAdd} onSize={stkSize} onRemove={stkRemove} onDone={() => setPanel(null)} onPackChanged={() => stk.reload()} />
+              onAdd={stkAdd} onSize={stkSize} onRot={stkRot} onRemove={stkRemove} onDone={() => setPanel(null)} onPackChanged={() => stk.reload()} />
           )}
           {isVid && !parent && videoErr && <p className="viewer-video-note text-[12px] text-slate-400">🎬 지금은 첫 장면만 볼 수 있어요. 잠시 뒤 다시 열어 주세요.</p>}
           {isVid && videoSrc && AL.isLive(p) && <p className="live-note text-[12px] text-slate-400">◉ 사진을 꾹 누르면 움직여요. ◉ 라이브포토를 누르면 한 번 재생돼요.</p>}
@@ -11779,7 +11804,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.29"></script>
+  <script src="vendor/app-compiled.js?v=9.30"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

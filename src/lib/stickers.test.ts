@@ -63,6 +63,11 @@ describe("사진 칸 계산", () => {
   });
 });
 
+describe("각도", () => {
+  it("-180~180 도 안에 두고, 이상한 값은 똑바로", () => {
+    expect([S.clampRot(45), S.clampRot("-30"), S.clampRot(999), S.clampRot(-999), S.clampRot(NaN), S.clampRot(null)]).toEqual([45, -30, 180, -180, 0, 0]);
+  });
+});
 describe("개수 제한", () => {
   const row = (user_id: string) => ({ user_id });
   it("한 사람 3개까지", () => {

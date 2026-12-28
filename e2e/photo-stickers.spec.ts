@@ -131,6 +131,7 @@ test("5) 관리자는 남의 스티커를 뗄 수 있지만 옮기지는 못한�
   const edit = d.locator(".sticker-edit");
   await expect(edit).toContainText("이모님이 붙인 스티커예요");
   await expect(d.getByLabel("스티커 크기")).toHaveCount(0);
+  await expect(d.getByLabel("스티커 각도")).toHaveCount(0);
   await edit.getByRole("button", { name: "떼기" }).click();
   await expect(on).toHaveCount(0);
   expect((await calls(page, "update", "media_stickers")).length).toBe(0);
@@ -226,4 +227,23 @@ test("11) 썸네일에도 같은 자리에 보이고, 붙이고 떼면 바로 �
   await page.waitForTimeout(400);
   await expect(first.locator(".thumb-sticker")).toHaveCount(1);
   await expect(thumbs).toHaveCount(1);
+});
+
+test("12) 내 스티커를 돌리고 똑바로 되돌린다. 크기를 바꾸고 바로 돌려도 둘 다 저장된다", async ({ page }) => {
+  const d = await openPhoto(page, { role: "family", mediaStickers: [stk("s1", ME, "heart", 0.4, 0.4), stk("s2", OTHER, "star", 0.7, 0.7, "이모")] });
+  await d.locator(".detail-stk-btn").click();
+  const heart = d.locator('.photo-sticker[data-sticker="heart"]');
+  await heart.click();
+  const set = (label: string, v: string) => d.getByLabel(label).fill(v);
+  await set("스티커 크기", "40");
+  await set("스티커 각도", "45");
+  await expect(heart).toHaveCSS("transform", /matrix\(0\.707/);
+  const row = () => page.evaluate(() => { const s = (window as any).__E2E.db.media_stickers.find((x: any) => x.id === "s1"); return [s.size, s.rot]; });
+  await expect.poll(row).toEqual([0.4, 45]);
+  expect(await calls(page, "update", "media_stickers")).toHaveLength(1);      // 막대를 끄는 동안 여러 번 저장하지 않는다
+  // 썸네일도 같이 돌아간다
+  await expect(page.locator('.thumb-sticker[src*="heart"]')).toHaveCSS("transform", /matrix\(0\.707/);
+  await d.getByRole("button", { name: "똑바로" }).click();
+  await expect.poll(row).toEqual([0.4, 0]);
+  await expect(d.getByRole("button", { name: "똑바로" })).toBeDisabled();
 });

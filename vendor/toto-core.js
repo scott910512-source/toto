@@ -3210,6 +3210,7 @@ var TotoCoreBundle = function(exports) {
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const clamp01 = (v) => clamp(num(v, 0.5), 0, 1);
   const clampSize = (v) => clamp(num(v, SIZE_DEFAULT), SIZE_MIN, SIZE_MAX);
+  const clampRot = (v) => clamp(num(v, 0), -180, 180);
   const containBox = (cw, ch, aspect) => {
     if (!(cw > 0) || !(ch > 0) || !(aspect > 0) || !Number.isFinite(aspect)) return null;
     const wide = cw / ch > aspect;
@@ -3240,7 +3241,7 @@ var TotoCoreBundle = function(exports) {
         x: clamp01(r.x),
         y: clamp01(r.y),
         size: clampSize(r.size),
-        rot: clamp(num(r.rot, 0), -180, 180),
+        rot: clampRot(r.rot),
         created_at: typeof r.created_at === "string" ? r.created_at : null
       });
     }
@@ -3296,6 +3297,7 @@ ${STICKER_LIMIT + 1}개째부터는 프리미엄 요금제(월 당근 100개 �
     canAddSticker,
     clamp,
     clamp01,
+    clampRot,
     clampSize,
     containBox,
     coverSpot,

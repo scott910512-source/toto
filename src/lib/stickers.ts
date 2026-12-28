@@ -124,6 +124,9 @@ export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi,
 export const clamp01 = (v: unknown): number => clamp(num(v, 0.5), 0, 1);
 export const clampSize = (v: unknown): number => clamp(num(v, SIZE_DEFAULT), SIZE_MIN, SIZE_MAX);
 
+/** 각도(도). 0 = 똑바로, + = 오른쪽으로 */
+export const clampRot = (v: unknown): number => clamp(num(v, 0), -180, 180);
+
 /** object-contain 으로 놓인 사진이 실제로 차지하는 네모. aspect = 너비/높이 */
 export const containBox = (cw: number, ch: number, aspect: number): Box | null => {
   if (!(cw > 0) || !(ch > 0) || !(aspect > 0) || !Number.isFinite(aspect)) return null;
@@ -158,7 +161,7 @@ export const normalizeStickers = (rows: unknown): StickerRow[] => {
       id: String(r.id), media_id: String(r.media_id || ""), user_id: r.user_id ? String(r.user_id) : null,
       author_name: typeof r.author_name === "string" ? r.author_name : null,
       sticker: r.sticker as string, x: clamp01(r.x), y: clamp01(r.y), size: clampSize(r.size),
-      rot: clamp(num(r.rot, 0), -180, 180), created_at: typeof r.created_at === "string" ? r.created_at : null,
+      rot: clampRot(r.rot), created_at: typeof r.created_at === "string" ? r.created_at : null,
     });
   }
   return out.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
