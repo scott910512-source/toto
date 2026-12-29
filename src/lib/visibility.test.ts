@@ -140,3 +140,14 @@ describe("🎁 지정한 사람만(gift)", () => {
     expect(isGiftFor(null, "aunt")).toBe(false);
   });
 });
+
+describe("isTucked — 가리기 앨범에만 두는 사진", () => {
+  it("엄마·아빠 화면의 부모만·나만보기만", async () => {
+    const { isTucked } = await import("./visibility");
+    const t = (vis: string | null, parent: boolean) => isTucked({ vis }, parent);
+    expect([t("parents", true), t("private", true)]).toEqual([true, true]);
+    expect([t("public", true), t(null, true), t("pending", true), t("gift", true)]).toEqual([false, false, false, false]);
+    expect([t("private", false), t("parents", false)]).toEqual([false, false]);
+    expect(isTucked(null, true)).toBe(false);
+  });
+});

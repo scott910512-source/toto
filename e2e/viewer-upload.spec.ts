@@ -73,7 +73,10 @@ test("5) 관리자는 사진 상세에서 바로 가리고, 가린 사진은 '�
   await dlg.getByRole("button", { name: "더보기" }).click();
   await dlg.getByRole("button", { name: /이 사진 가리기/ }).click();
   await expect.poll(async () => (await calls(page)).some((c) => c.op === "update" && c.t === "media" && c.patch && c.patch.vis === "parents")).toBe(true);
-  await dlg.getByRole("button", { name: "다음 사진" }).click();
+  await expect(dlg).toHaveCount(0);        // 가리기 앨범으로 옮겨져서 창이 닫힌다
+  await page.getByRole("button", { name: "앨범 보기" }).click();
+  await page.locator(".hidden-album").click();
+  await page.getByRole("button", { name: /님의 사진 열기/ }).first().click({ force: true });
   await dlg.getByRole("button", { name: "더보기" }).click();
   await dlg.getByRole("button", { name: /가리기 풀기/ }).click();
   await expect.poll(async () => (await calls(page)).some((c) => c.op === "update" && c.t === "media" && c.patch && c.patch.vis === "public")).toBe(true);

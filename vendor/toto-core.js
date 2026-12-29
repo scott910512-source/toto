@@ -1228,6 +1228,9 @@ var TotoCoreBundle = function(exports) {
     if (!isPrivate(p.vis)) return true;
     return !!uid && p.uploadedBy === uid;
   }
+  function isTucked(p, isParent2) {
+    return !!p && isParent2 && (isPrivate(p.vis) || p.vis === "parents");
+  }
   function canSeeLetter(l, uid, isAdmin) {
     if (!l) return false;
     if (isAdmin) return true;
@@ -3407,6 +3410,7 @@ ${STICKER_LIMIT + 1}개째부터는 프리미엄 요금제(월 당근 100개 �
     likeCountOf,
     likedByMe,
     isGiftFor,
+    isTucked,
     // 일·주·월 통계와 AI 용 요약 글
     Report,
     // 하루 일과 — 24시간 생활 시계 (언제 먹고 자고 갈았는지)

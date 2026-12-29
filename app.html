@@ -74,11 +74,11 @@
   <!-- 공용 로직(날짜·오류문구·설정진단·백업검사).
        src/ 에서 빌드한 파일이고 테스트가 붙어 있다. npm run build:core
        이 파일이 못 뜨면 앱이 멈추므로 defer/async 를 쓰지 않는다. -->
-  <script src="vendor/toto-core.js?v=9.30"></script>
+  <script src="vendor/toto-core.js?v=9.31"></script>
 
   <!-- DB 보안 수정 SQL (관리자가 설정에서 복사해 Supabase 에 붙여넣는 용도).
        공개 저장소에 있는 내용과 같고 비밀값이 아니다. 없어도 앱은 동작한다. -->
-  <script src="vendor/toto-sql.js?v=9.30"></script>
+  <script src="vendor/toto-sql.js?v=9.31"></script>
 
   <!-- 버전 고정 + crossorigin: 'latest' 변경/CORS 가림(Script error.) 방지 -->
   <script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -112,7 +112,7 @@
       document.head.appendChild(tw);
     };
   </script>
-  <link rel="stylesheet" href="vendor/app.css?v=9.30" id="toto-css" onerror="window.__totoCssFallback()">
+  <link rel="stylesheet" href="vendor/app.css?v=9.31" id="toto-css" onerror="window.__totoCssFallback()">
   <script src="./supabase-config.js"></script>
 
   <script>
@@ -534,7 +534,7 @@
     errMsg, diagnoseConfig, inspectBackup, verifyBackup,
     SV, isSV, applySV, isoOf,
     MAPPERS, FIELD_COL, ROLE_TO_DB, ROLE_FROM_DB,
-    canSeePhoto, canSeeLetter, likeCountOf, likedByMe, isGiftFor,
+    canSeePhoto, canSeeLetter, likeCountOf, likedByMe, isGiftFor, isTucked,
     MEDALS, medalStats, earnedMedals, newMedals, accessSummary, ACCESS_HIDDEN, timeAgo,
     milestoneNow, dayCount,
     tempStage, fhrCheck, crlGuide, roleLabel,
@@ -549,7 +549,7 @@
   const STK = window.TotoCore.Stickers;
 
   // 화면에 표시할 빌드 버전 — 폰이 최신인지 바로 확인할 수 있게
-  const APP_VERSION = "v9.30";
+  const APP_VERSION = "v9.31";
 
   /* ========================================================================
      1. Supabase 초기화 + Firestore 호환 계층
@@ -3324,7 +3324,7 @@
 
     // 최근 사진 3장 — 초음파 제외, 내가 볼 수 있는 것만, 촬영일 최신순
     const recent = (recentPhotos || [])
-      .filter((p) => p.category !== "ultrasound" && p.vis !== "pending" && canSeePhoto(p, user.uid, isAdmin, parent))
+      .filter((p) => p.category !== "ultrasound" && p.vis !== "pending" && !isTucked(p, parent) && canSeePhoto(p, user.uid, isAdmin, parent))
       .sort((a, b) => (toDate(b.takenAt || b.createdAt) || 0) - (toDate(a.takenAt || a.createdAt) || 0))
       .slice(0, 3);
 
@@ -3998,7 +3998,7 @@
       let alive = true;
       COL.photos().where("id", "in", list).get()
         .then(async (snap) => {
-          const got = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => p.vis !== "pending" && canSeePhoto(p, user.uid, isAdmin, parent));
+          const got = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => p.vis !== "pending" && !isTucked(p, parent) && canSeePhoto(p, user.uid, isAdmin, parent));
           const map = await signPaths(got.flatMap((p) => [p.thumbPath, p.previewPath]));
           if (alive) setRows(AL.pickLinked(list, got.map((p) => ({ ...p, thumbUrl: map[p.thumbPath] || map[p.previewPath] || null }))));
         })
@@ -4028,7 +4028,7 @@
     const parent = useIsParent();
     const photos = usePhotos(120);
     const [sel, setSel] = useState(AL.cleanMediaIds(value));
-    const list = (photos || []).filter((p) => p.category !== "ultrasound" && p.vis !== "pending" && canSeePhoto(p, user.uid, isAdmin, parent));
+    const list = (photos || []).filter((p) => p.category !== "ultrasound" && p.vis !== "pending" && !isTucked(p, parent) && canSeePhoto(p, user.uid, isAdmin, parent));
     const toggle = (id) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : AL.cleanMediaIds([...s, id])));
     return (
       <div className="space-y-3">
@@ -6304,8 +6304,14 @@
   /* ========================================================================
      20-c. 앨범 — 사진을 주제별로 묶어보기
      ======================================================================== */
-  const AlbumGrid = ({ photos, onOpen, onBack }) => {
+  /* 🙈 가리기 앨범 (v9.31) — DB 에 있는 앨범이 아니라 가린 사진(부모만·나만보기)을 모아 보여 주는 자리.
+     사진이 원래 든 앨범은 그대로 기억한다: 풀면 그 앨범으로 돌아간다. */
+  const HIDDEN_ALBUM = { id: "hidden", emoji: "🙈", title: "가리기", hidden: true };
+  const AlbumGrid = ({ photos: allPhotos, counting = false, onOpen, onBack }) => {
     const { isAdmin, profile } = useAuth();
+    const parent = useIsParent();
+    const photos = useMemo(() => (allPhotos || []).filter((p) => p.category !== "ultrasound" && !isTucked(p, parent)), [allPhotos, parent]);
+    const hiddenN = (allPhotos || []).filter((p) => p.category !== "ultrasound" && isTucked(p, parent)).length;
     const albums = useAlbums();
     const toast = useToast();
     const confirm = useConfirm();
@@ -6397,6 +6403,17 @@
                 <div className="p-2.5">
                   <p className="text-sm font-bold text-slate-700 dark:text-slate-200">앨범 없음</p>
                   <p className="text-xs text-slate-400">{unfiled}장</p>
+                </div>
+              </button>
+            )}
+            {parent && (
+              /* 대표 사진은 일부러 안 보인다 — 옆 사람이 앨범 목록을 봐도 가린 사진이 안 보이게 */
+              <button onClick={() => onOpen(HIDDEN_ALBUM)}
+                className="hidden-album text-left rounded-2xl overflow-hidden bg-white dark:bg-slate-800 shadow-sm active:scale-[.98] transition">
+                <div className="aspect-square bg-rose-50 dark:bg-slate-700/40 flex items-center justify-center text-4xl" aria-hidden="true">🙈</div>
+                <div className="p-2.5">
+                  <p className="text-sm font-bold text-slate-700 dark:text-slate-200">가리기</p>
+                  <p className="text-xs text-slate-400">{counting ? "세는 중…" : `${hiddenN}장`} · 엄마·아빠만</p>
                 </div>
               </button>
             )}
@@ -6573,6 +6590,7 @@
     const [filterOpen, setFilterOpen] = useState(false); // 조건은 접어둔다
     const [albumView, setAlbumView] = useState(false);   // 앨범 목록 보기
     const [album, setAlbum] = useState(undefined);       // undefined=전체, null=앨범없음, {..}=특정앨범
+    const inHidden = !!(album && album.hidden);          // 🙈 가리기 앨범 안
     const { saved } = useMySaved(user.uid);
     /* 🙈 가리기 모드 (관리자) — 여러 장을 골라 가족·관람자에게 안 보이게.
        실제로 막는 건 DB(RLS)다: 부모만(006 적용 후) 또는 나만보기(적용 전)로 바꾼다. */
@@ -6592,7 +6610,7 @@
         try { await COL.photos().doc(id).update({ vis }); ok++; } catch (e) { toast(errMsg(e), "error"); break; }
       }
       setHiding(false);
-      if (ok) toast(vis === "public" ? `${ok}장을 다시 가족에게 보이게 했어요.` : `${ok}장을 가렸어요. 가족·관람자에겐 안 보여요.`, "success");
+      if (ok) toast(vis === "public" ? `${ok}장을 다시 가족에게 보이게 했어요.` : `${ok}장을 가렸어요. 앨범 → 🙈 가리기에서 볼 수 있어요.`, "success");
       if (gifts) toast(`🎁 지정한 사람만 보는 사진 ${gifts}장은 그대로 뒀어요. 바꾸려면 사진을 열어 수정해 주세요.`, "info", { ms: 6000 });
       endHide();
     };
@@ -6622,7 +6640,7 @@
     const sentinel = useRef(null);
     const canMore = photos && photos.length >= lim; // 더 있을 가능성
     /* 🔎 찾거나 골라 볼 때는 화면에 불러온 60장만이 아니라 전부에서 찾는다 (v9.15) */
-    const searching = !!(q.trim() || from || to || favOnly || pendingOnly) || cat !== "all" || kind !== "all" || uploader !== "all" || album !== undefined || sort === "likes";
+    const searching = !!(q.trim() || from || to || favOnly || pendingOnly) || cat !== "all" || kind !== "all" || uploader !== "all" || album !== undefined || albumView || sort === "likes";
     const seeking = searching && canMore && lim < 5000;
     useEffect(() => { if (seeking) setLim((n) => (n < 1000 ? 1000 : 5000)); }, [seeking, lim]);
 
@@ -6646,11 +6664,12 @@
     const list = useMemo(() => {
       if (!photos) return [];
       // 초음파는 임신 페이지에서 별도 관리 → 갤러리에서 제외 + 공개범위 필터
-      let l = photos.filter((p) => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin, parent));
+      // 🙈 가린 사진은 가리기 앨범에서만 (v9.31) — 목록·달력·다른 앨범·검색에는 안 섞는다
+      let l = photos.filter((p) => p.category !== "ultrasound" && isTucked(p, parent) === inHidden && canSeePhoto(p, user.uid, isAdmin, parent));
       if (cat !== "all") l = l.filter((p) => p.category === cat);
       l = AL.filterByKind(l, kind);
       if (isAdmin && uploader !== "all") l = l.filter((p) => p.uploadedBy === uploader);
-      if (album !== undefined) l = l.filter((p) => (album ? p.albumId === album.id : !p.albumId));
+      if (album !== undefined && !inHidden) l = l.filter((p) => (album ? p.albumId === album.id : !p.albumId));
       if (favOnly) l = l.filter((p) => saved.has(p.id));
       if (pendingOnly) l = l.filter((p) => p.vis === "pending");
       const kw = q.trim().toLowerCase();
@@ -6669,7 +6688,9 @@
       if (sort === "likes") l = [...l].sort((a, b) => likeCountOf(b) - likeCountOf(a));
       else l = [...l].sort((a, b) => (toDate(b.takenAt || b.createdAt) - toDate(a.takenAt || a.createdAt)));
       return l;
-    }, [photos, cat, sort, q, from, to, uploader, isAdmin, parent, user.uid, album, kind, favOnly, saved, pendingOnly]);
+    }, [photos, cat, sort, q, from, to, uploader, isAdmin, parent, user.uid, album, inHidden, kind, favOnly, saved, pendingOnly]);
+    // 막 불러온 사진이 모두 가린 것이면 목록이 비어 아래로 내릴 수도 없다 → 알아서 더 불러온다
+    useEffect(() => { if (!searching && canMore && list.length === 0) setLim((n) => n + 60); }, [searching, canMore, list.length]);
     const pendingCount = usePendingCount(photos);
     useEffect(() => { if (!pendingCount) setPendingOnly(false); }, [pendingCount]);
 
@@ -6708,7 +6729,7 @@
 
         {/* 앨범 목록 화면 */}
         {albumView && (
-          <AlbumGrid photos={photos} onOpen={(a) => { setAlbum(a); setAlbumView(false); }} />
+          <AlbumGrid photos={photos} counting={seeking} onOpen={(a) => { setAlbum(a); setAlbumView(false); }} />
         )}
 
         {/* 선택된 앨범 헤더 */}
@@ -6718,9 +6739,9 @@
               <p className="text-sm font-bold text-slate-700 dark:text-slate-200 truncate">
                 {album ? `${album.emoji} ${album.title}` : "🗂️ 앨범 없음"}
               </p>
-              <p className="text-xs text-slate-400">{list.length}장</p>
+              <p className="text-xs text-slate-400">{list.length}장{inHidden && " · 엄마·아빠만 볼 수 있어요"}</p>
             </div>
-            <button onClick={() => { setAlbum(undefined); setAlbumView(true); }} className="text-xs text-teal-600 dark:text-teal-400 whitespace-nowrap min-h-[44px] px-2 -mr-2">← 앨범 목록</button>
+            <button onClick={() => { endHide(); setAlbum(undefined); setAlbumView(true); }} className="text-xs text-teal-600 dark:text-teal-400 whitespace-nowrap min-h-[44px] px-2 -mr-2">← 앨범 목록</button>
           </div>
         )}
 
@@ -6772,29 +6793,30 @@
               className="flex-1 min-h-[44px] rounded-xl text-sm font-medium border bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">📦 저장 용량</button>
             {isAdmin && (
               <button onClick={() => (hideMode ? endHide() : setHideMode(true))} aria-pressed={hideMode}
-                aria-label={hideMode ? "가리기 끝내기" : "사진 가리기 (가족·관람자에게 숨기기)"}
+                aria-label={hideMode ? "고르기 끝내기" : inHidden ? "가린 사진 다시 보이기" : "사진 가리기 (가족·관람자에게 숨기기)"}
                 className={`flex-1 min-h-[44px] rounded-xl text-sm font-medium border ${hideMode
                   ? "bg-rose-600 border-rose-600 text-white"
                   : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`}>
-                {hideMode ? "🙈 가리기 끝" : "🙈 사진 가리기"}
+                {hideMode ? "고르기 끝" : inHidden ? "👀 다시 보이기" : "🙈 사진 가리기"}
               </button>
             )}
           </div>
         )}
         {hideMode && (
-          <div className="hide-bar sticky top-2 z-20 rounded-2xl bg-rose-50 dark:bg-slate-800 border border-rose-200 dark:border-rose-900 p-3 space-y-2 shadow-sm" role="region" aria-label="사진 가리기">
+          <div className="hide-bar sticky top-2 z-20 rounded-2xl bg-rose-50 dark:bg-slate-800 border border-rose-200 dark:border-rose-900 p-3 space-y-2 shadow-sm" role="region" aria-label={inHidden ? "가린 사진 다시 보이기" : "사진 가리기"}>
             <p className="text-sm text-rose-700 dark:text-rose-300">
-              가릴 사진을 눌러 고르세요 · <b>{picked.size}장</b> 고름<br />
+              {inHidden ? "다시 보일 사진을" : "가릴 사진을"} 눌러 고르세요 · <b>{picked.size}장</b> 고름<br />
               <span className="text-[12px] text-slate-500 dark:text-slate-400">
-                {ready ? "가리면 👪 부모만 볼 수 있어요." : "가리면 🔒 관리자와 올린 사람만 볼 수 있어요. (DB 006 적용 후엔 '부모만')"}
+                {inHidden ? "풀면 가족 모두에게 보이고 원래 있던 자리로 돌아가요." : ready ? "가리면 👪 부모만 볼 수 있고, 앨범의 🙈 가리기로 옮겨져요." : "가리면 🔒 관리자와 올린 사람만 볼 수 있어요. (DB 006 적용 후엔 '부모만')"}
               </span>
             </p>
-            {ready && (
-              <Btn variant="ghost" className="w-full text-sm" disabled={hiding} onClick={pickAllParents}>👪 부모만 사진 전부 고르기 (가린 것만 빼고 풀 때)</Btn>
+            {ready && inHidden && (
+              <Btn variant="ghost" className="w-full text-sm" disabled={hiding} onClick={pickAllParents}>👪 부모만 사진 전부 고르기 (계속 가릴 것만 빼고 풀 때)</Btn>
             )}
             <div className="flex gap-2">
-              <Btn variant="danger" className="flex-1" disabled={!picked.size || hiding} onClick={() => applyVis(hideVis)}>🙈 {picked.size}장 가리기</Btn>
-              <Btn variant="ghost" className="flex-1" disabled={!picked.size || hiding} onClick={() => applyVis("public")}>👨‍👩‍👧 다시 보이기</Btn>
+              {inHidden
+                ? <Btn className="flex-1" disabled={!picked.size || hiding} onClick={() => applyVis("public")}>👨‍👩‍👧 {picked.size}장 다시 보이기</Btn>
+                : <Btn variant="danger" className="flex-1" disabled={!picked.size || hiding} onClick={() => applyVis(hideVis)}>🙈 {picked.size}장 가리기</Btn>}
             </div>
           </div>
         )}
@@ -6847,7 +6869,7 @@
         )}
 
         {seeking && list.length > 0 && !calView && <p className="text-center text-xs text-slate-400" role="status">나머지 사진에서도 찾는 중…</p>}
-        {calView ? null : !photos ? <Spinner /> : list.length === 0 && seeking ? (
+        {calView ? null : !photos ? <Spinner /> : list.length === 0 && (seeking || canMore) ? (
           <Card className="p-8 text-center text-sm text-slate-400"><span role="status">찾는 중…</span></Card>
         ) : list.length === 0 ? (
           <Card className="p-8 text-center text-sm text-slate-400">{favOnly ? <>즐겨찾기한 사진이 없어요.<br />사진 오른쪽 아래 ☆ 를 누르면 여기 모여요.</> : q || from || to ? "검색 결과가 없어요." : <>아직 사진이 없어요.<br />{canUpload ? "아래 + 버튼으로 추가해보세요." : "가족이 올린 사진이 여기에 보여요."}</>}</Card>
@@ -6906,7 +6928,7 @@
         {deepPhoto && detail == null && (
           <PhotoDetail list={[deepPhoto]} index={0} setIndex={() => {}} uid={user.uid} saved={saved} onClose={() => setDeepId(null)} />
         )}
-        {showSlide && <Slideshow photos={(album !== undefined ? list : photos).filter((p) => p.vis !== "pending")} onClose={() => setShowSlide(false)} />}
+        {showSlide && <Slideshow all={inHidden} photos={(album !== undefined ? list : photos.filter((p) => !isTucked(p, parent))).filter((p) => p.vis !== "pending")} onClose={() => setShowSlide(false)} />}
         {usageOpen && <StorageUsageModal open={usageOpen} onClose={() => setUsageOpen(false)} />}
       </div>
     );
@@ -6928,7 +6950,7 @@
 
   const SL = window.TotoCore.Slides;
 
-  const Slideshow = ({ photos, onClose }) => {
+  const Slideshow = ({ photos, all = false, onClose }) => {
     const { user, isAdmin } = useAuth();
     const toast = useToast();
     const baby = useBaby();
@@ -6954,7 +6976,7 @@
     const wakeRef = useRef(null);
 
     // 전체공개 사진만 (초음파/나만보기 제외) → 고르기 설정(기간·사람·영상)
-    const base = useMemo(() => (photos || []).filter((p) => !isPrivate(p) && (p.vis !== "gift" || isGiftFor(p, user.uid)) && p.category !== "ultrasound" && p.url), [photos]);
+    const base = useMemo(() => (photos || []).filter((p) => (all || !isPrivate(p)) && (p.vis !== "gift" || isGiftFor(p, user.uid)) && p.category !== "ultrasound" && p.url), [photos]);
     const people = useMemo(() => SL.peopleIn(base), [base]);
     const picked = useMemo(() => SL.filterSlides(base, opts), [base, opts]);
     const deck = useMemo(() => {
@@ -8052,6 +8074,7 @@
         const { error } = await sb.rpc("media_flag_resolve", { p_media: p.id, p_action: action });
         if (error) throw error;
         toast(action === "hide" ? "가렸어요. 👪 부모만 볼 수 있어요." : "다시 가족에게 보이게 했어요.", "success");
+        if (action === "hide") onClose();      // 가리기 앨범으로 옮겨졌다
       } catch (e) { toast(errMsg(e), "error"); }
       finally { setVisBusy(false); }
     };
@@ -8062,7 +8085,11 @@
       if (vis === "public" && p.vis === "private" && p.uploadedBy !== user.uid
         && !(await confirm("올린 사람이 '나만보기'로 둔 사진이에요. 가족에게 보이게 할까요?", { title: "다시 보이기", ok: "보이기", variant: "primary" }))) return;
       setVisBusy(true);
-      try { await COL.photos().doc(p.id).update({ vis }); toast(msg, "success"); }
+      try {
+        await COL.photos().doc(p.id).update({ vis }); toast(msg, "success");
+        // 가리거나 풀면 사진이 다른 자리(가리기 앨범 ↔ 원래 자리)로 간다 → 엉뚱한 옆 사진이 뜨지 않게 닫는다
+        if (isTucked(p, parent) !== isTucked({ ...p, vis }, parent)) onClose();
+      }
       catch (e) { toast(errMsg(e), "error"); }
       finally { setVisBusy(false); }
     };
@@ -8498,7 +8525,7 @@
     }, [docs.map((d) => d.id).join(",")]);
 
     const list = docs.map((d) => photos[d.photoRef || d.id]).filter(Boolean)
-      .filter((p) => p.category !== "ultrasound" && canSeePhoto(p, user.uid, isAdmin, parent)); // 초음파는 임신 페이지에서만
+      .filter((p) => p.category !== "ultrasound" && !isTucked(p, parent) && canSeePhoto(p, user.uid, isAdmin, parent)); // 초음파는 임신 페이지에서만
     const savedSet = new Set(docs.map((d) => d.id));
 
     return (
@@ -11804,7 +11831,7 @@ Script.complete();
   </script>
 
   <!-- 미리 컴파일한 앱. 이게 돌면 Babel 은 필요하지 않다. -->
-  <script src="vendor/app-compiled.js?v=9.30"></script>
+  <script src="vendor/app-compiled.js?v=9.31"></script>
 
   <script>
     /* 미리 컴파일한 파일을 못 받았을 때의 되돌림.

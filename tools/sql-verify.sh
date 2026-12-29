@@ -355,6 +355,9 @@ expect "아빠: 그 사진을 2명이 봤다"                   "$(astat "$A_ADM
 expect "아빠: 친척만 순위도 3번"                      "$(astat "$A_ADMIN" top,kin,0,n)" 3
 expect "빼 달라는 계정은 세지 않는다"                 "$(astat "$A_ADMIN" views "{$A_GRAND}")" 1
 expect "사람 목록에서도 빠진다"                       "$(askq "$A_ADMIN" "select count(*) from jsonb_array_elements(public.album_stats(array['$A_GRAND']::uuid[]) -> 'people') x where x ->> 'id' = '$A_GRAND'")" 0
+run -d "$DB" -c "update public.media set vis = 'parents' where id = '$PUB'" >/dev/null
+expect "가린 사진은 순위에 안 나온다"                 "$(astat "$A_ADMIN" top,views,0,id)" null
+run -d "$DB" -c "update public.media set vis = 'public' where id = '$PUB'" >/dev/null
 expect "친척은 통계를 못 본다"                        "$(astat "$A_FAMILY" views)" null
 expect "부모도 통계를 못 본다"                        "$(astat "$A_PARENT" views)" null
 expect "로그인 안 하면 못 부른다"                     "$(astat "" views "{}" anon)" ERR:42501

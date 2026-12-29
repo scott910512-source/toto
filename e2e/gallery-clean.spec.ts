@@ -59,11 +59,11 @@ test("5) 온 가족이 못 보는 사진(부모만·나만보기·승인 대기)
   await page.route("**/supabase-config.js", (r) =>
     r.fulfill({ contentType: "application/javascript", body: stubScript({
       role: "admin", birthDate: "2026-12-08", albumReady: true, photos: 4, privatePhotos: 0,
-      mediaPatch: { m0: { vis: "public" }, m1: { vis: "parents" }, m2: { vis: "private" }, m3: { vis: "pending" } },
+      mediaPatch: { m0: { vis: "public" }, m1: { vis: "gift", gift_to: ["x"] }, m2: { vis: "private" }, m3: { vis: "pending" } },
     }) }));
   await page.goto("/app.html#/gallery", { waitUntil: "load" });
-  await expect(page.locator(".photo-card")).toHaveCount(4, { timeout: 15_000 });
-  await expect(page.locator(".photo-card .limited-frame")).toHaveCount(3);
+  await expect(page.locator(".photo-card")).toHaveCount(3, { timeout: 15_000 })   // 나만보기는 가리기 앨범에만 (v9.31);
+  await expect(page.locator(".photo-card .limited-frame")).toHaveCount(2);
   const frame = page.locator(".photo-card .limited-frame").first();
   expect(await frame.evaluate((el) => { const c = getComputedStyle(el); return [c.borderTopWidth, c.borderTopColor]; })).toEqual(["3px", "rgb(239, 68, 68)"]);
   await page.screenshot({ path: "test-results/limited-gallery.png" });

@@ -38,6 +38,12 @@ export function canSeePhoto(p: Ownable | null | undefined, uid: string | null, i
   return !!uid && p.uploadedBy === uid;
 }
 
+/** 🙈 가리기 앨범에만 두는 사진인가 (v9.31) — 엄마·아빠 화면에서만 따로 모은다.
+    친척에게 '부모만' 은 아예 오지 않고, 친척이 스스로 올린 나만보기는 가린 것이 아니라 원래 자리에 둔다. */
+export function isTucked(p: Ownable | null | undefined, isParent: boolean): boolean {
+  return !!p && isParent && (isPrivate(p.vis) || p.vis === "parents");
+}
+
 /** 편지를 볼 수 있는가 (올린 사람 = createdBy) */
 export function canSeeLetter(l: Ownable | null | undefined, uid: string | null, isAdmin: boolean): boolean {
   if (!l) return false;

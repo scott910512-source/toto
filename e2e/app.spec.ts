@@ -79,6 +79,10 @@ test.describe("나만보기 — 실제로 가려지는가", () => {
   test("5) 내가 올린 나만보기 사진은 나에게 보인다", async ({ page }) => {
     await open(page, { role: "parent", photos: 3, privatePhotos: 1, privateOwner: "me" });
     await go(page, "#/gallery");
+    await expect(page.locator(`img[alt="사진1"]`)).toHaveCount(1);
+    await expect(page.locator(`img[alt="비밀사진0"]`)).toHaveCount(0);   // 원래 목록에는 없고 (v9.31)
+    await page.getByRole("button", { name: "앨범 보기" }).click();
+    await page.locator(".hidden-album").click();                          // 가리기 앨범에만 있다
     await expect(page.locator(`img[alt="비밀사진0"]`)).toHaveCount(1);
   });
 
@@ -92,6 +96,10 @@ test.describe("나만보기 — 실제로 가려지는가", () => {
   test("7) 관리자는 남의 나만보기도 볼 수 있다", async ({ page }) => {
     await open(page, { role: "admin", photos: 3, privatePhotos: 1, privateOwner: "other" });
     await go(page, "#/gallery");
+    await expect(page.locator(`img[alt="사진1"]`)).toHaveCount(1);
+    await expect(page.locator(`img[alt="비밀사진0"]`)).toHaveCount(0);   // 원래 목록에는 없고 (v9.31)
+    await page.getByRole("button", { name: "앨범 보기" }).click();
+    await page.locator(".hidden-album").click();                          // 가리기 앨범에만 있다
     await expect(page.locator(`img[alt="비밀사진0"]`)).toHaveCount(1);
   });
 });

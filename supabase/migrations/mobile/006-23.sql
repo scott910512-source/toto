@@ -50,7 +50,7 @@ declare fam uuid := public.my_family_id(); skip uuid[] := coalesce(p_skip, '{}')
 begin
   if auth.uid() is null or fam is null or not coalesce(public.is_family_owner(), false) then return null; end if;
   with m as (
-    select x.id, x.captured_at, x.liked_by from public.media x
+    select x.id, x.vis, x.captured_at, x.liked_by from public.media x
      where x.family_id = fam and coalesce(x.category, '') <> 'ultrasound'
        and public.can_see_media_vis(x.vis, x.uploaded_by, x.gift_to)
   ), who as (
@@ -76,6 +76,7 @@ begin
   ), ranked as (
     select s.*, row_number() over (partition by s.kind order by s.n desc, s.people desc, m.captured_at desc nulls last, m.id) rn
       from sums s join m on m.id = s.media_id
+     where coalesce(m.vis, 'public') not in ('parents', 'private')   -- 가린 사진은 순위에 안 보인다 (v9.31)
   ), tops as (
     select kind, jsonb_agg(jsonb_build_object('id', media_id, 'n', n, 'people', people, 'who', who) order by rn) list
       from ranked where rn <= 10 group by kind

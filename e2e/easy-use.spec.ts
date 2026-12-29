@@ -30,7 +30,7 @@ test("1) 로그아웃은 한 번 물어보고 나간다", async ({ page }) => {
 });
 
 test("2) 화면에 아직 안 불러온 사진도 검색된다", async ({ page }) => {
-  await boot(page, { photos: 90 }, "#/gallery");
+  await boot(page, { photos: 90, privatePhotos: 0 }, "#/gallery");
   const cards = page.locator(".photo-grid button");
   await expect(cards.first()).toBeVisible({ timeout: 20_000 });
   // 가장 오래된 사진의 메모로 찾는다
